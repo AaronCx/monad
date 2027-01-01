@@ -2,8 +2,9 @@
 
 Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading"), what it writes the same
 day (milestone 3b, "Writing"), on 2026-12-21 the questions it answers (milestone 4, "Questions") and the opt-in
-routes of mixed sessions ("Mixed sessions"), and on 2026-12-22 how both sides prove themselves ("Proof on both sides")
-and the folders that a phone picks by itself ("Folders of an area")
+routes of mixed sessions ("Mixed sessions"), on 2026-12-22 how both sides prove themselves ("Proof on both sides")
+and the folders that a phone picks by itself ("Folders of an area"), and on 2027-01-01 the minute behind the last phone
+("The door")
 Status: accepted. Both sides are built, and a real phone has been paired with a monadd in daily use since 2026-12-26
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
 0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
@@ -53,9 +54,25 @@ Four decisions frame this record. Each is expensive to change later.
 - `apps/daemon/src/app/`, a `node:http` server on 127.0.0.1, default port 7332, `monadd --app-port N` (0 for
   tests). `monadd.json` has `appPort` while it listens.
 - It listens only while a pairing is live, for one more minute after a pairing ended without a device (so that its phone
-  still hears why), and while at least one device is paired (`refresh` in `door.ts`). It closes when none of this is
-  true and the last answers to a phone that was just revoked are out. A computer that nobody paired has no second port
-  open.
+  still hears why), while at least one device is paired, and for one more minute after the computer removed one
+  (`refresh` in `door.ts`). It closes when none of this is true and the last answers to a phone that was just revoked are
+  out. A computer that nobody paired has no second port open.
+- **The minute behind the last phone** (since 2027-01-01). A phone that is not connected as `monad device revoke` removes
+  it hears of that only when it asks. Before, the door closed at once behind the last one, so that phone saw a computer
+  that does not answer, as one that sleeps, and one that is paired only at home (record 0023) never heard of its removal.
+  Now it gets its signed `device_revoked`, on every way that was open.
+  - Nobody gets anything else in that minute: all is as where another phone is paired. The phone is refused, its streams
+    have ended, a stranger hears what every stranger hears, and a new phone pairs only if the person opens a pairing.
+  - Nothing opens for it. A door that was shut, because its port was taken for instance, stays shut, and a relay that is
+    named then is not called. A monadd that is started again does not open for it, and one that is shut down closes at
+    once.
+  - A phone that removed itself knows it, so behind that one the door closes at once, unless the computer removed another
+    one less than a minute before: that one still has its minute.
+  - Where another process on the same database removed the phone, a stream finds it out ("Failures, revocation, streams").
+    The minute begins there, because the stream ends without a word and the phone asks now. Not where the row says that
+    the phone removed itself there. Without a stream nothing tells monadd of it. Its door stays as it is until something
+    else has it look, and till then the phone hears it whenever it asks.
+  - The minute ends by a timer, so it is never longer because somebody put the computer's clock back.
 - A port that is taken is logged once, monadd goes on, the opening of a pairing answers 503 with the reason
   (`monad device pair` prints it), and the port is tried again every 30 seconds while something needs it.
 - The same goes for a phone that is paired while the machine's key file is missing or refused ("Devices"): the door
@@ -150,6 +167,9 @@ approval key signs the request too ("Signed requests").
 | `GET /app/v1/sessions/:id/options` | device | The models a session can have, and the model and effort of its next message (`options-v1`) |
 | `PUT /app/v1/sessions/:id/options` | device | Another model or effort from the next message on, where the phone may write, ten times a minute at most (`options-v1`); with `backend`, a model of any provider that the chat is on or agreed to (`providers-v1`) |
 | `POST /app/v1/sessions/:id/provider` | device+signature | A person agrees that another provider gets the whole chat, and the chat goes on there (`providers-v1`) |
+| `GET /app/v1/next` | device | The computer's list of who goes on where an AI is at its limit, each with what the person agreed to and how it stands (`next-v1`, record 0026) |
+| `PUT /app/v1/next` | device | That list in another order, shorter or empty, ten times a minute at most (`next-v1`). Nobody is put on it: an id that is not there is refused, and so is every change where the list is not the one any more that the phone had shown, if it says which that was (`was`, `next-v2`) |
+| `POST /app/v1/sessions/:id/back` | device | The AI that the session began with has it again, where the phone may write (`next-v1`) |
 | `POST /app/v1/sessions/:id/cancel` | device | End the running turn, or only the one that is named, where the phone may write, ten times a minute at most (milestones 3b and 4) |
 | `POST /app/v1/sessions/:id/close` | device | Close the session, where the phone may write (milestone 3b) |
 | `GET /app/v1/permissions` | device | Every question that waits for a person, each with its one-time number (milestone 4) |
@@ -173,7 +193,7 @@ elsewhere the host name without `.local`), `process.platform`, the version, and 
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1`,
-`providers-v1`, `modes-v1`, `details-v1`, `auto-v1`, `usage-v1`, `ways-v1` and `photos-v1`) so that an app can ask an older monadd what it has. Since
+`providers-v1`, `modes-v1`, `details-v1`, `auto-v1`, `usage-v1`, `ways-v1`, `photos-v1`, `next-v1` and `next-v2`) so that an app can ask an older monadd what it has. Since
 milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016), and with
 `modes-v1` who can say yes in a session with it, for the phone that asks (record 0018). Nothing
@@ -305,12 +325,12 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   was sent before and has not read has five seconds more to go out. Then every connection is closed whose last request
   was its own, also where monadd is done with the answer: it cannot tell what of that the phone has read. One on which
   anybody else's request came since stays, because `tailscale serve` sends the requests of all down the same ones. One
-  on which a refused body still comes is closed behind that body ("The rest of a body that is refused"). When the door
-  closes with the last phone, there are no five seconds: it closes once that phone's requests in flight are answered,
-  and cuts every connection. monadd cannot see a phone go away (its connection ends at `tailscale serve` on the same
-  computer), so nothing waits for that.
+  on which a refused body still comes is closed behind that body ("The rest of a body that is refused"). When the last
+  phone removed itself, there are no five seconds: the door closes once that phone's requests in flight are answered,
+  and cuts every connection. Behind one that the computer removed it stays for a minute ("The door"). monadd cannot see
+  a phone go away (its connection ends at `tailscale serve` on the same computer), so nothing waits for that.
 - A stream checks its device again at every sign of life, so a revocation by any other way ends it within 15
-  seconds, and from there on all is as above. A phone without an open stream keeps the connections it has: nothing tells
+  seconds, and from there on all is as above, the minute too. A phone without an open stream keeps the connections it has: nothing tells
   monadd of that revocation. It gets only refusals on them, and one ends behind the first body that is refused on it before it was
   read.
 - A device holds at most 2 machine streams and 4 streams of sessions' logs. One more ends the oldest of its kind,
@@ -355,6 +375,7 @@ archived sessions and only they; without it they are left out. A summary holds n
 | `lastSeq` | the number of the newest event |
 | `backend`, `model` | the record's backend id; `model` from a native id, otherwise the one that was chosen, null where none was |
 | `effort` | the one that was chosen, null where none was |
+| `standsIn` | only where another AI has the session since a limit (`next-v1`, record 0026): `for` is the name of the one that it began with, `name` of the one that has it now, and `until` is when the limit of the first one ends, absent where its vendor did not say |
 | `project`, `writable` | null and false until milestone 3b registers folders |
 | `folder`, `picked` | where the folder of `project` is in an area, as its place, and that a phone picked it there when nobody had registered it (`details-v1`, "Folders of an area"). Each is absent where it is not so |
 | `signsMessages` | whether a message there needs the approval key's signature (`folders-v1`). An older monadd does not send it: then `mode` decides alone |
@@ -408,7 +429,8 @@ replaced.
 **An `error` event that tells of no failure** has `"notice": true` in its payload since 2026-12-24, so that an app need not show it as one. It
 tells what a person or monad decided and what follows from that, or what still goes on: a no that ended an answer, a change that monad refused
 by itself, a command that Codex left running, a message that waits for a person or until the session asks again, an answer that
-was stopped because its phone may not have Claude decide any more, a mode that monad put back, instructions that were left out because of a link.
+was stopped because its phone may not have Claude decide any more, a mode that monad put back, instructions that were left out because of a link,
+and since 2027-01-01 another AI that goes on with the chat at a limit, or the first one that has it again (`handover`, record 0026).
 It is never on an event that ends a turn in the place of `turn_ended`, nor on one with `notSent`. An older monadd sends it on none, so absent
 means "not known". The kind of the event and its `message` stay as they were, and an app that does not know the field shows it as before.
 
@@ -1710,8 +1732,8 @@ what it asked for may have been done by then. (While its body still comes, that 
 and 30 seconds at most, but nothing of the body is kept from there on.) Only the phone's own `DELETE /app/v1/device`
 gets the answer of its route. When the door closes or monadd stops, its connection is closed without an answer and never
 with `device_revoked`: every phone with a request in flight would otherwise read, signed, that it was removed. When the
-last device is revoked, both are true, and the revocation comes first: its requests in flight get `device_revoked`, and
-the door closes once these answers are out. Not so when app-keys.json was exchanged or lost and a pairing is opened with
+last device is revoked, its requests in flight get `device_revoked`, and the door closes a minute later and never before
+these answers are out. Not so when app-keys.json was exchanged or lost and a pairing is opened with
 other keys: the phones of the old ones are revoked, the door closes at once, and a request whose body still comes gets no
 answer.
 
@@ -1809,7 +1831,7 @@ What does not pass counts as **unsigned**. An unsigned answer is one of three th
 
 | What came | What the phone says |
 |---|---|
-| 502, 503 or 504 | The computer is on, but monadd does not answer there. An everyday state, and what the last phone gets once it was revoked: the app offers to pair again here too |
+| 502, 503 or 504 | The computer is on, but monadd does not answer there. An everyday state, and what the last phone gets that was revoked and asked nothing in the minute behind that: the app offers to pair again here too |
 | 408 or 413 | It did not get through: too large, or the connection too slow |
 | any other, a 3xx too | Something else answers at this address. Also a monad that was set up anew, which has other keys: pair again |
 | nothing | The computer cannot be reached |
@@ -1909,19 +1931,22 @@ It writes each of them before the step that needs it: the item before `pair` goe
 cannot write, it does not take that step, and the app says so. Only the door may be an old one; that costs one
 `door_changed`.
 
-An app that was ended goes on from the item, also when the same code is scanned again. The same code is the same link, to
-the byte. Without `random` it asks `pair` again, with the same keys and the same `commit`, and gets the answer that was
-lost. The five minutes and the three entries of a code hold over a restart of the app, because the item has both.
-(Without them, somebody at the other end who never ended the pairing kept a phone at it for an hour, and a person who
-ended the app after every second entry made 56 on one code. Both in a model of the two sides.)
+An app that was ended goes on from the item, also when the same code is scanned again. The same code is the same
+pairing: the address, both ids, the secret and both keys are the same. The addresses at home are only in the code on the
+screen and do not count (record 0023, "Pairing at home"). Without `random` it asks `pair` again, with the same keys and
+the same `commit`, and gets the answer that was lost. The five minutes and the three entries of a code hold over a
+restart of the app, because the item has both. (Without them, somebody at the other end who never ended the pairing kept
+a phone at it for an hour, and a person who ended the app after every second entry made 56 on one code. Both in a model
+of the two sides.)
 
 **At `paired`** the app writes the device's id, the link's address, machine id and keys, its own two keys and the door as
 the record of that computer, and only then throws the item away. When it was ended between the two, it asks once more and
 gets `paired` again.
 
-**The links whose code ended on the phone** it remembers besides, each as its SHA-256 and the time when it was read,
-and it refuses such a link: at least the newest 100, and none of them goes because time has passed. A code whose item
-was thrown away could otherwise be read again, with three new entries and five new minutes.
+**The codes that ended on the phone** it remembers besides, each as the SHA-256 of its pairing's id and the time when it
+was read, and it refuses such a code in both of its texts: at least the newest 100, and none of them goes because time
+has passed. (An app from before kept the SHA-256 of the whole link, and those marks still count.) A code whose item was
+thrown away could otherwise be read again, with three new entries and five new minutes.
 
 **Another code** can be read at every step, and takes the place of the item with its keys. It never touches the record of
 a computer that is paired already. What is no link that the app takes changes nothing. When the link has the machine id
@@ -2158,7 +2183,9 @@ while it pairs, an unsigned 403 to `pair` and an unsigned 401 to `pair/token` me
 work, make a new one. An unsigned 429 means the same: it takes the place of these two when too many requests failed,
 from anybody, and a code that works never gets it. Every other unsigned answer goes by the table above. A filter refuses
 `pair` with an unsigned 403 as well, a phone without a Tailscale login for instance, and without a signature nobody can
-tell the two apart, so the app's sentence has room for both.
+tell the two apart, so the app's sentence has room for both. At home (record 0023) whoever answers has shown the key of
+the code, so an unsigned 401, 403 or 429 is the computer's own there: it does not know this code any more, and the app
+says that.
 
 A pairing without a device is kept for one more minute after its five, or after it failed or was cancelled, and the door
 with it, unless the next one is opened before that. In that minute the phone gets its signed `pairing_expired` or
@@ -2235,10 +2262,11 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
   so whoever holds the port can try whether a body that he guessed is the one. A message has an id that nobody can
   guess, an answer to a question has the hash of its card, and a pairing has `reveal`; only the few bodies without any
   of these can be guessed.
-- **The last phone is told that it was revoked only while a request of it is in flight.** With nobody paired the door
-  closes ("The door"), so otherwise that phone gets 502 from then on, the same as while monadd is down. To keep a port
-  open for a computer that nobody is paired with, only to say this once, is not worth it. When the door opens for the
-  next pairing, the old phone gets `door_changed` and then `device_revoked`.
+- **The last phone is told that it was revoked only when it asks within a minute.** Then the door closes ("The door"), and
+  that phone gets 502 from then on, the same as while monadd is down. To keep a port open for longer on a computer that
+  nobody is paired with, only to say this once, is not worth it. When the door opens for the next pairing, the old phone
+  gets `door_changed` and then `device_revoked`. (Until 2027-01-01 there was not even the minute. It was thought not to
+  be worth it either, but then a phone that is paired only at home never heard it, seen with a real monadd.)
 - **What was kept can be read by who gets the agree key later.** It does not change, so sealed bytes that somebody
   recorded open with a key file from a backup years after. The state directory's key file does not belong in a backup.
 - **A program that runs as the owner** can read the machine's keys, as it can read the daemon token (record 0009). It
@@ -2312,7 +2340,9 @@ line:
 - The four digits are in the answer of `confirm` to six that fit, and in no other answer, no refusal, no log and no
   audit. `monad device pair` shows them until the phone is paired or the pairing ends, and never the six.
 - A revocation answers a request in flight with `device_revoked`, that of the last device too, before the door closes,
-  and one that the phone still makes in its pairing's name; the phone's own `DELETE` gets its answer; a door that closes
+  and one that the phone still makes in its pairing's name. The last device that the computer removed gets it for a minute
+  more, on every way that was open, and nobody gets anything that he would not get with another phone paired. The phone's
+  own `DELETE` gets its answer, and the door closes behind it; a door that closes
   answers none, no refusal that waits for its body either. A revoked phone that does not read loses its connections,
   also where the system's buffers took the whole answer, and also when another process revoked it, once a stream finds
   that out. No other phone loses one with it, not even while only the head of its request is there, nor does the phone
@@ -2641,8 +2671,8 @@ solve" there.
 - `apps/daemon/test/app-door.test.ts`: a real monadd with `--app-port 0`, a temporary `MONAD_HOME` and test
   mode, and the test phone: the whole pairing, a second phone racing for the code, replayed and foreign nonces,
   signatures over another path, body, query or machine, wrong digits three times, five wrong secrets, a revoked device
-  with a stream open, the last device leaving and the listener closing, the port taken, the refusal of test mode in the
-  default state directory.
+  with a stream open, the last device leaving and the listener closing, the last one that the computer removed hearing it
+  at home, the port taken, the refusal of test mode in the default state directory.
 - "Proof on both sides", in the daemon: "The rules that tests hold" names the files. `proof-phone.test.ts` holds the
   test phone itself to its checks, against a small door that can lie in every one of them.
   `app-unplaced-folder.test.ts`: a folder that monad cannot place.

@@ -78,6 +78,10 @@ describe("Engine public exports", () => {
       "execFile",
       // For programs that the backends start one after the other.
       "timeLimit",
+      // And what a program under the name node really is, before one runs in a folder of somebody else's.
+      "isBunForNode",
+      "realPath",
+      "versionManagerShim",
       "parseAddedLines",
       "diffBetween",
       "getBranchDiff",

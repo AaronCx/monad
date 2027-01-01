@@ -28,7 +28,7 @@ import { PAIRING_KEPT_MS, PAIRING_LIFE_MS, PairingBook, WRONG_SECRETS_ALLOWED } 
 import { DRAINS_PER_SENDER } from "../src/app/proof.ts";
 import { APP_ROUTES, type AppRoute } from "../src/app/routes.ts";
 import { type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, control, waitFor } from "./helpers.ts";
+import { bootDaemon, clockAhead, control, waitFor } from "./helpers.ts";
 
 /**
  * The proof on both sides (decision record 0014) at the real app listener: a phone that proves itself pairs, reads,
@@ -319,6 +319,15 @@ describe("the endings", () => {
     return got;
   }
 
+  /** No minute longer behind the last phone that the computer removed: what holds the door then is its last answer alone. */
+  const noMinute = { removedKeptMs: 0 };
+
+  function revokeElsewhere(s: Setup, phone: TestPhone, by: "computer" | "self" = "computer"): void {
+    const elsewhere = new DeviceStore({ dbPath: join(s.home, "monad.db") });
+    elsewhere.revoke(phone.deviceId as string, by);
+    elsewhere.close();
+  }
+
   /** A request that names another door, so it is refused before its body is read. */
   const fromOldDoor = (phone: TestPhone) =>
     phone.prepare("POST", "/app/v1/search", { body: { q: "zebra" }, fields: { door: toBase64Url(new Uint8Array(16)) } });
@@ -387,7 +396,7 @@ describe("the endings", () => {
   });
 
   test("so it does on a request under the id of its pairing, which it asks with until it knows that it is paired", async () => {
-    const s = openDoor(tempHome());
+    const s = openDoor(tempHome(), noMinute);
     const phone = await pairedPhone(s.door);
     const { pairingId } = phone.link as ProofPairingLink;
     const request = phone.prepare("POST", "/app/v1/pair/token", { body: { pairingId, reveal: phone.reveal } });
@@ -406,16 +415,14 @@ describe("the endings", () => {
     const s = openDoor(tempHome());
     const phone = await pairedPhone(s.door);
     const held = await startHeld(s.door, phone);
-    const elsewhere = new DeviceStore({ dbPath: join(s.home, "monad.db") });
-    elsewhere.revoke(phone.deviceId as string, "computer");
-    elsewhere.close();
+    revokeElsewhere(s, phone);
     held.rest();
     expect(said((await held.answer) as PhoneResponse)).toEqual(refused(401, "device_revoked"));
     expect(sessionsOf(s)).toEqual([]);
   });
 
   test("the last phone, revoked while its body still comes, gets its answer whole before the door closes", async () => {
-    const s = openDoor(tempHome());
+    const s = openDoor(tempHome(), noMinute);
     const phone = await pairedPhone(s.door);
     const port = s.door.port as number;
     const held = await startHeld(s.door, phone);
@@ -444,7 +451,7 @@ describe("the endings", () => {
         reply.json(200, {});
       },
     };
-    const s = openDoor(tempHome(), { routes: [...APP_ROUTES, slow] });
+    const s = openDoor(tempHome(), { ...noMinute, routes: [...APP_ROUTES, slow] });
     const phone = await pairedPhone(s.door);
     const answer = phone.send("POST", "/app/v1/slow", { body: {} });
     await waitFor(() => arrived, "the request");
@@ -476,7 +483,7 @@ describe("the endings", () => {
   });
 
   test("the last phone cannot hold the door open for longer than a body may take", async () => {
-    const { s, phone } = await pairedAt({ provenTimeoutMs: 300 });
+    const { s, phone } = await pairedAt({ ...noMinute, provenTimeoutMs: 300 });
     const { bytes, headBytes } = phone.prepare("POST", "/app/v1/challenge", { body: "x".repeat(1000), headers: {} });
     const never = Promise.withResolvers<void>();
     cleanups.push(() => never.resolve());
@@ -565,7 +572,7 @@ describe("the endings", () => {
   });
 
   test("a phone that another process revoked loses its connections once a stream of it finds that out", async () => {
-    const s = openDoor(tempHome(), { keepaliveMs: 100 });
+    const s = openDoor(tempHome(), { ...noMinute, keepaliveMs: 100 });
     const [other, lost] = [await pairedPhone(s.door, "Other"), await pairedPhone(s.door, "Lost")];
     const open = (phone: TestPhone, path: string) => openWith(s, phone.prepare("GET", path).bytes);
     const askOldDoor = (phone: TestPhone) => openWith(s, fromOldDoor(phone).bytes);
@@ -576,19 +583,118 @@ describe("the endings", () => {
     const own = [paired, await askOldDoor(lost), await open(lost, "/app/v1/machine"), await open(lost, "/app/v1/stream")];
     expect(own.map(({ status, over }) => [status, over])).toEqual(["409", "409", "200", "200"].map((status) => [`HTTP/1.1 ${status}`, false]));
     const kept = [await open(other, "/app/v1/machine"), await askOldDoor(other), await open(other, "/app/v1/stream")];
-    const revokeElsewhere = (phone: TestPhone): void => {
-      const elsewhere = new DeviceStore({ dbPath: join(s.home, "monad.db") });
-      elsewhere.revoke(phone.deviceId as string, "computer");
-      elsewhere.close();
-    };
-    revokeElsewhere(lost);
+    revokeElsewhere(s, lost);
     await waitFor(() => own.every(({ over }) => over), "its connections to be cut", 30_000);
     // It comes again and does not know this door yet. No revocation is to come that would close this one.
     const again = await askOldDoor(lost);
     await waitFor(() => again.over, "the end behind the refused body");
     expect(kept.map(({ over }) => over)).toEqual([false, false, false]);
     // With the last phone the door closes, whoever revoked it.
-    revokeElsewhere(other);
+    revokeElsewhere(s, other);
+    await waitFor(() => s.door.port === undefined, "the door");
+  });
+
+  test("the last phone that the computer removed hears it for a minute more, and nobody hears more than with another phone paired", async () => {
+    /** What everybody hears who can ask by then: the phone with both of its ids and with its code, somebody with its id, and a stranger. */
+    const asked = async (another: boolean) => {
+      const s = openDoor(tempHome());
+      if (another) {
+        await pairedPhone(s.door, "Another");
+      }
+      const phone = await pairedPhone(s.door);
+      const link = phone.link as ProofPairingLink;
+      const nonce = await phone.challenge();
+      const stream = await phone.openStream();
+      s.door.revoke(phone.deviceId as string, "computer");
+      await stream.ended;
+      await s.door.refresh();
+      const stranger = phoneAt(s.door.port as number, "Stranger");
+      const heard = [
+        await phone.machine(),
+        await phone.send("GET", "/app/v1/stream"),
+        await phone.send("POST", "/app/v1/sessions", { body: newChat("p-1", "list the files"), nonce }),
+        await phone.send("DELETE", "/app/v1/device"),
+        await phone.send("GET", "/app/v1/none"),
+        await phone.collect({ unsigned: true }),
+        await phone.pair(link, {}, { unsigned: true }),
+        await stranger.pair(link, {}, { unsigned: true }),
+        await stranger.machine({ auth: false }),
+        await stranger.machine({ auth: false, headers: { "monad-device": phone.deviceId as string } }),
+      ].map(said);
+      expect(sessionsOf(s)).toEqual([]);
+      return { s, phone, heard };
+    };
+    const { s, phone, heard } = await asked(false);
+    const removed = refused(401, "device_revoked");
+    const nobody = refused(401, "unauthorized", false);
+    const noCode = refused(403, "pairing_invalid", false);
+    expect(heard).toEqual([removed, removed, removed, removed, removed, nobody, noCode, noCode, nobody, nobody]);
+    expect(heard).toEqual((await asked(true)).heard);
+    // A monadd that is started again in that minute does not open for it.
+    await s.close();
+    const next = openDoor(s.home);
+    await next.door.start();
+    expect(next.door.port).toBeUndefined();
+    expect(await phone.machine().catch(() => "nobody there")).toBe("nobody there");
+  });
+
+  test("that minute ends by itself, also when somebody puts the computer's clock back in it", async () => {
+    const clock = clockAhead();
+    cleanups.push(clock.restore);
+    const s = openDoor(tempHome(), { removedKeptMs: 300 });
+    const phone = await pairedPhone(s.door);
+    s.door.revoke(phone.deviceId as string, "computer");
+    clock.by(-3_600_000);
+    await waitFor(() => s.door.port === undefined, "the door");
+    expect(s.lines.at(-1)).toBe("monadd: the app listener closed: no pairing is open and no device is paired");
+  });
+
+  test("a monadd that is shut down in that minute closes at once", async () => {
+    const s = openDoor(tempHome());
+    const phone = await pairedPhone(s.door);
+    const port = s.door.port as number;
+    s.door.revoke(phone.deviceId as string, "computer");
+    await s.door.refresh();
+    expect(s.door.port).toBe(port);
+    await s.door.close();
+    expect(s.door.port).toBeUndefined();
+    expect(await phone.machine().catch(() => "nobody there")).toBe("nobody there");
+  });
+
+  test("the minute is that of the phone which the computer removed, also where the last one removed itself behind it", async () => {
+    const clock = clockAhead();
+    cleanups.push(clock.restore);
+    const s = openDoor(tempHome());
+    const [lost, other] = [await pairedPhone(s.door, "Lost"), await pairedPhone(s.door, "Other")];
+    s.door.revoke(lost.deviceId as string, "computer");
+    clock.by(PAIRING_KEPT_MS / 2);
+    expect((await other.removeSelf()).json).toEqual({ removed: true });
+    await s.door.refresh();
+    expect(said(await lost.machine())).toEqual(refused(401, "device_revoked"));
+    clock.by(PAIRING_KEPT_MS / 2);
+    await s.door.refresh();
+    expect(s.door.port).toBeUndefined();
+  });
+
+  test("the last phone that another process removed hears it for a minute from when its stream found out, unless it removed itself there", async () => {
+    const clock = clockAhead();
+    cleanups.push(clock.restore);
+    const s = openDoor(tempHome(), { keepaliveMs: 100 });
+    const phone = await pairedPhone(s.door);
+    const stream = await phone.openStream();
+    revokeElsewhere(s, phone);
+    await stream.ended;
+    await s.door.refresh();
+    // Its stream ended without a word, so it asks.
+    expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
+    clock.by(PAIRING_KEPT_MS);
+    await s.door.refresh();
+    expect(s.door.port).toBeUndefined();
+
+    const next = await pairedPhone(s.door, "Next");
+    const last = await next.openStream();
+    revokeElsewhere(s, next, "self");
+    await last.ended;
     await waitFor(() => s.door.port === undefined, "the door");
   });
 

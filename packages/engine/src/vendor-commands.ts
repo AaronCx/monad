@@ -97,6 +97,18 @@ export function refusesCommand(backend: string | undefined, prompt: readonly Con
   });
 }
 
+/**
+ * Whether a message begins with a command, as the session's backend may take it: by its first text or its last one, since some read all of
+ * them as one and Claude Code only what stands last. `/usr/bin/env` is a path, and so is every first word with a second slash.
+ */
+export function beginsWithCommand(backend: string, prompt: readonly ContentBlock[]): boolean {
+  const texts = prompt.flatMap((block) => (block.type === "text" ? [block.text] : []));
+  return [texts.at(0), texts.at(-1)].some((text = "") => {
+    const word = (isCodex(backend) ? CODEX_COMMAND : COMMAND).exec(text)?.[1];
+    return word !== undefined && !word.includes("/");
+  });
+}
+
 /** The vendor's list of its commands without those that monad refuses: a client would offer what always fails. */
 export function withoutRefusedCommands(backend: string | undefined, params: SessionNotification): SessionNotification {
   const { update } = params;

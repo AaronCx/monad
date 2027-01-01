@@ -19,8 +19,16 @@ public enum PairingWords {
         switch notice {
         case .noLink: "This is not a code of monad. Run \"monad device pair\" on your computer and scan the code there."
         case .olderMonad: "This code is from an older monad. Update monad on your computer and make a new code."
+        case .newerMonad: "This code is from a newer monad. Update this app and scan the code again."
+        case .cameraOnly: "This link works only as a code in front of the camera. Scan it on the computer's own screen."
         case .notInTailnet: "This code does not lead to a computer in Tailscale. Scan the code on your computer's own screen."
+        case .leadsAway:
+            "This code leads out of your own network and out of Tailscale, so this phone did not take it. Scan the code on your computer's own "
+                + "screen."
         case .endedBefore: "This phone used this code before. \(anew)"
+        case .otherText:
+            "This code says that it is the one of this pairing, and it is not the same. It was changed on its way, so this phone did not take it. "
+                + "The pairing that is under way stays as it is."
         case .keychain: "This phone could not save the code. Unlock the phone and scan it again."
         case .noKey: "This phone could not make a key. Set up a passcode and Face ID or Touch ID first."
         case .ended(let why): of(why)
@@ -54,6 +62,12 @@ public enum PairingWords {
         case .doesNotWork:
             "This code does not work. \(anew) If the new code does not work either, check that Tailscale on this phone is signed in with your "
                 + "account."
+        case .changed:
+            "This code says that it is the one from before, and it is not the same. One of the two was changed on its way. Make a new code and scan "
+                + "it on the computer's own screen."
+        case .unknownThere:
+            "The computer does not know this code any more. Run \"monad device pair\" again, and leave it running until this phone is paired."
+        case .removed: "The computer removed this phone. Make a new code if you want to pair it."
         case .broken: "This phone lost the pairing that it had begun. \(anew)"
         case .keyGone: "This phone lost its key for this pairing, as it does when Face ID or Touch ID is changed. \(anew)"
         }
@@ -67,10 +81,11 @@ public enum PairingWords {
         + "The computer's own list keeps the old entry. Take it off there afterwards with \"monad device revoke\"."
 
     /// The code names a computer that is paired, and has other keys. That is so when the computer lost the file with its keys, and when
-    /// somebody changed the link. The phone cannot tell the two apart, and the person can.
+    /// somebody changed the code or made one of his own. The phone cannot tell the two apart, and the person can.
     public static func otherKeys(_ name: String) -> String { "This code has other keys than the \(name) that this phone knows." }
     public static func mayBeChanged(_ name: String, _ host: String) -> String {
-        "It leads to \(host). If monad was not set up anew there, the link was changed on its way. Scan the code on the computer's own screen. "
+        "It leads to \(host). If monad was not set up anew on \(name), the code was changed on its way or comes from another computer. "
+            + "Scan the code on the computer's own screen. "
             + "If you pair anyway, what this phone has saved of \(name) is deleted when that is done, also drafts and messages that were not sent."
     }
 
@@ -90,9 +105,10 @@ public enum PairingWords {
         switch trouble {
         // Also when the line broke or was too slow, so it is not said that nobody is there.
         case .unreachable: "No answer from \(host). Is it awake, and is Tailscale on here and there? \(goesOn)"
+        case .notAtHome(let miss, let hasTailnet): notAtHome(miss, hasTailnet, in: state, host)
         case .noMonadd:
-            "\(host) is on, but monadd does not answer there. \(goesOn) If you ended \"monad device pair\" there, run it again and scan the new "
-                + "code."
+            "\(host) is on, but monadd does not answer there. \(goesOn)"
+                + (isSent(state) ? "" : " If you ended \"monad device pair\" there, run it again and scan the new code.")
         case .notThrough: "That did not get through, because the connection is too slow. \(goesOn)"
         case .stranger: "Something else answers at \(host). \(goesOn)"
         case .tooManyRequests: "\(host) got too many requests from this phone. It is asked again in a minute."
@@ -117,6 +133,30 @@ public enum PairingWords {
         }
     }
 
+    /// A person who has no Tailscale is not told to switch it on. iOS does not say what the person answered, so its no is only said after a look.
+    private static func notAtHome(_ miss: HomeMiss, _ hasTailnet: Bool, in state: PairingFlow.State, _ host: String) -> String {
+        var inTheWay = "A guest network or the computer's firewall can be in the way"
+        inTheWay += isSent(state) ? "." : ", and the computer's screen names addresses that are not in the code. If the code is gone there, make a new one."
+        let either = "Join the network that the computer is in, or switch Tailscale on here and there."
+        return switch (miss, hasTailnet) {
+        case (.silent, false): "No answer from \(host). This phone has to be in the same network as the computer. \(inTheWay) \(goesOn)"
+        case (.silent, true): "No answer came in this network or through Tailscale. \(either) \(inTheWay) \(goesOn)"
+        case (.notAllowed, false):
+            "This phone does not let monad use the local network, and the computer is there. Allow it in Settings. \(goesOn)"
+        case (.notAllowed, true):
+            "This phone does not let monad use the local network, and no answer came through Tailscale. Allow it in Settings, or switch Tailscale on "
+                + "here and there. \(goesOn)"
+        case (.noNetwork, false): "This phone is in no home network now. Turn on Wi-Fi and join the network that the computer is in. \(goesOn)"
+        case (.noNetwork, true): "No answer came through Tailscale, and this phone is in no home network now. \(either) \(goesOn)"
+        case (.broke, _): "\(host) was here a moment ago, and then no answer came from it. \(goesOn)"
+        }
+    }
+
+    /// Once the approval went out, a code that is gone there can mean that the computer has this phone. A new one would leave a second entry in its list.
+    private static func isSent(_ state: PairingFlow.State) -> Bool {
+        if case .finishing = state { true } else { false }
+    }
+
     private static func notSaved(_ state: PairingFlow.State, _ host: String) -> String {
         switch state {
         case .opening: "The Keychain of this phone did not answer. Unlock the phone and try again."
@@ -129,6 +169,10 @@ public enum PairingWords {
     // MARK: The digits
 
     public static let pairingWith = "You are pairing with"
+    /// Below the address at home, small. Whoever makes a false code can write any name into it.
+    public static func unchecked(_ name: String) -> String { "The code calls it \(name). That name was not checked." }
+    /// Beside the camera, while another code is looked for. `hasOneName`: `host` is no list of places.
+    public static func goOn(with host: String, hasOneName: Bool) -> String { "Go on with \(hasOneName ? host : "this computer")" }
     public static let typeThese = "Type these on the computer"
     public static let thenTheFour = "Then type the four digits that the computer shows"
     public static let fromThereOnly =

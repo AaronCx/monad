@@ -172,7 +172,7 @@ Decision records 0005, 0007 and 0009.
 Claude Code can also run on a model of the person's own server (`claude-local:<provider>/<model>`, decision record 0025). It never talks to that server itself. `src/claude-local.ts` changes the
 start of `claude.ts` so that Claude Code takes a door of monadd's for Anthropic's server, whatever the person's settings say, and keeps the files with the sign-in and the chats with Claude from the model. It refuses to start
 under an administrator's settings that lead elsewhere. `src/native/claude-door.ts` answers such a request with the client of monad's own loop, so that who answers and the size are looked after there.
-Such a session always asks, and keeps its model.
+Such a session always asks, and keeps its model. It can go on with a chat of another AI's that is at its limit (decision record 0026).
 
 A session can run with Codex (`codex-acp`, decision record 0020), when a person picks it at the computer or on a phone. It is for sessions that a person
 talks with, and everything asks there until a person has nothing ask. codex-acp starts monad's gate in Codex's place, and the gate
@@ -196,7 +196,7 @@ looks at the disk itself for what a person reads. In place of a shell opencode s
 an installed monadd is that gate when `MONAD_OPENCODE_GATE` is in its environment. Behind it a second lock holds where the gate's file is
 gone. Before each session opencode has to pass a trial in the same process, with monad as its model. `createOpencodeBackend` is its factory.
 opencode takes no model by itself, and the model says which provider gets the chat: so a session names one from its start on, has only that provider's
-part of opencode, and never goes to another provider (`packages/engine/src/gated-harness.ts`). Where nothing asks opencode asks all the same, and monad says yes. `src/opencode/look.ts` says how opencode stands and which models it has,
+part of opencode, and never goes to another provider by a choice in the chat (`packages/engine/src/gated-harness.ts`). Where nothing asks opencode asks all the same, and monad says yes. `src/opencode/look.ts` says how opencode stands and which models it has,
 with no way out of the computer: a proxy that refuses is all that it reaches. What a plan of GitHub Copilot's lacks of these a session hears, and `src/opencode/told.ts` keeps it for the lists. `src/opencode/sign-in.ts` runs opencode's own sign-in for `monad harness login opencode`.
 
 A native session has no second process to contain: its tools run inside monadd. So its file tools
@@ -244,6 +244,20 @@ with `--db`.
 Startup can distinguish a released runner from another process with the same ID (decision record 0014,
 "Writing"). The locks require a private local filesystem. A missing or replaced file says nothing, and
 neither does a copy of the database on another computer: the pid then decides.
+
+Two more tables on that handle say which AI goes on where another one reached its limit (decision record 0026, `packages/engine/src/next-tables.ts`):
+the person's list (`next_ais`), and the AIs that had a session, each with its conversation and with what it does not know of the
+log yet (`session_ais`). A session moves from one to the other in the transaction of the event that says so, an `error` with
+`handover`. What an AI missed goes before its next message as a record (`handovers.ts` and `story.ts`), which the log never has,
+and again with every one after that until it has answered one. A session without rows is as it was before there was a list.
+
+What moves a session is a `LimitReachedError` of its backend (`packages/backends/src/limit.ts` says which errors of a vendor are one). Inside the
+same turn `SessionManager` chooses the next one of the list, ends the first backend, starts the other, and writes the change in the step in
+which that one takes the message (`beforeSend`); `packages/engine/src/takeover.ts` has the sentences and the rules. Where nobody goes on, the error that
+ends the turn says why for an app too, in one word beside its sentence (`limit` in `ErrorPayloadSchema`). What the engine cannot
+know it asks through `NextAis`, which only monadd gives it (`apps/daemon/src/next.ts`): which sessions the list is for, who gets a
+chat there now, and why one cannot go on. `SessionManager.goBack` gives the session to its first AI again, and only a person asks for that.
+monad's own loop has no conversation of its own, so it reads the record in the place of what was before the change (`logForLoop`).
 
 A fourth is what the phone's list of sessions shows of each log (`packages/engine/src/summary.ts`,
 table `session_summary`): the last line, the context of the newest `usage_update`, how the newest
@@ -294,7 +308,8 @@ every request:
   `POST /v1/shutdown`, which answers `202 {"shuttingDown":true}` and then runs the daemon's one
   graceful shutdown (cancel in-flight turns, which resolves held permission requests as
   cancelled and gives a phone's message that no vendor has yet back to its queue, stop every
-  vendor process, including one still starting or being stopped, then
+  vendor process, including one still starting or being stopped, and the Claude Code that an
+  adapter started (not on Windows, decision record 0005), then
   close the server and the store, remove `monadd.json` and
   `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
@@ -306,6 +321,9 @@ every request:
   again (decision record 0018). Any other word is refused: only a phone can choose it, with a signature.
   `GET /v1/app/permissions` lists the phones that may, for each of the two by itself, and the sessions where it is so, and
   `DELETE /v1/app/permissions/skip` or `/auto` takes it from all of them. No request lets a phone do it.
+- `GET /v1/app/next` (decision record 0026): who goes on at a limit, how each one stands after a new look, and who else can be on the list.
+  `PUT` with `{"entries":[...]}` sorts it, shortens it or empties it, and refuses an id that is not on it: no request adds anybody.
+  `POST /v1/sessions/<id>/back` with `{}` gives a session to its first AI again and answers `{"changed":...}`. A phone has routes of its own for both (`next-v1` and `next-v2`, below).
 - `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
   derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
   `session/list` over ACP carries the title in `SessionInfo.title`.
@@ -366,8 +384,9 @@ answer to a message does that was signed for it (`SessionManager.backendFor`), a
 monad extensions on top of ACP, all under the `monad.sh` prefix: the `_meta` keys
 `monad.sh/replayCount` (session/load response) and `monad.sh/status` (session/list entries),
 plus the `_monad.sh/error` notification carrying appended error events (for example a failed
-vendor context restore) to live clients, and `_monad.sh/permissions_changed` with each change of who
-says yes in the session (decision record 0018). Unknown notifications are dropped by SDK-based
+vendor context restore) to live clients, `_monad.sh/permissions_changed` with each change of who
+says yes in the session (decision record 0018), and `_monad.sh/options_changed` with each other model
+or effort that somebody chose for it. Unknown notifications are dropped by SDK-based
 clients, so non-monad editors are unaffected.
 
 Two more `_meta` keys on `session/new` (decision record 0011):
@@ -448,11 +467,12 @@ Replay reads the status and its events in one SQLite snapshot.
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open, a minute longer when one ended without
-a device, and while a device is paired, and has twenty-nine standard routes under `/app/v1` (the two requests of a pairing,
+a device, while a device is paired, and a minute longer when the computer removed the last one, and has thirty-two standard routes under `/app/v1` (the two requests of a pairing,
 a nonce, the machine, the machine stream, remove itself, since milestone 3a the sessions, their marks, a session's log
 in pages or as a stream, and the search, since milestone 3b the registered folders and those of an area, a start, a
 message, the queue, the model and effort, another provider, who says yes, cancel and close, since milestone 4 the open questions and
-the answer to one, since milestone 5 the tokens that the sessions used, and a picture or a text file for a message and the same one again); nothing of the master listener exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
+the answer to one, since milestone 5 the tokens that the sessions used, a picture or a text file for a message and the same one again, and the list of the
+AIs that go on at a limit with the way back from one of them); nothing of the master listener exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
 (Upgrade) or for a tunnel (CONNECT) is cut on both listeners.
 
 Where the person switched it on (`home` in `app.json`, off by default), a phone in the same network gets to these routes without Tailscale (decision record 0023):
@@ -491,7 +511,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   phone's six digits on the computer, and `paired` once the approval key signed);
 - `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`. The machine's answer
   has the list of harnesses (capability `harness-v1`, decision record 0016), which `apps/daemon/src/harnesses.ts` keeps:
-  a request gets what was last seen at once, and starts a new look in the background when that is old. `ways` in it are the other ways to this
+  a request gets what was last seen at once, and starts a new look in the background when that is old. `receiver` in an entry is who gets a message to a
+  session with Claude Code or Codex, as a finished sentence; absent where that is not known, or was seen too long ago to say it. With any
+  other the `provider` or the description of the chosen model says it. `ways` in it are the other ways to this
   computer that are switched on now (`ways-v1`, decision record 0023), and for a phone that signs another address than Tailscale's of now that one too;
 - what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=` (summaries, newest activity first,
   at most 100 a page), `GET /app/v1/sessions/<id>` (one summary), `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
@@ -534,6 +556,23 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   machine's backends and a session's options say what this phone can choose, and what is different where nothing asks with that harness. `modes-examples.json` in `packages/protocol/src`
   has the requests with their answers for the tests of both sides. With `auto` in place of `skip` Claude decides by itself (capability
   `auto-v1`, `auto-examples.json`);
+- the next AI at a limit (capability `next-v1`): `GET /app/v1/next` has the computer's list of who goes on with a chat where another AI reached its limit, each with the
+  sentence that a person agreed to and whether it would go on now, as it was last seen. `PUT /app/v1/next` (`entries`, the ids that stay, in their order) sorts it, shortens it and
+  with none switches it off, ten times a minute for one device (`apps/daemon/src/app/next.ts`). Nobody is put on it from a phone, also not one that went from it: an id that is not
+  on it is `invalid_request`, and nothing changes. In a summary `standsIn` says who has the chat in place of the AI that it began with, and
+  `POST /app/v1/sessions/<id>/back` (`{}`) gives it back to that one. None of these is signed: who is on the list was agreed to at the computer, and the first AI had the
+  chat already and asks. A takeover and a return, from the computer too, take back every open one-time number first, so that nothing signed for the other AI comes behind them
+  (`SessionManager.takeBackNumbers`). It can end a fix that the first AI does not have, after which a person is asked about every change, and never a review, where no phone
+  writes (`AppWriting.goBack`). In the log both changes are an `error` with `notice`, whose `message` an older app shows as it is. `next-examples.json` has the requests
+  with their answers and the log of a takeover and a return, for the tests of both sides.
+  The capability `next-v2` is said beside `next-v1` and means two things more, always both of them. `PUT /app/v1/next` takes `was`, the ids in the order that the phone had
+  shown: where the list has others by now, or another order, nothing changes, and that is `invalid_request` with a sentence of its own. A list that is the wanted one already is the
+  answer whatever `was` says, so a phone can send a request again whose answer was lost. It is judged in the transaction that
+  writes, because the command line writes the list beside monadd. A monadd with `next-v1` alone refuses a body that has `was`. And where nobody went on, the `error` that ends
+  the turn has `limit`: `name`, who is at the limit, `until`, where the vendor said so, and `next`, which is `off` where nobody but that one is on the list, `nobody` where
+  somebody else is and none of them could, and `not_here` where the list is not for this chat, or not for this message, such as a command. It is `nobody` too where the only
+  other one on the list has the chat by then: its vendor turned out never to have had the message, or another monadd gave it the chat meanwhile. The `message` is as it was
+  before, and no other error has `limit`. `next-examples.json` has all of that too;
 - small things that an app needs beside these (capability `details-v1`, decision record 0014): `shown` in a start, what the person
   saw as they signed it, which refuses the start when it is not so any more (`AppWriting.changedSince`); `becomes` beside
   every `notSent` in the log (`waits`, `goes_on` or `dropped`); `folder` and `picked` in a summary; `backend` in a session's
@@ -615,7 +654,8 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   (`PUT /v1/app/ways`), which alone can tell whether port 7333 is free. The first says what that means and asks. While that door may be open,
   or a relay is on, `unexpose` keeps the address, because an older monadd checks every request with it.
 - `monad device expose --relay <host:port> [--yes]` and `unexpose --relay` (`relay-way.ts`) have monadd call a relay, or none, through the same
-  route. The first says what that means, asks, and prints the `monad relay` line to run on the relay's machine, which has this computer's name in it.
+  route. The first says what that means, asks, and prints the `monad relay` line to run on the relay's machine, which has this computer's name in it,
+  unless the line stands already.
 - `monad device pair [--name <text>]` (`pair.ts`) needs a terminal on stdin and stdout. It opens a
   pairing, draws the link as a QR code (`qr.ts`, byte mode, level L or M; `qr-terminal.ts`, half blocks,
   black on white from the fixed part of the 256-colour palette, 69 columns and 35 lines for a typical link, a
@@ -630,6 +670,12 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   or refused without a terminal.
 - `monad relay --allow <name> [--port N]` (`apps/cli/src/relay.ts`) is no command to monadd: it runs a relay on this machine until it is
   stopped (decision record 0023, "The relay"). `packages/protocol/src/relay.ts` has what is said on the wire, for it and for whoever calls it.
+- `monad relay install <me@server>`, `status`, `allow <name>` and `uninstall` (`relay-install.ts`, decision record 0023, "A server by one
+  command") put the same relay on a server with Debian or Ubuntu, over the person's own ssh (`ssh.ts`, `MONAD_SSH_BIN` for tests). What is done
+  there is one script for sh, `relay-server.sh`, and `install --show` prints it. `relay-text.ts` makes the relay one text while monad is built, from
+  `relay.ts` itself, so it may import nothing that a server has not: `@aaroncx/protocol/keys`, `@aaroncx/protocol/relay` and
+  `@aaroncx/engine/sockets` are for that, and have no package behind them. `~/.monad/relay.json` has the server, the relay's address and
+  whether somebody named that with `--address`. It is of the relay that monadd calls, so an install on a second server that fails leaves it.
 - `monad project add <folder> [--name <text>] [--area]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
   folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
   their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.
@@ -639,6 +685,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   Claude decides there, and the sessions where that is so. Each `allow` needs a terminal, the numbers of the phones where
   several are paired, and a typed word. It writes into monadd's database itself, whose path monadd says, because the daemon
   token is not to be enough for it.
+- `monad next`, `set <id> ...` and `off` (`apps/cli/src/next.ts`, decision record 0026): who goes on where an AI reached its limit. `set` needs
+  a terminal and a typed word where somebody comes new or changed, and writes into monadd's database itself, for the same reason.
+  `monad back <session>` (`back.ts`) gives a session to its first AI again.
 
 ## The native loop in monadd
 

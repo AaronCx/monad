@@ -232,6 +232,8 @@ import Testing
         try await screen.isRefused(with: Self.servers())
         #expect(talk.heldNotice == Self.chooseAgain)
         #expect(talk.outbox.first.flatMap { talk.note(for: $0) } == "Queued. Its model did not get it.")
+        // The same one again helps, so there is a button for it.
+        #expect(talk.outbox.first.map(talk.offersChoice) == true)
         let row = try #require(talk.items.last { if case .refused = $0.row.content { true } else { false } }?.row)
         let said = "Nobody has agreed yet that ollama gets this chat as it is set up now. To agree, choose its model again. The message waits: choose its model again, and it is sent."
         #expect(talk.note(on: row) == RowNote(words: "The agent did not get a message. The computer said:", said: said))

@@ -1,4 +1,4 @@
-import type { ErrorPayload } from "@aaroncx/protocol";
+import type { ErrorPayload, Handover, HandoverAi } from "@aaroncx/protocol";
 
 /**
  * Payloads of a session's log as monadd stores them (packages/protocol/src/events.ts), for tests of what is
@@ -61,6 +61,13 @@ export const config = (sessionId: string, model: string) => ({
     sessionUpdate: "config_option_update",
     configOptions: [{ id: "model", name: "Model", type: "select", currentValue: model, options: [] }],
   },
+});
+
+/** That another AI has the session from there on, as the chat says it. */
+export const handover = (why: Handover["why"], from: HandoverAi, to: HandoverAi, more: Partial<Handover> = {}) => ({
+  message: `${to.name} goes on here.`,
+  notice: true,
+  handover: { why, from, to, ...more },
 });
 
 export const permissionRequested = (sessionId: string, toolCallId: string) => ({

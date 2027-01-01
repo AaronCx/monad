@@ -1,13 +1,16 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
+import { isBunForNode, realPath, versionManagerShim } from "@aaroncx/checks";
 import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engine";
-import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { BackendSetupError, isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
-import type { AcpHarness } from "./harness.ts";
+import type { AcpHarness, CommandLine } from "./harness.ts";
+import { nodeBehind } from "./shim.ts";
+import { setUpCommand, vendorFolder } from "./vendor-folder.ts";
 
 /**
  * claude-agent-acp backend wiring: command-line resolution, fresh-session
@@ -131,6 +134,8 @@ export interface ClaudeBackendOptions {
   isChat?: (sessionId: string) => boolean;
   /** Where monad keeps commandEnv, in a folder of its own. Without it the commands of a Claude that decides by itself get what monad sets for Claude Code alone. */
   commandEnvFile?: string;
+  /** Whether another AI goes on where Claude reaches the limit of its plan, asked at each start. Without it none does. */
+  endsAtLimit?: () => boolean;
   /** What is otherwise in this start than in one with Claude (claude-local.ts). Throws where none may begin. */
   change?: (session: SessionRecord, hooks: BackendHooks, env: Record<string, string | undefined>, signal: AbortSignal) => Promise<ChangedStart>;
 }
@@ -430,8 +435,8 @@ function rulesIn(path: string, starts: "review" | "session"): RefusingRules {
 }
 
 /** The home folder of a process with this environment. */
-export function homeOf(env: Record<string, string | undefined>): string {
-  return envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir();
+export function homeOf(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): string {
+  return envValue(env, platform === "win32" ? "USERPROFILE" : "HOME", platform) ?? homedir();
 }
 
 /** A rule about files: its tool, with the "!" of an exception, and its path. */
@@ -652,11 +657,15 @@ function changesIn(folder: string, home: string, cwd: string): string {
  *   Anthropic's programs can each put another server in its place. Requests to
  *   the vendor's own are the same with it as without. `commandEnvFile` keeps it
  *   from the commands that Claude runs (commandEnv).
+ * - Where `endsAtLimit`, `autoContinueAtUsageLimit: false`, whatever the user's
+ *   own settings say: Claude Code is not to wait for its plan and go on by
+ *   itself with a message that another AI has by then. On 2.1.355 behind the
+ *   adapter that setting did nothing, true or false. It is here for a later one.
  */
 export function vendorSessionMeta(
   session: VendorSessionTraits,
   rules: RefusingRules = NO_RULES,
-  { address = VENDOR_ORIGIN, commandEnvFile }: { address?: string; commandEnvFile?: string } = {},
+  { address = VENDOR_ORIGIN, commandEnvFile, endsAtLimit = false }: { address?: string; commandEnvFile?: string; endsAtLimit?: boolean } = {},
 ): { claudeCode: { options: VendorOptions; emitRawSDKMessages: unknown } } {
   const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
@@ -665,6 +674,7 @@ export function vendorSessionMeta(
     ...(decides ? {} : { disableAutoMode: "disable" }),
     disableAllHooks: true,
     ...(decides ? { useAutoModeDuringPlan: false } : {}),
+    ...(endsAtLimit ? { autoContinueAtUsageLimit: false } : {}),
     env,
   };
   const permissions: RefusingRules = { ...rules, deny: [...rules.deny, ...VENDOR_DENIES] };
@@ -768,7 +778,7 @@ export interface PinnedPackage {
   bin: string;
 }
 
-const CLAUDE_AGENT_ACP: PinnedPackage = {
+export const CLAUDE_AGENT_ACP: PinnedPackage = {
   name: CLAUDE_AGENT_ACP_PACKAGE,
   version: CLAUDE_AGENT_ACP_VERSION,
   bin: "claude-agent-acp",
@@ -838,7 +848,7 @@ export function claudeAgentSearchRoots(
   env: Record<string, string | undefined> = process.env,
   moduleDir: string = import.meta.dir,
 ): string[] {
-  const vendor = join(monadStateDir(env), "vendor");
+  const vendor = vendorFolder(env);
   return isCompiled(moduleDir) ? [vendor] : [dirname(moduleDir), vendor];
 }
 
@@ -865,15 +875,15 @@ export function resolveClaudeAgentBin(
       others.push(`${found.otherVersion} at ${found.dir}`);
     }
   }
-  const vendorRoot = join(monadStateDir(env), "vendor");
-  const provision = `mkdir -p ${vendorRoot} && cd ${vendorRoot} && bun add ${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION} (or set ${BACKEND_CMD_ENV} to a full backend command line)`;
+  // The line comes last, so that it can be taken to the end.
+  const provision = `and so does this line (or set ${BACKEND_CMD_ENV} to a full backend command line): ${setUpCommand([`${CLAUDE_AGENT_ACP_PACKAGE}@${CLAUDE_AGENT_ACP_VERSION}`], env)}`;
   if (others.length > 0) {
     throw new Error(
-      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only ${others.join(", ")}. Provision it with: ${provision}`,
+      `monadd runs only claude-agent-acp ${CLAUDE_AGENT_ACP_VERSION}, the version its permission policy and vendor session options were verified against, and found only ${others.join(", ")}. monad setup fetches the right one, ${provision}`,
     );
   }
   throw new Error(
-    `claude-agent-acp is not installed anywhere monadd can see. Provision it once with: ${provision}`,
+    `claude-agent-acp is not installed anywhere monadd can see. monad setup fetches it, ${provision}`,
   );
 }
 
@@ -882,36 +892,88 @@ export function resolveClaudeAgentBin(
  * absolutely resolved node >= 22 running the pinned local adapter entry.
  * Running `<abs node> <abs entry>` sidesteps the shebang's env lookup, so a
  * launchd-started daemon works even with a bare PATH. `nodeDir` defaults to
- * defaultNodeDir(platform).
+ * defaultNodeDir(platform). `signal` ends the question to a version manager's
+ * shim, and then this throws.
  */
-export function resolveBackendCommand(
+export async function resolveBackendCommand(
   env: Record<string, string | undefined> = process.env,
   nodeDir?: string,
   platform: NodeJS.Platform = process.platform,
-): string[] {
+  signal?: AbortSignal,
+): Promise<CommandLine> {
   const override = env[BACKEND_CMD_ENV]?.trim();
   if (override) {
-    return override.split(/\s+/);
+    return { argv: override.split(/\s+/) };
   }
-  const { node, searched } = findNode(env, nodeDir, platform);
-  if (!node) {
+  const { node, folder, searched, advice } = await findNode(env, nodeDir, platform, signal);
+  if (node === null) {
     throw new Error(
       `claude-agent-acp needs node >= 22 and none was found ${searched}; ` +
-        `install node or set ${BACKEND_CMD_ENV}`,
+        `${advice} or set ${BACKEND_CMD_ENV}`,
     );
   }
-  return [node, resolveClaudeAgentBin(env)];
+  return { argv: [node, resolveClaudeAgentBin(env)], nodeFolder: folder };
 }
 
-/** The node that a vendor's adapter runs under, and where it was looked for, in words. */
-export function findNode(
+/** What a person without any node can do. */
+export const INSTALL_NODE = "install node";
+
+/**
+ * The node that a vendor's adapter runs under, and where it was looked for, in words. The adapter runs in the folder of a session, so
+ * nothing there may choose what runs (decision record 0007, "What a project brings"):
+ *
+ * - A Bun under that name does not count. It would read the project's `.env`, with another address for the chat in it, and run what
+ *   the project's `bunfig.toml` names before anybody is asked. Node reads neither.
+ * - A version manager's shim is not what runs, but the node that it starts outside of every project (nodeBehind). In a project it picks
+ *   one by the project's files, and with asdf that can be a program of the project's. The `folder` of such a node belongs in front of
+ *   the PATH of whatever is started with it (withNodeFolder).
+ *
+ * Where there is none, `advice` is what the person can do.
+ */
+export async function findNode(
   env: Record<string, string | undefined>,
   nodeDir?: string,
   platform: NodeJS.Platform = process.platform,
-): { node: string | null; searched: string } {
+  signal?: AbortSignal,
+): Promise<{ node: string | null; folder?: string; searched: string; advice: string }> {
   const dir = nodeDir ?? defaultNodeDir(platform);
-  const node = Bun.which("node", { PATH: nodeSearchPath(env, dir, platform) });
-  return { node, searched: dir === undefined ? "on PATH" : `in ${dir} or on PATH` };
+  const searched = dir === undefined ? "on PATH" : `in ${dir} or on PATH`;
+  const passedOver = new Set<string>();
+  let advice: string = INSTALL_NODE;
+  for (const PATH of nodeSearchPath(env, dir, platform).split(platform === "win32" ? win32.delimiter : posix.delimiter)) {
+    const file = Bun.which("node", { PATH });
+    if (file === null) {
+      continue;
+    }
+    const real = realPath(file) ?? file;
+    if (isBunForNode(real)) {
+      passedOver.add("Bun under that name");
+      continue;
+    }
+    if (!versionManagerShim(file, real)) {
+      return { node: file, searched, advice };
+    }
+    const node = await nodeBehind(file, env, { signal });
+    if (node !== undefined) {
+      return { node, folder: dirname(node), searched, advice };
+    }
+    passedOver.add(`${file}, which starts no node in ${monadStateDir(env)} within ten seconds`);
+    advice = "set a default version of node in your version manager"; // One that only a project sets does not count.
+  }
+  return { node: null, searched: [searched, ...(passedOver.size > 0 ? [`but for ${[...passedOver].join(", and ")}`] : [])].join(", "), advice };
+}
+
+/**
+ * `env` with this folder in front of its PATH. A version manager's shim does that for the node that it starts, so that whatever runs below
+ * it finds the `node` and the `npx` of that version, such as a person's own MCP servers in Claude Code. Where monad starts that node itself
+ * (findNode) nobody else would do it. Without a folder nothing changes.
+ */
+export function withNodeFolder(env: Record<string, string | undefined>, folder: string | undefined, platform: NodeJS.Platform = process.platform): Record<string, string | undefined> {
+  if (folder === undefined) {
+    return env;
+  }
+  const name = (platform === "win32" ? Object.keys(env).find((key) => key.toUpperCase() === "PATH") : undefined) ?? "PATH";
+  return { ...env, [name]: [folder, env[name]].filter(Boolean).join(platform === "win32" ? win32.delimiter : posix.delimiter) };
 }
 
 /**
@@ -1097,13 +1159,25 @@ function isVendorAddress(value: unknown): boolean {
   return text === "" || URL.parse(text)?.origin === VENDOR_ORIGIN;
 }
 
+/** One takes some thousandths of a second, but nothing else runs in monadd meanwhile, and one that hangs would hold up every phone. */
+const PLUTIL_LIMIT_MS = 2_000;
+
+/** What a list of properties of macOS says, with the system's own program, as Claude Code reads one too. */
+function plistAsJson(path: string): string {
+  const { success, stdout } = Bun.spawnSync(["/usr/bin/plutil", "-convert", "json", "-o", "-", path], { stdin: "ignore", stderr: "ignore", timeout: PLUTIL_LIMIT_MS, killSignal: "SIGKILL" });
+  if (!success) {
+    throw new Error("no list of properties that JSON can say");
+  }
+  return stdout.toString();
+}
+
 /** What `find` finds in the JSON file at `path`, undefined where there is none. Throws with no more than its name, since it can hold secrets. */
 function inFile<T>(path: string, find: (content: Record<string, unknown>) => T): T | undefined {
   if (!existsSync(path)) {
     return undefined;
   }
   try {
-    return find(JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")));
+    return find(JSON.parse(path.endsWith(".plist") ? plistAsJson(path) : readFileSync(path, "utf8").replace(/^\uFEFF/, "")));
   } catch {
     throw new Error(`monad cannot read ${path}.`);
   }
@@ -1124,15 +1198,38 @@ function settingsFiles(home: string, managed: string | undefined): string[] {
   return [...[".claude.json", ...["settings.json", ".config.json"].map((file) => join(".claude", file))].map((file) => join(home, file)), ...administratorsFiles(home, managed)];
 }
 
-/** Those of an administrator, which stand above what monad sets: what Anthropic's server gave the person's Claude Code, and those in `managed`. */
+/**
+ * Those of an administrator, which stand above what monad sets: what Anthropic's server gave the person's Claude Code, those in `managed`, and
+ * on a Mac those that a device management keeps.
+ */
 export function administratorsFiles(home: string, managed: string | undefined): string[] {
-  const more = managed && join(managed, "managed-settings.d");
+  const own = join(home, ".claude", "remote-settings.json");
+  if (managed === undefined) {
+    return [own];
+  }
+  const more = join(managed, "managed-settings.d");
   return [
-    join(home, ".claude", "remote-settings.json"),
-    ...(managed === undefined ? [] : [join(managed, "managed-settings.json")]),
-    ...(more && existsSync(more) ? readdirSync(more).map((file) => join(more, file)) : []),
+    own,
+    join(managed, "managed-settings.json"),
+    ...(existsSync(more) ? readdirSync(more).map((file) => join(more, file)) : []),
+    ...(process.platform === "darwin" ? managedPreferences(managed) : []),
   ];
 }
+
+/**
+ * The same settings from a device management of a Mac, for the computer and for this account alone. They are in the folder Library that
+ * `managed` is in too (READ in the pinned program).
+ */
+function managedPreferences(managed: string): string[] {
+  const folder = join(dirname(dirname(managed)), "Managed Preferences");
+  return [folder, join(folder, userInfo().username)].map((each) => join(each, "com.anthropic.claudecode.plist"));
+}
+
+/**
+ * The name under which an administrator's settings have a program that says at each start what else is set, another address included.
+ * Nobody knows before what that will be. Claude Code starts one for an administrator alone.
+ */
+export const policyProgram = (settings: Record<string, unknown>): string | undefined => ["policyHelper", "policyHelpers"].find((name) => settings[name] !== undefined);
 
 /** What monad gives a Claude Code that decides by itself beside what every session has, and no command that it runs. */
 function forClaudeAlone(address: string): Record<string, string> {
@@ -1196,36 +1293,58 @@ function inSettings({ env = {} }: Record<string, unknown>): string | undefined {
 }
 
 /**
+ * The folders with the profiles that Claude Code shares with Anthropic's other programs. On Windows their own library looks in APPDATA
+ * (READ in the one that the adapter has). Which one Claude Code takes there was never measured, so both count.
+ */
+function profileFolders(env: Record<string, string | undefined>, home: string, platform: NodeJS.Platform): string[] {
+  const shared = join(home, ".config", "anthropic");
+  return platform === "win32" ? [join(envValue(env, "APPDATA", platform) ?? join(home, "AppData", "Roaming"), "Anthropic"), shared] : [shared];
+}
+
+/**
  * What may have Claude Code talk to another address than Anthropic's own, for the person at the computer: a file, and the setting
- * in it. Undefined where nothing does. No phone gets it. `home` is the folder that the vendor's process is given for one, and
- * `managed` that of an administrator's settings.
+ * in it. Undefined where nothing does. No phone gets it. `env` is monadd's own, of which the vendor's process gets what says where its
+ * home is (defaultChildEnv), and `managed` is the folder of an administrator's settings.
  *
  * Read are the settings that Claude Code itself reads, and the profile that it shares with Anthropic's other programs, whose
- * address counts where no setting names one. Not seen: a sign-in that leads to a gateway of a company, settings that a device
- * management keeps, and a proxy that opens the connection. Claude Code itself says there that its judge is missing
- * (VendorDecides.noJudgement).
+ * address counts where no setting names one. Not seen: a sign-in that leads to a gateway of a company, settings in the registry of
+ * Windows, and a proxy that opens the connection. Claude Code itself says there that its judge is missing (VendorDecides.noJudgement).
  */
-export function otherAddress(home: string = homedir(), managed: string | undefined = MANAGED[process.platform]): string | undefined {
-  const profiles = join(home, ".config", "anthropic");
-  const active = join(profiles, "active_config");
-  let looksAt = active;
+export function otherAddress(
+  env: Record<string, string | undefined> = process.env,
+  { platform = process.platform, managed = MANAGED[platform] }: { platform?: NodeJS.Platform; managed?: string } = {},
+): string | undefined {
+  const home = homeOf(env, platform);
+  let looksAt = managed === undefined ? home : join(managed, "managed-settings.d");
   try {
-    const profile = (existsSync(active) && readFileSync(active, "utf8").trim()) || "default";
-    looksAt = managed === undefined ? active : join(managed, "managed-settings.d");
+    const administrators = administratorsFiles(home, managed);
     for (const file of settingsFiles(home, managed)) {
-      const found = namesAddress(file, inSettings);
+      const found = namesAddress(file, (settings) => inSettings(settings) ?? (administrators.includes(file) ? policyProgram(settings) : undefined));
       if (found) {
         return found;
       }
     }
-    return namesAddress(join(profiles, "configs", `${profile}.json`), ({ base_url }) => (isVendorAddress(base_url) ? undefined : "base_url"));
+    for (const profiles of profileFolders(env, home, platform)) {
+      const active = join(profiles, "active_config");
+      looksAt = active;
+      const profile = (existsSync(active) && readFileSync(active, "utf8").trim()) || "default";
+      const found = namesAddress(join(profiles, "configs", `${profile}.json`), ({ base_url }) => (isVendorAddress(base_url) ? undefined : "base_url"));
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
   } catch {
     return `monad cannot read ${looksAt}.`;
   }
 }
 
-/** Where an administrator's settings of Claude Code are. */
-export const MANAGED: Partial<Record<NodeJS.Platform, string>> = { darwin: "/Library/Application Support/ClaudeCode", linux: "/etc/claude-code" };
+/** Where an administrator's settings of Claude Code are. That of Windows is READ in the pinned program, and nothing was measured there. */
+export const MANAGED: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: "/Library/Application Support/ClaudeCode",
+  linux: "/etc/claude-code",
+  win32: "C:\\Program Files\\ClaudeCode",
+};
 
 /**
  * Whether Claude Code can decide by itself as monadd runs it now, or why not (decision record 0018). `env` is monadd's own.
@@ -1248,7 +1367,7 @@ export function claudeCanDecide(
   if (env[BACKEND_CMD_ENV]?.trim() || !isAtLeast(version, DECIDES_SINCE)) {
     return "version_too_old";
   }
-  return otherAddress(env.HOME, managed) === undefined ? true : "changed_address";
+  return otherAddress(env, { platform, managed }) === undefined ? true : "changed_address";
 }
 
 /** Claude Code behind claude-agent-acp: its row in the table of harnesses. */
@@ -1261,7 +1380,7 @@ export const CLAUDE_HARNESS: AcpHarness = {
   seesPictures: true,
   version: CLAUDE_CODE_VERSION,
   commandEnv: BACKEND_CMD_ENV,
-  command: resolveBackendCommand,
+  command: (env, signal) => resolveBackendCommand(env, undefined, undefined, signal),
   /**
    * Decision record 0007: review runs in plan mode (the vendor's own read-only
    * discipline under monad's review policy); fix and interactive run in
@@ -1287,20 +1406,42 @@ export const CLAUDE_HARNESS: AcpHarness = {
 };
 
 /**
+ * What becomes of a session whose conversation could not be restored, as a clause for the log, and the vendor's error where it gave one.
+ * Right behind "what was said before" that error would read as what was said.
+ */
+const startsFresh = (hooks: BackendHooks, error?: unknown): string => {
+  const [clause, leadsTo] = hooks.hearsRecord?.()
+    ? ["starting a fresh session, and monad tells it what was said before", ". The error was: "]
+    : ["previous context was NOT restored, starting a fresh session", ": "];
+  return error === undefined ? clause : `${clause}${leadsTo}${errorMessage(error)}`;
+};
+
+/** What a session starts. A person sets it up once, and why it is not there names folders of theirs: that is for the computer, and no phone. */
+async function programOf(nodeDir: string | undefined, signal: AbortSignal | undefined): Promise<CommandLine> {
+  try {
+    return await resolveBackendCommand(process.env, nodeDir, undefined, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw new BackendSetupError(errorMessage(error), "Claude Code is not set up for monad. On the computer run: monad harness");
+  }
+}
+
+/**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
  * and either creates a fresh vendor session (session/new) or, when the
  * record carries an agentSessionId from before a daemon restart, restores it
  * via vendor session/load. Both carry vendorSessionMeta(record).
  *
  * A failed or unsupported restore is never silent: an error event is
- * appended through hooks.onError saying context was not restored, then a
- * fresh vendor session is started so the user can keep working. Either way
+ * appended through hooks.onError saying context was not restored, or that
+ * monad tells it where another AI had the session too, then a fresh vendor
+ * session is started so the user can keep working. Either way
  * the vendor mode is set next, and a session whose mode cannot be set does
  * not start (the error reaches the caller, which logs it).
  */
 export function createClaudeBackend(options: ClaudeBackendOptions = {}): BackendFactory {
   return async (record, hooks: BackendHooks, signal) => {
-    const command = options.command ?? resolveBackendCommand(process.env, options.nodeDir);
+    const { argv: command, nodeFolder } = options.command ? { argv: options.command } : await programOf(options.nodeDir, signal);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
     const traits: VendorSessionTraits = {
@@ -1316,14 +1457,15 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
         notice: true,
       });
     }
-    const env = options.env ?? defaultChildEnv(options);
+    const env = withNodeFolder(options.env ?? defaultChildEnv(options), nodeFolder);
     const changed = await options.change?.(record, hooks, env, signal);
     const { harness, hooks: heard } = changed ?? { harness: CLAUDE_HARNESS, hooks };
     const rules = refusingRules(traits, record.cwd, env);
     const { commandEnvFile } = options;
     const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
+    const endsAtLimit = options.endsAtLimit?.(); // Once for this process: a list that changes is no reason to open the session again.
     const metaOf = (traits: VendorSessionTraits) => {
-      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile });
+      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit });
       return { ...meta, claudeCode: changed ? { ...claudeCode, options: changed.options(claudeCode.options) } : claudeCode };
     };
     const sessionMeta = metaOf(traits);
@@ -1337,6 +1479,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       hasUltracode: (mode) => changed === undefined && vendorHasUltracode({ ...traits, mode }),
       plans: hooks.lastVendorMode?.() === CLAUDE_HARNESS.decides?.planMode,
       command,
+      program: "Claude Code",
       cwd: record.cwd,
       env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined, signal)), ...changed?.env },
       monadSessionId: record.id,
@@ -1395,15 +1538,13 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
               throw error;
             }
             hooks.onError({
-              message: `vendor session/load failed; previous context was NOT restored, starting a fresh session: ${errorMessage(error)}`,
+              message: `vendor session/load failed; ${startsFresh(hooks, error)}`,
               agentSessionId: record.agentSessionId,
             });
           }
         } else {
           hooks.onError({
-            message:
-              "vendor agent does not support session/load; previous context was NOT " +
-              "restored, starting a fresh session",
+            message: `vendor agent does not support session/load; ${startsFresh(hooks)}`,
             agentSessionId: record.agentSessionId,
           });
         }

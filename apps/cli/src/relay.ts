@@ -1,26 +1,27 @@
 import { randomBytes } from "node:crypto";
 import { type AddressInfo, createServer, isIPv6, type Server, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
-import { firstOfMost, joinSockets } from "@aaroncx/engine";
+import { firstOfMost, joinSockets } from "@aaroncx/engine/sockets";
+import { isPublicKey, proofFits } from "@aaroncx/protocol/keys";
 import {
-  P256PublicKeySchema,
-  proofFits,
   RELAY_GONE_MS,
   RELAY_JOINED_MOST,
+  RELAY_NAME,
   RELAY_PORT,
   RELAY_QUIET_MS,
   RELAY_SAY_MS,
   RELAY_SIGN_MS,
-  RelayNameSchema,
   relayName,
   relayProofText,
-} from "@aaroncx/protocol";
+} from "@aaroncx/protocol/relay";
 
 /**
  * `monad relay` (decision record 0023, "The relay"): a pipe for bytes that anybody can run, on a small server or at home
  * behind one opened port of the router. The computers named with --allow keep a line to it, a phone asks for one of them, and
  * the relay joins the two connections. What passes is TLS between those two, which the relay cannot read. It dials nowhere, writes
  * nothing to a disk, says no address of anybody, and needs neither monadd nor a state directory nor a sign-in.
+ *
+ * It also goes to a server by itself (relay-alone.ts), so it imports nothing that has a package behind it.
  */
 
 /** So many may be here that have not said yet what they are. */
@@ -141,7 +142,7 @@ export function createRelay(options: RelayOptions): Relay {
       const number = newNumber();
       socket.write(`${number}\n`);
       const [key = "", proof = ""] = (yield* nextLine(caller)).split(" ");
-      const computer = P256PublicKeySchema.safeParse(key).success ? relayName(key) : "";
+      const computer = isPublicKey(key) ? relayName(key) : "";
       if (allowed.has(computer) && proofFits(key, relayProofText(number), proof)) {
         keepLine(computer, caller);
       } else {
@@ -289,7 +290,7 @@ export function parseRelayFlags(argv: string[]): { allow: string[]; port: number
     const arg = argv[i];
     const value = argv[i + 1] ?? "";
     if (arg === "--allow") {
-      if (!RelayNameSchema.safeParse(value).success) {
+      if (!RELAY_NAME.test(value)) {
         throw new Error("--allow needs the name of a computer, as monad device expose --relay prints it there: m- and 32 letters and digits");
       }
       flags.allow.push(value);

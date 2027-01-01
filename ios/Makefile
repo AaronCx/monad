@@ -11,7 +11,7 @@ WIDTH ?= 16
 # of LONG go through very long texts and very many orders, and keep every processor busy for up to a minute. None of LONG has a limit of time,
 # and many of the others have one of a minute. So LINES and LONG run by themselves. All others follow, and all four parts run and count, also
 # when one fails.
-LINES = ^MonadKitTests\.(NetworkTransportTests|HomeLineTests)/
+LINES = ^MonadKitTests\.(NetworkTransportTests|HomeLineTests|RelayLineTests|PairingLineAtHomeTests)/
 LONG = ^MonadKitTests\.(MarkdownTests|ExactTests|PairingInAnyOrderTests|PartsTests)/
 test: export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = $(WIDTH)
 test:
@@ -40,13 +40,13 @@ uitest: generate
 
 # The same app with a real monadd on this Mac and every agent, on made-up models. Needs Bun and what `bun install` brings.
 realtest:
-	scripts/real-computer.sh $(MAKE) uitest UI="-only-testing:MonadUITests/RealComputerTests"
+	scripts/real-computer.sh $(MAKE) -C "$(CURDIR)" uitest UI="-only-testing:MonadUITests/RealComputerTests"
 
 # As it goes to the store, where nothing of `#if DEBUG` may exist: the keys that tests use, the computer's side of the proof, the
 # computers of the demo, and the way to a monadd of a test on this device. The other name shows that the look is at the right place.
 # The names of types and functions are in this file because it is not stripped. A text as short as MONAD_APP_PORT is not in it, whether
-# the code is there or not, so the look is for the name of the function that takes the port.
-DEBUG_NAMES = Software(Request)?Key|ProofComputer|Fake(Machine|Harnesses|Door|Mixed|Secrets|Network|Home|Line)|Demo(Phone|Terminal)|loopbackPort
+# the code is there or not, so the look is for the names of the functions that take the port, and the code of a test in the place of the camera.
+DEBUG_NAMES = Software(Request)?Key|ProofComputer|Fake(Machine|Harnesses|Door|Mixed|Secrets|Network|Home|Line|Photos)|Demo(Phone|Terminal|Photos)|loopbackPort|codeOfATest
 release: generate
 	xcodebuild -project Monad.xcodeproj -scheme Monad -configuration Release -destination 'generic/platform=iOS Simulator' \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) CODE_SIGNING_ALLOWED=NO build

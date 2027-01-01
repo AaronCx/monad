@@ -574,11 +574,13 @@ describe("a session that is opened again after its close gave up on a start", ()
     onError: (hooks) => hooks.onError({ message: "late" }),
     onVendorModeChange: (hooks) => hooks.onVendorModeChange("auto"),
     onNoJudgement: (hooks) => hooks.onNoJudgement?.(),
+    isNext: "only reads",
     replayLog: "only reads",
     replayTurns: "only reads",
     withAttachments: "only reads",
     lastVendorMode: "only reads",
     wordsFollow: "only reads",
+    hearsRecord: "only reads",
     nothingAsks: "only reads",
     noteOffer: (hooks) => hooks.noteOffer?.({ models: [{ id: "late", name: "Late" }] }),
   };

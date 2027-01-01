@@ -74,10 +74,16 @@ struct WaitingMessagesScreen: View {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {
                     Text(index == 0 ? "First in line" : "Message \(index + 1)").font(.subheadline.bold())
                     Text(verbatim: message.id).font(.caption.monospaced()).foregroundStyle(Look.quiet)
-                    Text(verbatim: message.preview).lineLimit(4).padding(Look.Gap.small)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Look.sunken, in: .rect(cornerRadius: Look.smallCorner))
-                        .accessibilityIdentifier("waiting.preview.\(index)")
+                    VStack(alignment: .leading, spacing: Look.Gap.hair) {
+                        if message.photos == 0 || !message.preview.isEmpty {
+                            Text(verbatim: message.preview).lineLimit(4).accessibilityIdentifier("waiting.preview.\(index)")
+                        }
+                        if message.photos > 0 {
+                            Text(PhotoWords.photos(message.photos)).font(.subheadline).foregroundStyle(Look.quiet).accessibilityIdentifier("waiting.photos.\(index)")
+                        }
+                    }
+                    .padding(Look.Gap.small).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Look.sunken, in: .rect(cornerRadius: Look.smallCorner))
                     signature(message)
                         .font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("waiting.signature.\(index)")

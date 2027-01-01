@@ -12,10 +12,11 @@ import { jpeg } from "../../../packages/engine/test/fixtures/jpeg.ts";
 import { localName } from "../src/app/computer-name.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
 import { LAST_READ_MS } from "../src/app/http.ts";
+import { PAIRING_KEPT_MS } from "../src/app/pairing.ts";
 import { APP_ROUTES } from "../src/app/routes.ts";
 import { type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
 import { shownCertificate, tlsClient } from "./fixtures/tls-client.ts";
-import { waitFor } from "./helpers.ts";
+import { clockAhead, waitFor } from "./helpers.ts";
 
 /**
  * The door for the home network with monad's own app server behind it (decision record 0023), beside the listener that
@@ -328,6 +329,8 @@ describe("what the way home takes of a request", () => {
 
 describe("what the computer hears of it", () => {
   test("switched on it opens for the phones that are paired, and otherwise says what it waits for", async () => {
+    const clock = clockAhead();
+    cleanups.push(clock.restore);
     const s = openDoor(tempHome(false));
     expect(s.door.waysNow()).toEqual({ home: false, ways: [] });
     const waits = { home: true, ways: [], closed: { code: "nobody_paired", error: "no phone is paired" } } as const;
@@ -338,6 +341,10 @@ describe("what the computer hears of it", () => {
     expect((await phone.machine()).json.ways).toEqual(ways);
     expect((await phone.atHome(ways[0].port).machine()).json.ways).toEqual(ways);
     s.door.revoke(phone.deviceId as string, "computer");
+    await s.door.refresh();
+    // For a minute more it is open, and says so.
+    expect<unknown>(s.door.waysNow()).toEqual({ home: true, ways });
+    clock.by(PAIRING_KEPT_MS);
     await s.door.refresh();
     expect<unknown>(s.door.waysNow()).toEqual(waits);
   });
@@ -378,7 +385,7 @@ describe("what the computer hears of it", () => {
   test("the reason is that of now: a port that was taken once is not blamed when another one is", async () => {
     const [home, app] = [await holder(), await holder()];
     await app.free();
-    const s = openDoor(tempHome(), { homePort: home.port, port: app.port });
+    const s = openDoor(tempHome(), { homePort: home.port, port: app.port, removedKeptMs: 0 });
     const phone = await pairedPhone(s.door);
     const taken = (error: string): WaysResponse => ({ home: true, ways: [], closed: { code: "cannot_open", error } });
     expect(s.door.waysNow()).toEqual(taken(`port ${home.port} is in use by another program`));
@@ -430,7 +437,9 @@ describe("when the door is open", () => {
     ]);
   });
 
-  test("only while a phone is paired or pairs", async () => {
+  test("only while a phone is paired or pairs, and a minute longer for the last one that the computer removed", async () => {
+    const clock = clockAhead();
+    cleanups.push(clock.restore);
     const s = openDoor(tempHome());
     await s.door.start();
     expect(s.door.homePort).toBeUndefined();
@@ -443,8 +452,45 @@ describe("when the door is open", () => {
     s.door.revoke(phone.deviceId as string, "computer");
     await stream.ended;
     await s.door.refresh();
-    await waitFor(() => s.door.port === undefined, "the end of both");
-    expect({ home: s.door.homePort, accepts: await accepts(port) }).toEqual({ home: undefined, accepts: false });
+    // One that is paired only here and was not connected would otherwise see a computer that is not there.
+    clock.by(PAIRING_KEPT_MS - 10_000);
+    await s.door.refresh();
+    expect(said(await phone.atHome(port).machine())).toEqual(refused(401, "device_revoked"));
+    clock.by(10_000);
+    await s.door.refresh();
+    expect({ app: s.door.port, home: s.door.homePort, accepts: await accepts(port) }).toEqual({ app: undefined, home: undefined, accepts: false });
+  });
+
+  test("nothing that was shut opens in the minute behind the last phone", async () => {
+    const { port, free } = await holder();
+    const s = openDoor(tempHome(), { homePort: port });
+    const phone = await pairedPhone(s.door);
+    expect(s.door.homePort).toBeUndefined();
+    s.door.revoke(phone.deviceId as string, "computer");
+    await free();
+    const waits = { home: true, ways: [], closed: { code: "nobody_paired", error: "no phone is paired" } };
+    for (const answer of [await s.door.setHome(true), await s.door.setHome(false), await s.door.setHome(true)]) {
+      expect(answer).toMatchObject({ status: 200, body: { ways: [] } });
+    }
+    expect<unknown>(s.door.waysNow()).toEqual(waits);
+    // On the way that was open the phone hears it.
+    expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
+    // And a pairing opens both, as ever.
+    await openPairing(s.door);
+    expect(s.door.homePort).toBe(port);
+  });
+
+  test("nor does the app listener itself, where its port was taken", async () => {
+    const before = openDoor(tempHome());
+    const phone = await pairedPhone(before.door);
+    await before.door.close();
+    const { port, free } = await holder();
+    const s = openDoor(before.dir, { port });
+    await s.door.start();
+    s.door.revoke(phone.deviceId as string, "computer");
+    await free();
+    await s.door.refresh();
+    expect({ app: s.door.port, home: s.door.homePort }).toEqual({ app: undefined, home: undefined });
   });
 
   test("the last phone hears that it removed itself, behind which the door closes", async () => {

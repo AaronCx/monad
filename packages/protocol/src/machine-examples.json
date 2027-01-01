@@ -16,6 +16,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "models": [
               { "id": "opus", "name": "Opus", "efforts": ["low", "high"] },
               { "id": "sonnet", "name": "Sonnet" }
@@ -30,6 +31,38 @@
             "state": "not_installed",
             "harness": { "id": "monad", "name": "monad" },
             "hint": "No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Claude is ready, and may talk to another address than Anthropic's",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341",
+            "receiver": { "ask": "Claude Code on Build box may talk to another address than Anthropic's. Whoever answers there gets this message and all that the session reads." },
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true,
+            "seesPictures": true
+          },
+          {
+            "id": "native:openai-compatible/qwen",
+            "name": "qwen",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "models": [{ "id": "qwen", "name": "qwen" }],
+            "modes": ["interactive", "fix"],
+            "readsUnasked": true
           }
         ]
       }
@@ -136,6 +169,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -275,6 +309,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -393,6 +428,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -449,6 +485,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -554,6 +591,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -659,6 +697,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -749,6 +788,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -786,6 +826,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -823,6 +864,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -833,6 +875,7 @@
             "state": "ready",
             "harness": { "id": "codex", "name": "Codex" },
             "version": "0.179.0",
+            "receiver": { "name": "OpenAI", "ask": "OpenAI gets this message and all that the session reads." },
             "models": [
               {
                 "id": "gpt-6.2-sol",
@@ -873,6 +916,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -915,6 +959,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -956,6 +1001,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -997,6 +1043,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -1039,6 +1086,7 @@
             "state": "ready",
             "harness": { "id": "claude-code", "name": "Claude Code" },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -1090,6 +1138,7 @@
               "name": "Claude Code"
             },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -1103,6 +1152,7 @@
               "name": "Codex"
             },
             "version": "0.179.0",
+            "receiver": { "name": "OpenAI", "ask": "OpenAI gets this message and all that the session reads." },
             "models": [
               {
                 "id": "gpt-6.2-sol",
@@ -1234,6 +1284,7 @@
               "name": "Claude Code"
             },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -1296,6 +1347,7 @@
               "name": "Claude Code"
             },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -1357,6 +1409,7 @@
               "name": "Claude Code"
             },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -1418,6 +1471,7 @@
               "name": "Claude Code"
             },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true
@@ -1480,6 +1534,7 @@
               "name": "Claude Code"
             },
             "version": "2.1.341",
+            "receiver": { "name": "Anthropic", "ask": "Anthropic gets this message and all that the session reads." },
             "modes": ["interactive", "fix"],
             "readsUnasked": true,
             "seesPictures": true

@@ -14,6 +14,7 @@ import {
   MANAGED,
   namesAddress,
   ownEnv,
+  policyProgram,
   quoted,
   type RefusingRules,
 } from "./claude.ts";
@@ -139,12 +140,12 @@ const LEADS_AWAY = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|(HTTPS?|ALL)_PROXY
 
 /**
  * What of an administrator's settings would take such a chat to another place than the door, or a key of theirs to it, as a sentence
- * for the person at the computer. They stand above all that monad can set. Not seen: settings that a device management keeps.
+ * for the person at the computer. They stand above all that monad can set. A program that says at each start what else is set counts too.
  */
 export function administratorLeadsAway(home: string, managed: string | undefined = MANAGED[process.platform]): string | undefined {
-  const find = ({ env, apiKeyHelper }: Record<string, unknown>): string | undefined => {
-    const names = Object.entries((env ?? {}) as Record<string, unknown>).filter(([, value]) => !["", "0", "false"].includes(String(value ?? "")));
-    return names.find(([name]) => LEADS_AWAY.test(name) || ELSEWHERE.test(name))?.[0] ?? (apiKeyHelper ? "apiKeyHelper" : undefined);
+  const find = (settings: Record<string, unknown>): string | undefined => {
+    const names = Object.entries((settings.env ?? {}) as Record<string, unknown>).filter(([, value]) => !["", "0", "false"].includes(String(value ?? "")));
+    return names.find(([name]) => LEADS_AWAY.test(name) || ELSEWHERE.test(name))?.[0] ?? (settings.apiKeyHelper ? "apiKeyHelper" : policyProgram(settings));
   };
   for (const file of administratorsFiles(home, managed)) {
     const found = namesAddress(file, find);

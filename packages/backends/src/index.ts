@@ -3,8 +3,10 @@
 // model SDK, which most commands never need.
 export * from "./acp-client.ts";
 export * from "./claude.ts";
+export * from "./claude-fetch.ts";
 export * from "./claude-local.ts";
 export * from "./codex/index.ts";
 export * from "./factory.ts";
 export * from "./harness.ts";
 export * from "./opencode/index.ts";
+export * from "./vendor-folder.ts";

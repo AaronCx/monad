@@ -99,6 +99,11 @@
  * A prompt containing "fake-agent:workflow" is answered while a workflow runs, as claude-agent-acp tells on what Claude Code says of it.
  * It never ends, also not by a session/cancel: a Claude Code that hangs. With "fake-agent:workflow-stops" a session/cancel ends it.
  *
+ * A prompt containing "fake-agent:fail=" and then a JSON object fails with that as its error: `code`, `message` and `data`. With
+ * "fake-agent:quota=" and then a JSON array, on a line of its own, these are the pools of a `quota/status_update` before that.
+ *
+ * A prompt containing "fake-agent:answer=" and then a JSON object is answered with that alone: `stopReason`, and `_meta` with what it used.
+ *
  * A prompt containing "fake-agent:until-cancel" waits for a session/cancel
  * and then ends the turn "cancelled"; "fake-agent:sleep=<ms>" waits that long
  * before it answers.
@@ -145,10 +150,19 @@
  *                  it, and, unlike it, on stderr. "fails" answers with an
  *                  error that names it, "exits" ends the process instead.
  *                  --hold=auth/status answers late or never
+ *   --auth-kind=<kind>  what the adapter says of that account in `_meta`:
+ *                  "account" (without it) and "api_key" are Anthropic's own,
+ *                  "external" and "gateway" lead to somebody else
  *   --auth-child   auth/status starts a program first, as claude-agent-acp
  *                  0.117.1 does ("claude auth status", and what that starts),
  *                  logged as "child" with its pid once it ignores SIGTERM.
  *                  It runs on for two minutes, also when this process ends
+ *   --program=<ms> session/new and session/load start a program first, as
+ *                  claude-agent-acp starts Claude Code, logged as "program"
+ *                  with its pid. It ends <ms> milliseconds after a SIGTERM,
+ *                  with "never" only after two minutes, and not because this
+ *                  process is gone. As the adapter does, this process hands a
+ *                  SIGTERM on and ends with code 0; a SIGKILL it cannot
  *   --log=<file>   append one JSON line per process start, auth/status,
  *                  session/new, session/load, session/set_config_option,
  *                  session/prompt and session/cancel to <file>, with the
@@ -168,6 +182,7 @@ import {
   type PermissionOption,
   PROTOCOL_VERSION,
   type PromptRequest,
+  type PromptResponse,
   RequestError,
   type SessionUpdate,
 } from "@agentclientprotocol/sdk";
@@ -203,6 +218,7 @@ const turnContinuesMs = Number(flagValue("turn-continues-ms") ?? "0");
 let setModeCalls = 0;
 
 const authStatus = flagValue("auth-status");
+const authKind = flagValue("auth-kind") ?? "account";
 /** The account that no part of monad may say. */
 const ACCOUNT = "person@account.example";
 const [heldMethod, heldForMs] = flagValue("hold")?.split(":") ?? [];
@@ -307,6 +323,24 @@ async function holdIfAsked(method: string): Promise<void> {
 
 if (process.argv.includes("--ignore-sigterm") && process.platform !== "win32") {
   process.on("SIGTERM", () => {});
+}
+
+const programEnds = flagValue("program");
+
+/** For --program. */
+async function startProgram(): Promise<void> {
+  if (programEnds === undefined) {
+    return;
+  }
+  const end = programEnds === "never" ? "" : `setTimeout(() => process.exit(), ${Number(programEnds)})`;
+  const code = `process.on("SIGTERM", () => { ${end} }); console.log("ready"); setTimeout(() => process.exit(), 120_000)`;
+  const program = Bun.spawn([process.execPath, "-e", code], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  await program.stdout.getReader().read(); // Before that a SIGTERM would end it.
+  process.on("exit", () => program.kill("SIGTERM"));
+  log({ method: "program", pid: program.pid });
+}
+if (programEnds !== undefined && !process.argv.includes("--ignore-sigterm")) {
+  process.on("SIGTERM", () => process.exit(0));
 }
 
 /** For --stale-mode-reports: the mode a session's next set_mode calls report, and how many more do. */
@@ -896,11 +930,12 @@ const app = agent({ name: "fake-agent" })
     if (authStatus === "exits") {
       process.exit(3);
     }
-    const answer = { state: authStatus, accounts: [{ label: ACCOUNT, active: true }] };
+    const answer = { state: authStatus, accounts: [{ label: ACCOUNT, active: true, _meta: { claudeCode: { kind: authKind } } }] };
     await ctx.client.notify(methods.client.auth.statusUpdate, answer);
     return answer;
   })
   .onRequest(methods.agent.session.new, async (ctx) => {
+    await startProgram();
     const sessionId = `fake-vendor-${crypto.randomUUID()}`;
     sessions.add(sessionId);
     cwdBySession.set(sessionId, ctx.params.cwd);
@@ -920,6 +955,7 @@ const app = agent({ name: "fake-agent" })
     if (failLoad || noLoad) {
       throw RequestError.internalError(undefined, "fake-agent: session/load failed");
     }
+    await startProgram();
     const sessionId = ctx.params.sessionId;
     sessions.add(sessionId);
     cwdBySession.set(sessionId, ctx.params.cwd);
@@ -1054,6 +1090,19 @@ const app = agent({ name: "fake-agent" })
     const sleep = /fake-agent:sleep=(\d+)/.exec(promptText(ctx.params))?.[1];
     if (sleep !== undefined) {
       await Bun.sleep(Number(sleep));
+    }
+    const pools = /fake-agent:quota=(\[.*\])/.exec(promptText(ctx.params))?.[1];
+    if (pools !== undefined) {
+      await ctx.client.notify("quota/status_update", { pools: JSON.parse(pools) });
+    }
+    const failure = /fake-agent:fail=(\{.*\})/.exec(promptText(ctx.params))?.[1];
+    if (failure !== undefined) {
+      const { code, message, data } = JSON.parse(failure) as { code: number; message: string; data?: unknown };
+      throw new RequestError(code, message, data);
+    }
+    const answer = /fake-agent:answer=(\{.*\})/.exec(promptText(ctx.params))?.[1];
+    if (answer !== undefined) {
+      return JSON.parse(answer) as PromptResponse;
     }
     if (promptText(ctx.params).includes("fake-agent:workflow")) {
       const message = { type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "w1", task_type: "local_workflow" }] };

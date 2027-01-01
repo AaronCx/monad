@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { everyActionAsks, FIRST_MODEL } from "../../../packages/backends/test/fixtures/codex-actions.ts";
 import { everyOpencodeActionAsks } from "../../../packages/backends/test/fixtures/opencode-actions.ts";
 import { waitFor } from "../../daemon/test/helpers.ts";
+import { serverScript } from "../src/relay-server.ts";
 import { caller, computerAt, connectLine, JOINED, newKey } from "./fixtures/relay-ends.ts";
 
 /**
@@ -116,6 +117,31 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
     expect([token(planted), token(own)]).toEqual([false, true]);
   }, 120_000);
 });
+
+test("a compiled monad has in it what setup fetches with: the lockfile, and a Bun of its own", () => {
+  const { MONAD_HOME: _, ...env } = process.env;
+  const home = join(root, "setup-home");
+  mkdirSync(home);
+  const monad = build("cli", "monad", "monad-setup");
+  const ran = (args: string[], more: Record<string, string>) => {
+    const { exitCode, stdout } = Bun.spawnSync([monad, ...args], { cwd: home, env: { ...env, HOME: home, USERPROFILE: home, ...more }, stdin: "ignore" });
+    return { code: exitCode, out: stdout.toString() };
+  };
+  // A compiled monad looks for the adapter in its vendor folder alone, so here it is missing.
+  const { code, out } = ran(["setup"], { MONAD_TAILSCALE_BIN: `${process.execPath} --version` });
+  expect(code).toBe(1);
+  expect(out).toContain(` from npm's registry into ${join(home, ".monad", "vendor")}: about `);
+  expect(out).toContain("\nIt would ask: Fetch them? [Y/n]\n");
+  expect(readdirSync(home)).toEqual([]);
+  // fetchClaudeAdapter starts it like this, and its own test has it fetch.
+  expect(ran(["--version"], { BUN_BE_BUN: "1" })).toEqual({ code: 0, out: `${Bun.version}\n` });
+}, 120_000);
+
+test("a compiled monad carries the script for a server, with the relay in it, as it is in the source", () => {
+  const { MONAD_HOME: _, ...env } = process.env;
+  const shown = Bun.spawnSync([build("cli", "monad", "monad-relay"), "relay", "install", "--show"], { cwd: root, env: { ...env, HOME: root, USERPROFILE: root } });
+  expect({ code: shown.exitCode, same: shown.stdout.toString() === serverScript(), err: shown.stderr.toString() }).toEqual({ code: 0, same: true, err: "" });
+}, 120_000);
 
 test("a compiled monad is a relay by itself: it joins a phone and a computer, and makes nothing in its home", async () => {
   const home = join(root, "relay-home");

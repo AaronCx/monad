@@ -10,6 +10,7 @@ import {
   requireOpencodeAsPinned,
   resolveOpencode,
 } from "../../src/opencode/program.ts";
+import { setUpCommand } from "../../src/vendor-folder.ts";
 
 let root: string;
 beforeAll(() => {
@@ -38,8 +39,7 @@ test("the pinned program is found in the package of its kind of computer", () =>
 });
 
 test("no other version is started, and the sentence says how to set up the right one", () => {
-  const vendor = join(root, "state", "vendor");
-  const setUp = `Set it up once with: mkdir -p ${vendor} && cd ${vendor} && bun add --exact @opencode/cli-linux-x64@${OPENCODE_VERSION}`;
+  const setUp = `Set it up once with: ${setUpCommand([`@opencode/cli-linux-x64@${OPENCODE_VERSION}`], { MONAD_HOME: join(root, "state") }, "linux")}`;
   const older = packageAt("older", "2.6.6");
   expect(() => find([older])).toThrow(
     `monad starts only opencode ${OPENCODE_VERSION}, and found only 2.6.6 at ${join(older, "node_modules/@opencode/cli-linux-x64")}. ${setUp}`,

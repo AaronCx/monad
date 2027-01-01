@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { methods } from "@agentclientprotocol/sdk";
-import { MACHINE_STREAM_QUESTION, MachineResponseSchema, type Question, QuestionSchema, SessionSummarySchema } from "@aaroncx/protocol";
+import { BACKEND_META_KEY, MACHINE_STREAM_QUESTION, MachineResponseSchema, type Question, QuestionSchema, REPLAY_COUNT_META_KEY, SessionSummarySchema } from "@aaroncx/protocol";
 import { git } from "../../../packages/engine/test/fixtures/hostile-repo.ts";
 import { type CodexBench, makeHostile, plainCard } from "../../../packages/backends/test/fixtures/codex.ts";
 import { command, patch } from "../../../packages/backends/test/fixtures/fake-responses.ts";
@@ -72,7 +72,8 @@ const left = () => readdirSync(on.temporary).filter((name) => name.startsWith("m
 test("the list has Codex with its models and their efforts, which cost no question to a model, and a request looks at nothing", async () => {
   await waitFor(async () => (await entry())?.state === "ready", "the first look");
   const { models, permissions: _, ...rest } = (await entry()) ?? {};
-  expect(rest).toEqual({ id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, state: "ready", version: "0.179.0", modes: ["interactive"], readsUnasked: false, seesPictures: true });
+  const receiver = { name: "OpenAI", ask: "OpenAI gets this message and all that the session reads." };
+  expect(rest).toEqual({ id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, state: "ready", version: "0.179.0", receiver, modes: ["interactive"], readsUnasked: false, seesPictures: true });
   expect(models?.length).toBeGreaterThan(3);
   expect(models?.every(({ id, name, efforts }) => /^gpt-\d/.test(id) && name !== "" && (efforts?.length ?? 0) > 1)).toBe(true);
   const others = bench.model.others.length;
@@ -217,10 +218,10 @@ describe("what a command prints", () => {
     expect(calls.filter(({ update }) => update._meta?.terminal_output_delta !== undefined)).toEqual([]);
     expect(calls.map(({ update }) => update).at(-1)).toEqual(last.payload.update);
     const again = await on.client();
-    const { _meta } = (await again.connection.agent.request(methods.agent.session.load, { sessionId: id, cwd: bench.repo, mcpServers: [] })) as { _meta: Record<string, number> };
-    await waitFor(() => again.updates.length >= (Object.values(_meta)[0] as number), "the replay");
+    const { _meta } = (await again.connection.agent.request(methods.agent.session.load, { sessionId: id, cwd: bench.repo, mcpServers: [] })) as { _meta: Record<string, unknown> };
+    await waitFor(() => again.updates.length >= (_meta[REPLAY_COUNT_META_KEY] as number), "the replay");
     await Bun.sleep(200);
-    expect(Object.values(_meta)).toEqual([again.updates.length]);
+    expect(_meta).toEqual({ [REPLAY_COUNT_META_KEY]: again.updates.length, [BACKEND_META_KEY]: "codex-acp" });
     stream.close();
   });
 });

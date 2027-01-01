@@ -31,11 +31,51 @@ export async function waitFor(
   throw new Error(`timed out waiting for ${label}`);
 }
 
+/**
+ * Puts the clock of this process ahead, which is that of a monadd and of a phone in it too. No timer comes earlier for that: who waits
+ * for a time has to look at the clock again.
+ */
+export function clockAhead(): { by(ms: number): void; restore(): void } {
+  const now = Date.now;
+  let ahead = 0;
+  Date.now = () => now() + ahead;
+  return {
+    by: (ms) => {
+      ahead += ms;
+    },
+    restore: () => {
+      Date.now = now;
+    },
+  };
+}
+
 export function alive(pid: number): boolean {
   try {
     return process.kill(pid, 0);
   } catch {
     return false;
+  }
+}
+
+/** Each is given once: whoever has it need not listen there yet. */
+const ownPorts = new Set<number>();
+/**
+ * A port of loopback where nobody listens, for a program that goes away and comes back to it. It is below those that a system gives by
+ * itself, which begin at 32768 on Linux and at 49152 on macOS and Windows: such a one can have somebody else by then.
+ */
+export function ownPort(): number {
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    if (ownPorts.has(port)) {
+      continue;
+    }
+    try {
+      Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }).stop(true);
+      ownPorts.add(port);
+      return port;
+    } catch {
+      // Somebody has it.
+    }
   }
 }
 

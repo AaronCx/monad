@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EventRecord } from "@aaroncx/protocol";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
-import { displayProse, displayText, Renderer } from "../src/render.ts";
+import { displayProse, displayText, Renderer, replayOf } from "../src/render.ts";
 import { renderEvent } from "../src/review.ts";
 
 /**
@@ -88,6 +88,181 @@ describe("Renderer replay divider", () => {
       renderer.ensureLine();
       expect(captured).toBe(`[replay] ${label}: hi\n`);
     }
+  });
+
+  const [claude, codex, qwen] = [{ backend: "claude-acp", name: "Claude" }, { backend: "codex-acp", name: "Codex" }, { backend: "native:ollama/qwen3:8b", name: "qwen3:8b" }];
+  const passedOn = (why: "limit" | "back", from: object, to: object, message: string) => ({ sessionId: "s", message, notice: true, handover: { why, from, to } });
+
+  test("says how the first AI comes back where another one takes over, and names whoever speaks anew, once", () => {
+    const renderer = new Renderer();
+    renderer.beginLive(0);
+    renderer.onUpdate(chunk("I read"));
+    renderer.onError(passedOn("limit", claude, codex, "Codex goes on here."));
+    renderer.onUpdate(update({ sessionUpdate: "tool_call", toolCallId: "c", title: "ls", status: "completed" }));
+    renderer.onUpdate(chunk("I go "));
+    renderer.onUpdate(chunk("on."));
+    renderer.turnEnded("end_turn");
+    renderer.onUpdate(chunk("Done."));
+    expect(renderer.backend).toBe("codex-acp");
+    // A question is on the screen as the next one takes over: what waits keeps its order.
+    renderer.hold();
+    renderer.onUpdate(chunk(" Bye."));
+    renderer.onError(passedOn("limit", codex, qwen, "qwen3:8b goes on here."));
+    renderer.onUpdate(chunk("Hello."));
+    expect(renderer.backend).toBe("codex-acp");
+    renderer.flush();
+    renderer.onError(passedOn("back", qwen, claude, "Claude goes on here from your next message."));
+    renderer.onUpdate(chunk("I am back."));
+    renderer.onError({ sessionId: "s", message: "A command still runs.", notice: true });
+    renderer.onUpdate(chunk("And done."));
+    renderer.ensureLine();
+    expect(captured.split("\n")).toEqual([
+      "I read",
+      "Codex goes on here.",
+      "To go back: monad back s",
+      "tool: ls (completed)",
+      "codex: I go on.",
+      "Done. Bye.",
+      "qwen3:8b goes on here.",
+      "To go back: monad back s",
+      "qwen3:8b: Hello.",
+      "Claude goes on here from your next message.",
+      "claude: I am back.",
+      "A command still runs.",
+      "And done.",
+      "",
+    ]);
+  });
+
+  test("a replay begins with the AI that the session began with, and each text in it has the name of its own", () => {
+    // What monadd says of the session is who has it now. An older one says nothing of who began, and passed nothing on.
+    for (const [loaded, first] of [
+      [{ _meta: { "monad.sh/replayCount": 4, "monad.sh/backend": "claude-acp" } }, "claude"],
+      [{ _meta: { "monad.sh/replayCount": 4 } }, "codex"],
+    ] as const) {
+      captured = "";
+      const renderer = new Renderer({ divider: true, backend: "codex-acp" });
+      renderer.onUpdate(userChunk("hi"));
+      renderer.onUpdate(chunk("I read."));
+      renderer.onError(passedOn("limit", claude, codex, "Codex goes on here."));
+      renderer.onUpdate(chunk("I go on."));
+      renderer.onUpdate(userChunk("more"));
+      renderer.onError(passedOn("back", codex, claude, "Claude goes on here from your next message."));
+      renderer.beginLive(...replayOf(loaded));
+      renderer.onUpdate(chunk("I am back."));
+      renderer.ensureLine();
+      expect(captured.split("\n")).toEqual([
+        "[replay] you: hi",
+        `[replay] ${first}: I read.`,
+        "[replay] Codex goes on here.",
+        "[replay] To go back: monad back s",
+        "[replay] codex: I go on.",
+        "[replay] you: more",
+        "--- live ---",
+        "Claude goes on here from your next message.",
+        "claude: I am back.",
+        "",
+      ]);
+    }
+    expect([replayOf(undefined), replayOf({ _meta: null }), replayOf({ _meta: { "monad.sh/replayCount": -1, "monad.sh/backend": 7 } })]).toEqual([[0, undefined], [0, undefined], [0, undefined]]);
+  });
+
+  test("names another model that somebody chooses for the one that stands in, from the next message on, in the replay and live", () => {
+    const chose = (backend: string) => ({ sessionId: "s", backend, by: "human" });
+    const llama = "native:ollama/llama3:8b";
+    const renderer = new Renderer({ divider: true });
+    renderer.onUpdate(userChunk("hi"));
+    renderer.onOptions(chose("claude-acp"));
+    renderer.onError(passedOn("limit", claude, qwen, "qwen3:8b goes on here."));
+    renderer.onUpdate(chunk("I go on"));
+    renderer.onOptions(chose(llama));
+    renderer.onUpdate(chunk("."));
+    renderer.onUpdate(userChunk("more"));
+    renderer.onUpdate(chunk("Done."));
+    renderer.beginLive(5, "claude-acp");
+    renderer.newTurn();
+    renderer.onUpdate(chunk("Well."));
+    renderer.ensureLine();
+    renderer.onOptions(chose(qwen.backend));
+    renderer.newTurn();
+    renderer.onUpdate(chunk("So."));
+    renderer.ensureLine();
+    expect(captured.split("\n")).toEqual([
+      "[replay] you: hi",
+      "[replay] qwen3:8b goes on here.",
+      "[replay] To go back: monad back s",
+      "[replay] qwen3:8b: I go on.",
+      "[replay] you: more",
+      "[replay] llama3:8b: Done.",
+      "--- live ---",
+      "Well.",
+      "qwen3:8b: So.",
+      "",
+    ]);
+    expect(renderer.backend).toBe(qwen.backend);
+  });
+
+  test("names it also where the first own message is out before the end of the replay is in, and one chosen live waits for the next message", () => {
+    const chose = (backend: string, replayed?: true) => ({ sessionId: "s", backend, ...(replayed && { replayed }) });
+    const llama = "native:ollama/llama3:8b";
+    const replay: Array<(renderer: Renderer) => void> = [
+      (renderer) => renderer.onUpdate(userChunk("hi")),
+      (renderer) => renderer.onError(passedOn("limit", claude, qwen, "qwen3:8b goes on here.")),
+      (renderer) => renderer.onUpdate(chunk("I go on.")),
+      (renderer) => renderer.onOptions(chose(llama, true)),
+      (renderer) => renderer.onUpdate(chunk(" It is done.")),
+      (renderer) => renderer.onOptions(chose(llama, true)),
+    ];
+    // What comes before the answer to session/load, what comes before the message goes out, and the rest.
+    for (let loaded = 0; loaded <= replay.length; loaded += 1) {
+      for (let sent = loaded; sent <= replay.length; sent += 1) {
+        captured = "";
+        const renderer = new Renderer({ divider: true });
+        const come = (from: number, to?: number) => replay.slice(from, to).forEach((each) => each(renderer));
+        come(0, loaded);
+        renderer.beginLive(3, "claude-acp");
+        come(loaded, sent);
+        renderer.newTurn();
+        come(sent);
+        renderer.onOptions(chose(qwen.backend));
+        renderer.onUpdate(chunk("Well."));
+        renderer.ensureLine();
+        renderer.newTurn();
+        renderer.onUpdate(chunk("So."));
+        renderer.ensureLine();
+        expect([loaded, sent, ...captured.split("\n").slice(3)]).toEqual([
+          ...[loaded, sent],
+          "[replay] qwen3:8b: I go on. It is done.",
+          "--- live ---",
+          "llama3:8b: Well.",
+          "qwen3:8b: So.",
+          "",
+        ]);
+      }
+    }
+  });
+
+  test("keeps the name that the chat has for the one that stands in where only its effort is another one", () => {
+    const renderer = new Renderer();
+    renderer.beginLive(0);
+    renderer.onError(passedOn("limit", claude, { ...qwen, name: "qwen3:8b (native:ollama)" }, "qwen3:8b (native:ollama) goes on here."));
+    renderer.onOptions({ sessionId: "s", backend: qwen.backend, effort: "high" });
+    renderer.newTurn();
+    renderer.onUpdate(chunk("Well."));
+    renderer.ensureLine();
+    expect(captured.split("\n").at(-2)).toBe("qwen3:8b (native:ollama): Well.");
+  });
+
+  test("says nothing of another model where nobody stands in: there no text has the name of one", () => {
+    const renderer = new Renderer({ backend: qwen.backend });
+    renderer.onUpdate(chunk("One."));
+    renderer.beginLive(1);
+    renderer.ensureLine();
+    renderer.onOptions({ sessionId: "s", backend: "native:ollama/llama3:8b" });
+    renderer.newTurn();
+    renderer.onUpdate(chunk("Two."));
+    renderer.ensureLine();
+    expect([captured, renderer.backend]).toEqual(["[replay] agent: One.\nTwo.\n", "native:ollama/llama3:8b"]);
   });
 
   test("prints the divider immediately for an empty replay", () => {

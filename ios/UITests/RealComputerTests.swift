@@ -302,6 +302,93 @@ final class RealComputerTests: XCTestCase {
         XCTAssertEqual(answer.frame.minY, place, accuracy: 2, "the conversation moved with the step")
     }
 
+    /// Two photos go there before their message. The app that is started anew has them from the computer: what it had itself went once they were there.
+    func testPhotosInAMessage() async throws {
+        app.launchArguments = ["-handsIn", "2"]
+        try await begin()
+        try await start("Claude Code", "Say hello.")
+        try await rest()
+        let add = app.buttons["Add photos"].firstMatch, send = app.buttons["Send"].firstMatch
+        XCTAssert(add.waitForExistence(timeout: 20), "the computer takes no photos")
+        add.tap()
+        XCTAssert(element("Photo 2 of 2").waitForExistence(timeout: 20))
+        say("What is on these photos?")
+        try await wait("the message") {
+            try JSONDecoder().decode([String: [String]].self, from: await self.computer("messages"))["messages"]?.last?.contains("What is on these photos?") == true
+        }
+        try await rest()
+        XCTAssert(element("Photo 1 of 2").waitForNonExistence(timeout: 10) && send.exists, "they are still in the field")
+        app.terminate()
+        app.launch()
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Say hello.'")).firstMatch, "the session")
+        for number in 1...2 {
+            let photo = element("You: photo \(number) of 2")
+            XCTAssert(photo.waitForExistence(timeout: 30), "photo \(number) is not in the conversation")
+            // It says that it loads, or why it does not come.
+            try await wait("photo \(number)") { (photo.value as? String ?? "").isEmpty }
+        }
+        picture("two photos from the computer")
+    }
+
+    // MARK: On the go
+
+    /// Where nobody answers at the place of Tailscale the app comes in through the relay that the computer named before: a question is asked and allowed,
+    /// a photo arrives, and what is written after the relay was gone for a while arrives once.
+    func testThroughARelay() async throws {
+        try await begin()
+        try await computer("relay", ["state": "up"])
+        seeTheWay("Through Tailscale, and through the relay when that does not answer")
+
+        app.terminate()
+        app.launchArguments = ["-handsIn", "1"]
+        app.launchEnvironment["MONAD_APP_PORT"] = "1" // Nobody listens there.
+        app.launch()
+        XCTAssert(app.buttons["New session"].firstMatch.waitForExistence(timeout: 30), "no list")
+        seeTheWay("Through the relay.")
+        try await computer("next", ["agent": "claude-acp", "command": "echo from afar > relay.txt"])
+        try await start("Claude Code", "Write it from afar.")
+        try await readTheQuestion(about: "relay.txt").tap()
+        try await wait("the file") { try await self.file("relay.txt") == "from afar\n" }
+        try await rest()
+
+        let add = app.buttons["Add photos"].firstMatch
+        XCTAssert(add.waitForExistence(timeout: 20), "the computer takes no photos")
+        add.tap()
+        XCTAssert(element("Photo 1 of 1").waitForExistence(timeout: 20))
+        say("What is on this photo?")
+        try await arrives("What is on this photo?")
+        try await rest()
+
+        try await computer("relay", ["state": "down"])
+        XCTAssert(text("Not connected").waitForExistence(timeout: 90), "nothing says that the computer is gone")
+        picture("without the relay")
+        try await computer("relay", ["state": "up"])
+        XCTAssert(text("Not connected").waitForNonExistence(timeout: 120), "the app does not find it again")
+        say("And once more.")
+        try await arrives("And once more.")
+        try await rest()
+        let all = try await messages()
+        // Words that no other test of this run says.
+        for words in ["Write it from afar.", "What is on this photo?", "And once more."] {
+            XCTAssertEqual(all.filter { $0.contains(words) }.count, 1, "\(all)")
+        }
+        picture("a conversation through the relay")
+    }
+
+    private func messages() async throws -> [String] { try JSONDecoder().decode([String: [String]].self, from: await computer("messages"))["messages"] ?? [] }
+    private func arrives(_ words: String) async throws { try await wait("the message") { try await self.messages().last?.contains(words) == true } }
+
+    /// What the list of the computers says of how this one is reached.
+    private func seeTheWay(_ words: String) {
+        press("Settings")
+        let line = text(words)
+        let isThere = line.waitForExistence(timeout: 30)
+        picture(words)
+        XCTAssert(isThere, "the list of the computers does not say: \(words)")
+        press("Close")
+        XCTAssert(line.waitForNonExistence(timeout: 10), "the sheet is still there")
+    }
+
     // MARK: What gets lost
 
     /// The app is ended while a question waits, and the question is there again.

@@ -8,7 +8,7 @@ import Testing
 private typealias Turns = Studio.Turns
 
 /// What monadd does with the two routes of a pairing, behind the door that all share.
-private final class Pairing: Sendable {
+final class Pairing: Sendable {
     struct State {
         var body: [String: String] = [:]
         /// The six digits were typed.
@@ -25,9 +25,12 @@ private final class Pairing: Sendable {
     let state = Mutex(State())
     let item: PairingItem
 
-    init() throws {
+    /// `homes`: where its door for the home network is, for a code on its screen.
+    init(_ computer: ProofComputer? = nil, address: String = Studio.address, homes: [HomeAddress] = []) throws {
+        let door = studio.door
+        studio.door = FakeDoor(computer ?? door.computer, address: address, machineId: door.machineId, id: door.id)
         let link = try #require(
-            studio.door.computer.link(address: Studio.address, pairingId: Self.id, secret: secret, machineId: studio.door.machineId))
+            studio.door.computer.link(address: address, pairingId: Self.id, secret: secret, machineId: door.machineId, homes: homes))
         let keys = PairingKeys(
             approval: PairingKey(handle: Data([1]), publicKey: approvalKey.publicKey),
             request: PairingKey(handle: studio.key.handle, publicKey: studio.key.publicKey))
@@ -199,6 +202,7 @@ private final class Pairing: Sendable {
 
     private static let failures: [(MachineFailure, PairingAnswer)] = [
         (.noMonadd, .noMonadd), (.unreachable("x"), .nothing), (.lineBroke, .nothing), (.lineTooSlow, .nothing), (.timedOut, .nothing),
+        (.nobodyAtHome, .notAtHome(.silent)), (.homeNotAllowed, .notAtHome(.notAllowed)), (.noHomeNetwork, .notAtHome(.noNetwork)),
         (.notThrough, .notThrough), (.stranger(status: 403), .stranger(status: 403)),
         (.refused(status: 410, code: "pairing_failed", message: "x"), .refused(code: "pairing_failed")), (.unreadable("x"), .unreadable), (.locked, .locked),
         // A pairing has no computer yet that could remove this phone.

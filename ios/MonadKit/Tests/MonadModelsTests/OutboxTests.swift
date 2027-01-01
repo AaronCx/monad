@@ -18,6 +18,9 @@ private actor HangingLine: Transport {
     private var lost: [URLRequest] = []
     /// Requests to give a message back, before they arrive. Nil while none hangs.
     private var withdrawals: [CheckedContinuation<Bool, Never>]?
+    /// Not for ever, or a test that fails before it lets go would never end. And longer than `eventually` looks: the phone writes and sends anew once a
+    /// message is lost, so what never came would come just in time.
+    private static let limit = Duration.seconds(60)
 
     init(_ host: FakeMachine) { self.host = host }
 
@@ -48,7 +51,7 @@ private actor HangingLine: Transport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if withdrawals != nil, request.httpMethod == "DELETE" {
             let limit = Task {
-                try await Task.sleep(for: .seconds(20))
+                try await Task.sleep(for: Self.limit)
                 letWithdrawalsGo(arrive: false)
             }
             defer { limit.cancel() }
@@ -58,9 +61,8 @@ private actor HangingLine: Transport {
         count += 1
         let answer = hangs == .answer ? try await host.send(request) : nil
         if hangs != nil {
-            // Not for ever, or a test that fails before it lets go would never end.
             let limit = Task {
-                try await Task.sleep(for: .seconds(20))
+                try await Task.sleep(for: Self.limit)
                 letGo(arrives: false)
             }
             defer { limit.cancel() }
@@ -80,14 +82,6 @@ extension MachineStore {
     /// Both as they are at one moment.
     fileprivate func kept(for session: String) throws -> (draft: String, outbox: String) {
         (try draft(for: session), String(decoding: try outbox(for: session) ?? Data(), as: UTF8.self))
-    }
-
-    /// Does nothing else until then, like a disk that is busy, and not for longer than ten seconds.
-    fileprivate func stall(until isOver: @Sendable () -> Bool) {
-        for _ in 0..<10_000 {
-            if isOver() { return }
-            usleep(1000)
-        }
     }
 }
 
@@ -214,18 +208,14 @@ extension MachineStore {
     @Test func aMessageGoesOutOnceItIsWritten() async throws {
         let screen = try await open()
         try await write("run it", in: screen)
-        let stall = Mutex((begun: false, over: false))
-        let store = screen.app.machines[0].store
-        let stalling = Task.detached {
-            await store.stall { stall.withLock { $0.begun = true; return $0.over } }
-        }
-        try await eventually("the disk is busy") { stall.withLock(\.begun) }
+        let store = screen.app.machines[0].store, still = StillStore()
+        defer { still.goOn() }
+        await still.stop(store)
         let sending = Task { await screen.talk.send() }
         try await eventually("sent") { screen.talk.draft.isEmpty }
         try await Task.sleep(for: .milliseconds(50))
         #expect(await screen.line.count == 0)
-        stall.withLock { $0.over = true }
-        await stalling.value
+        still.goOn()
         await sending.value
         #expect(await screen.line.count == 1)
         await screen.end()
@@ -236,14 +226,11 @@ extension MachineStore {
     @Test func theNewestWriteIsTheLast() async throws {
         let screen = try await open()
         await screen.line.hang()
-        let stall = Mutex((begun: false, over: false))
-        let store = screen.app.machines[0].store
-        let stalling = Task.detached {
-            await store.stall { stall.withLock { $0.begun = true; return $0.over } }
-        }
-        try await eventually("the disk is busy") { stall.withLock(\.begun) }
+        let store = screen.app.machines[0].store, still = StillStore()
+        defer { still.goOn() }
+        await still.stop(store)
         var sending: [Task<Void, Never>] = []
-        for (text, priority) in [("one", TaskPriority.background), ("two", .high)] {
+        for (text, priority) in [("one", TaskPriority.medium), ("two", .high)] {
             sending.append(Task(priority: priority) {
                 screen.talk.draft = text
                 await screen.talk.send()
@@ -252,8 +239,7 @@ extension MachineStore {
             // Its write stands in line at the store by then.
             try await Task.sleep(for: .milliseconds(50))
         }
-        stall.withLock { $0.over = true }
-        await stalling.value
+        still.goOn()
         // The first one goes out when the older write is over.
         try await eventually("on its way") { await screen.line.isHanging }
         try await eventually("both are kept") {

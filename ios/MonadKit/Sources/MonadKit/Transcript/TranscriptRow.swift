@@ -19,6 +19,11 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     public var isNotice: Bool?
     /// Of an error that is none: which message in the queue waits, and for what it did then.
     public var held: MessageHeld?
+    /// Of a message: its photos, in their order. Nil without any. Empty where its own words begin with the address of one: in a copy of an older app
+    /// that is a photo, and there this is nil.
+    public var pictures: [Picture]?
+    /// Of a message with a file that is no photo. A later app can send one, and this one has only its name. Nil without any.
+    public var hasOtherFile: Bool?
 
     public var id: Int64 { position }
 
@@ -60,6 +65,22 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
         if case .prompt(_, let id) = content { id } else { nil }
     }
 
+    /// The message of this row as it can be sent again. Nil for any other row, and for one that was written at the computer.
+    public var prompt: NewPrompt? {
+        guard case .prompt(let text, let id?) = content else { return nil }
+        return NewPrompt(id: id, text: text, attachments: (pictures ?? []).map { Attachment(sha256: $0.sha256, name: $0.name) })
+    }
+
+    /// Of a copy that an older app made, with its photos. That one knew none, and wrote the address of each as a line before the words.
+    var withItsPictures: TranscriptRow {
+        guard pictures == nil, case .prompt(let text, let id) = content else { return self }
+        let (first, words) = Picture.first(in: text)
+        if first.isEmpty { return self }
+        var row = self
+        (row.pictures, row.content) = (first, .prompt(text: words, id: id))
+        return row
+    }
+
     var isPlan: Bool {
         if case .plan = content { true } else { false }
     }
@@ -70,6 +91,48 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
         case .options, .permissions, .plan: true
         default: false
         }
+    }
+}
+
+/// A photo of a message in the log, which has only its address. The computer gives its bytes by the hash.
+public struct Picture: Codable, Hashable, Sendable {
+    public var sha256: String
+    public var name: String
+    /// In bytes. Nil in a copy that an older app made.
+    public var size: Int64?
+
+    /// Nil for a block that is no photo. The words are one, and any other link can be.
+    init?(_ block: JSONValue) {
+        guard block["type"]?.string == "resource_link", let hash = Self.hash(in: block["uri"]?.string ?? ""), Self.isKind(block["mimeType"]) else { return nil }
+        (sha256, name, size) = (hash, block["name"]?.string ?? "", block["size"]?.integer)
+    }
+
+    /// Whether this is the kind of a photo. A later app can send other files the same way. Nil is of a computer that has only photos.
+    static func isKind(_ kind: JSONValue?) -> Bool { kind.map { $0 == "image/jpeg" } ?? true }
+
+    /// What stands for a file of another kind: its name, because the address says nothing to anybody. Nil for any other block.
+    static func nameOfOther(_ block: JSONValue) -> String? {
+        guard block["type"]?.string == "resource_link", hash(in: block["uri"]?.string ?? "") != nil, !isKind(block["mimeType"]) else { return nil }
+        return "[\(block["name"]?.string ?? "file")]"
+    }
+
+    private init(_ sha256: String, at place: Int) { (self.sha256, name) = (sha256, "Photo \(place).jpg") }
+
+    private static func hash(in address: some StringProtocol) -> String? {
+        guard address.hasPrefix("monad-attachment:") else { return nil }
+        let hash = address.utf8.dropFirst("monad-attachment:".utf8.count)
+        guard hash.count == 64, hash.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return String(decoding: hash, as: UTF8.self)
+    }
+
+    /// The photos whose addresses a text begins with, each in a line of its own, and the words behind them.
+    static func first(in text: String) -> (pictures: [Picture], words: String) {
+        var (pictures, rest): ([Picture], Substring) = ([], text[...])
+        while let hash = hash(in: rest.prefix { $0 != "\n" }) {
+            pictures.append(Picture(hash, at: pictures.count + 1))
+            rest = rest.drop { $0 != "\n" }.dropFirst()
+        }
+        return (pictures, String(rest))
     }
 }
 

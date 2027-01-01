@@ -28,6 +28,8 @@ public struct AppEnvironment: Sendable {
     public var now: @Sendable () -> Date = { .now }
     /// Between two questions of a pairing, between two reads of what a session can run on, and until a touch there is over.
     public var pause: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// Asks iOS for the short time that an app can get after it was left. What it gives is called when that is not needed any more.
+    public var keepsGoing: @MainActor @Sendable () -> (@MainActor @Sendable () -> Void) = { {} }
     /// Asks who holds the phone before the app opens, and says whether it may.
     public var mayOpen: @Sendable () async -> Bool = { false }
 
@@ -85,7 +87,19 @@ struct VoidKey: DeviceKey {
 public enum Words {
     /// What to look at where a computer cannot be reached. Without a home there it can only be Tailscale.
     static func isItAwake(_ way: WayNow) -> String {
-        if !way.hasHome {
+        if !way.hasTailnet {
+            withoutTailscale(way)
+        } else if way.hasRelay {
+            // Both were asked by then. Nobody is told to switch on a Tailscale that he may not have.
+            if way.isRefused {
+                "No answer came through Tailscale or the relay. \(notAllowed) Allow that in Settings to reach it at home."
+            } else if way.isSilent {
+                "No answer came in this network, through Tailscale or through the relay. "
+                    + "Is it awake, does monadd run there, and does its firewall let monadd take connections?"
+            } else {
+                "No answer came through Tailscale or the relay. Is it awake, does monadd run there, and is the relay on?"
+            }
+        } else if !way.hasHome {
             "Is it awake, and is Tailscale on here and there?"
         } else if way.isRefused {
             "\(notAllowed) Allow that in Settings, or switch Tailscale on here and there."
@@ -95,6 +109,29 @@ public enum Words {
                 + "Or switch Tailscale on here and there."
         } else {
             "Is it awake? If it is, switch Tailscale on here and there."
+        }
+    }
+    /// Nobody is told to switch on a Tailscale that the computer does not have.
+    private static func withoutTailscale(_ way: WayNow) -> String {
+        if way.hasRelay {
+            if way.isRefused {
+                "No answer came through the relay. \(notAllowed) Allow that in Settings to reach it at home."
+            } else if way.isSilent {
+                "No answer came in this network or through the relay. Is it awake, does monadd run there, and does its firewall let monadd take connections? "
+                    + "If it took this phone off its list, pair again."
+            } else {
+                "No answer came through the relay. Is it awake, does monadd run there, and is the relay on?"
+            }
+        } else if way.isRefused {
+            "\(notAllowed) Allow that in Settings: there is no other way to this computer."
+        } else if way.isAwayFromHome {
+            // A router with other addresses is another network to this phone, also at home.
+            "This phone finds it only in the computer's own network. Are both there, and is the computer awake? "
+                + "If so, it may have another address since: add it once more in Settings. To reach it from elsewhere, it needs Tailscale or a relay. "
+                + "This phone has to be at home once more after that, to hear of it."
+        } else {
+            "It did not answer in this network, and this phone finds it only at home. Is this its network, is it awake, does monadd run there, "
+                + "and does its firewall let monadd take connections? If it has another address since, or took this phone off its list, pair again."
         }
     }
     static let notAllowed = "This phone does not let monad use the local network."

@@ -1,8 +1,9 @@
 import { existsSync, realpathSync } from "node:fs";
 import { type PromptRequest, type PromptResponse, RequestError } from "@agentclientprotocol/sdk";
 import { ENGINE_VERSION } from "@aaroncx/checks";
-import { type BackendFactory, type BackendHooks, BackendSetupError, type RunOptions, type SessionBackend, SessionOptionError } from "@aaroncx/engine";
+import { type BackendFactory, type BackendHooks, BackendSetupError, LimitReachedError, type RunOptions, type SessionBackend, SessionOptionError } from "@aaroncx/engine";
 import { AcpClientBackend } from "../acp-client.ts";
+import { QUOTA_EXCEEDED } from "../limit.ts";
 import { orAPicture } from "../vendor-pictures.ts";
 import { CodexCalls } from "./calls.ts";
 import { GateError, REFUSED } from "./gate.ts";
@@ -43,14 +44,18 @@ const ENDED = "Codex ended in the middle of its answer. What it did until then i
 /** All that the adapter says of an answer that failed. It sends Codex's own words before that, as words of the model's. */
 const TURN_FAILED = "Codex turn failed.";
 const ANSWER_FAILED = "Codex could not finish this answer. What it says about it is above.";
-/** The adapter's code for a limit of the account. Its message is Codex's, for a person. */
-const LIMIT_REACHED = -32003;
 const FAILED = "Codex could not finish this answer. The reason is in monadd's log on the computer.";
 const RUNS_ON = "A command that Codex started still runs. It ends when you stop Codex's next answer, after 30 minutes without a message, or with monad daemon stop on the computer. Leaving the terminal does not end it.";
 const NOT_ASKED = "monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.";
 const NO_TO_A_CHANGE = "A no to a change ends Codex's answer.";
 /** Beside that, where nothing goes out by itself. */
 export const WRITE_TO_GO_ON = " Write a message to go on: what waits goes out then too.";
+
+/** What the log says where a conversation is gone and another one begins. `gone` says whose it is and why, without an end. */
+export const beginsAnew = (gone: string, hooks: BackendHooks): string =>
+  hooks.hearsRecord?.()
+    ? `${gone}. A new one begins here, and monad tells it what was said before.`
+    : `${gone}, so it does not know what was said before. A new one begins here.`;
 
 /** How long a stop waits for Codex to end its answer. It takes a moment, and one that hangs is ended. */
 const STOP_LIMIT_MS = 5_000;
@@ -193,7 +198,7 @@ async function converse(acp: AcpClientBackend, known: string | undefined, start:
     }
   }
   const begun = await acp.newSession();
-  hooks.onError({ message: `Codex ${why}, so it does not know what was said before. A new one begins here.`, agentSessionId: known });
+  hooks.onError({ message: beginsAnew(`Codex ${why}`, hooks), agentSessionId: known });
   return begun;
 }
 
@@ -224,6 +229,7 @@ class CodexBackend implements SessionBackend {
     const [given, refused] = [this.start.given(), this.start.refused()];
     let isSent = false;
     let kept: unknown;
+    let why: unknown; // Why the answer failed, if it did.
     this.answering = true;
     this.stopped = false;
     this.calls.begin();
@@ -248,7 +254,8 @@ class CodexBackend implements SessionBackend {
       if (isSent && this.stopped) {
         return { stopReason: "cancelled" };
       }
-      throw error === kept ? error : this.failed(error, isSent, this.start.given() > given);
+      why = error === kept ? error : this.failed(error, isSent, this.start.given() > given);
+      throw why;
     } finally {
       this.answering = false;
       if (this.start.refused() > refused) {
@@ -256,7 +263,12 @@ class CodexBackend implements SessionBackend {
       }
       this.endWhatRuns();
       if (!this.ended && this.calls.leftBehind()) {
-        this.hooks.onError({ message: RUNS_ON, notice: true });
+        const runsOn = { message: RUNS_ON, notice: true as const };
+        if (why instanceof LimitReachedError) {
+          why.leftBehind = { stays: runsOn }; // Where another AI goes on, the command ends with Codex.
+        } else {
+          this.hooks.onError(runsOn);
+        }
       }
     }
   }
@@ -323,7 +335,8 @@ class CodexBackend implements SessionBackend {
       return saying(sentence);
     }
     const { details, message } = aboutOf(error);
-    const known = code === LIMIT_REACHED ? messageOf(error) : message === TURN_FAILED ? ANSWER_FAILED + orAPicture(this.hooks) : details === REFUSED ? REFUSED : undefined;
+    // With that code the message is Codex's, for a person, be it about money or about a limit.
+    const known = code === QUOTA_EXCEEDED ? messageOf(error) : message === TURN_FAILED ? ANSWER_FAILED + orAPicture(this.hooks) : details === REFUSED ? REFUSED : undefined;
     const whole = `${messageOf(error)} ${JSON.stringify(aboutOf(error))}`;
     if (known === undefined && !hadIt) {
       return new BackendSetupError(whole, "Codex did not take it");
@@ -331,6 +344,7 @@ class CodexBackend implements SessionBackend {
     if (known === undefined) {
       console.error(`monadd: Codex did not finish an answer: ${whole}`);
     }
-    return saying(known ?? FAILED);
+    const sentence = known ?? FAILED;
+    return error instanceof LimitReachedError ? new LimitReachedError(INTERNAL, sentence, undefined, error.until) : saying(sentence);
   }
 }

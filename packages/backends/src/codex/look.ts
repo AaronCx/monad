@@ -51,7 +51,7 @@ export async function whyNoCodex({ env = process.env, passedOn, machine = machin
   }
   let command: string[];
   try {
-    command = pair === undefined ? CODEX_HARNESS.command(env) : [pair.codex];
+    command = pair === undefined ? (await CODEX_HARNESS.command(env, signal)).argv : [pair.codex];
   } catch {
     return undefined; // It is not set up, and nothing can be tried. Whoever asks says so.
   }

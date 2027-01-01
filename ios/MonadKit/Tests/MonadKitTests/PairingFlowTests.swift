@@ -38,9 +38,40 @@ private let address = "https://studio.example.ts.net:7332"
 /// A computer that is paired already has another address than the code that is under way.
 private let elsewhere = "https://tower.example.ts.net:7332"
 
-private func link(_ dice: inout Dice, address: String = address) throws -> String {
+private func link(_ dice: inout Dice, address: String = address, homes: [String] = []) throws -> String {
     let computer = try ProofComputer(signKey: dice.bytes(32), agreeKey: dice.bytes(32))
-    return try #require(computer.link(address: address, pairingId: dice.id(), secret: dice.text(32), machineId: dice.id()))
+    let homes = homes.map { HomeAddress(host: $0, port: 7333) }
+    return try #require(computer.link(address: address, pairingId: dice.id(), secret: dice.text(32), machineId: dice.id(), homes: homes))
+}
+
+private let nowhere = "https://monad.invalid:7443"
+
+/// Where a computer at home answers, by one of the addresses in its code.
+private let there = HomeAddress(host: "192.168.50.20", port: 7333), attic = HomeAddress(host: "10.0.0.7", port: 7333)
+
+/// The text of the same pairing on the screen of a computer with a door at home, where `text` is the one to copy.
+private func onScreen(_ text: String, _ homes: String = "192.168.50.20,10.0.0.7:7333") -> String {
+    ProofLink.homePrefix + text.dropFirst(ProofLink.prefix.count) + "&h=" + homes
+}
+
+/// The text to copy, where `text` is the one on the screen.
+private func toCopy(_ text: String) -> String {
+    ProofLink.prefix + text.dropFirst(ProofLink.homePrefix.count).split(separator: "&").dropLast().joined(separator: "&")
+}
+
+/// The same pairing with one field from the link of another computer: somebody changed it on its way.
+private func changed(_ text: String, _ field: String, _ dice: inout Dice) throws -> String {
+    func parts(_ text: String) -> [Substring] { text.drop { $0 != "?" }.dropFirst().split(separator: "&") }
+    let others = try parts(link(&dice, address: elsewhere))
+    let mixed = parts(text).map { part in part.hasPrefix(field) ? others.first { $0.hasPrefix(field) }! : part }
+    let changed = text.prefix { $0 != "?" } + "?" + mixed.joined(separator: "&")
+    #expect(ProofLink(changed)?.pairingId == ProofLink(text)?.pairingId && changed != text, "\(field)")
+    return changed
+}
+
+extension EndedCodes {
+    /// As the flow looks for a code that it reads.
+    fileprivate func has(_ code: String) -> Bool { ProofLink(code).map { has($0, code) } ?? false }
 }
 
 /// A Keychain that writes down what happens to it, and can fail.
@@ -118,6 +149,20 @@ private final class Shelf: SecretStore, @unchecked Sendable {
         #expect(one.reveal != other.reveal && ProofForm.isBytes(one.reveal, 32))
     }
 
+    /// The text of the screen and the one to copy, at each step. All else stays, and it is kept in the form of before.
+    @Test func itTakesTheOtherTextOfItsCodeAndNoOther() throws {
+        var dice = Dice(state: 6)
+        for item in try items() {
+            let next = try #require(item.with(text: onScreen(item.text)))
+            #expect(next.text == onScreen(item.text) && next.link.homes.map(\.host) == ["192.168.50.20", "10.0.0.7"] && next != item)
+            #expect(next.with(text: item.text) == item && item.with(text: item.text) == item)
+            #expect(try PairingItem(next.data(), opening: open) == next && next.data() != item.data())
+            let others = try [link(&dice), "", item.text + " ", onScreen(item.text) + "\n"] + ["u=", "s=", "m=", "k=", "a="].map { try changed(item.text, $0, &dice) }
+            for other in others { #expect(item.with(text: other) == nil, "\(other)") }
+            for other in others.suffix(5) { #expect(item.with(text: onScreen(other)) == nil, "\(other)") }
+        }
+    }
+
     /// Each field away, and each with something else in it.
     @Test(arguments: [
         "form": "2", "link": "\"monad-pair://v1?u=x\"", "readAt": "-1", "approvalKey": "\"AAAA\"", "requestKey": "\"AAAA\"", "reveal": "\"AAAA\"", "entries": "4",
@@ -136,7 +181,7 @@ private final class Shelf: SecretStore, @unchecked Sendable {
             guard case .broken(let mark) = shelf.pairing(opening: open) else { Issue.record("not broken"); continue }
             // Its code ended too, so as much of it as is there is remembered.
             let code = field == "link" ? changed?.string : whole.text
-            #expect(mark?.sha256 == code.map { EndedCodes.Mark($0, readAt: 0).sha256 })
+            #expect(mark?.sha256 == code.map { code in (ProofLink(code).map { .init($0, readAt: 0) } ?? EndedCodes.Mark(text: code, readAt: 0)).sha256 })
         }
         shelf.all[PairingItem.name] = Data("{".utf8)
         #expect(shelf.pairing(opening: open) == .broken(nil))
@@ -180,22 +225,24 @@ private final class Shelf: SecretStore, @unchecked Sendable {
     @Test func aMarkStaysUntilAHundredNewerOnesAreThere() throws {
         var dice = Dice(state: 3)
         var ended = EndedCodes()
-        let first = try link(&dice)
-        #expect(!ended.has(first))
+        let codes = try (0...101).map { _ in try link(&dice) }
+        let links = try codes.map { try #require(ProofLink($0)) }
+        #expect(!ended.has(codes[0]))
         // Read last of all by a clock that was wrong. It is the oldest one.
-        ended.add(.init(first, readAt: morning * 2))
+        ended.add(.init(links[0], readAt: morning * 2))
         for number in 1..<100 {
-            ended.add(.init("\(number)", readAt: Int64(number)))
-            ended.add(.init("\(number)", readAt: Int64(number)))
+            ended.add(.init(links[number], readAt: Int64(number)))
+            ended.add(.init(links[number], readAt: Int64(number)))
         }
-        #expect(ended.has(first) && ended.marks.count == 100)
+        #expect(ended.has(codes[0]) && ended.marks.count == 100)
         #expect(try EndedCodes(ended.data()) == ended)
-        #expect(!ended.has(first.dropLast() + "_") && !ended.has(first + " "))
-        ended.add(.init("100", readAt: 0))
-        #expect(!ended.has(first) && ended.marks.count == 100)
-        #expect((1...100).allSatisfy { ended.has("\($0)") })
-        let text = try #require(String(data: ended.data(), encoding: .utf8))
-        #expect(ended.marks[0] == .init("1", readAt: 1) && ended.marks[0].sha256 == SHA256.hex(Data("1".utf8)) && !text.contains("monad-pair"))
+        #expect(!ended.has(codes[100]))
+        ended.add(.init(links[100], readAt: 0))
+        #expect(!ended.has(codes[0]) && ended.marks.count == 100)
+        #expect(codes[1...100].allSatisfy(ended.has) && !ended.has(codes[101]))
+        // Of its id and of nothing else in it, and the id cannot be read there.
+        let text = try #require(String(data: ended.data(), encoding: .utf8)), id = links[1].pairingId
+        #expect(ended.marks[0].readAt == 1 && ended.marks[0].sha256 == SHA256.hex(Data(id.utf8)) && !text.contains("monad-pair") && !text.contains(id))
     }
 
     /// Nobody writes there but this app. Without this a phone whose list broke would never be paired again.
@@ -217,6 +264,14 @@ private final class Shelf: SecretStore, @unchecked Sendable {
         #expect(record.signKey == item.link.signKey && record.agreeKey == item.link.agreeKey && record.door == item.door)
         #expect(record.approvalKey == item.keys.approval.handle && record.requestKey == item.keys.request.handle)
         #expect(PairingRecord(item, deviceId: device.uppercased()) == nil && PairingRecord(items[0], deviceId: device) == nil)
+        // At home nobody has checked its name in Tailscale. Until the computer says its own, it has the address that answered.
+        #expect(PairingRecord(item, deviceId: device, at: there)?.name == "192.168.50.20")
+        let code = try link(&dice, address: nowhere, homes: ["10.0.0.7", "192.168.50.20"])
+        let atHome = try #require(PairingItem(code, readAt: morning, keys: dice.keys())?.with(random: dice.text(32), door: dice.text(16)))
+        let its = try #require(PairingRecord(atHome, deviceId: device, at: there))
+        #expect(its.name == "192.168.50.20" && its.address == nowhere)
+        // Never "192", which is the first part of an address.
+        #expect(PairingRecord(atHome, deviceId: device)?.name == "10.0.0.7 or 192.168.50.20")
     }
 
     @Test func nothingIsInADescription() throws {
@@ -306,8 +361,9 @@ private struct Phone {
     mutating func finish() { while !rest.isEmpty { step() } }
 
     private mutating func tell(_ event: PairingFlow.Event) {
-        rest += flow.on(event, now: now).map { ($0, now) }
-        watch?.look(at: flow, item: item, now: now, open: open, isIdle: rest.isEmpty)
+        let wanted = flow.on(event, now: now)
+        rest += wanted.map { ($0, now) }
+        watch?.look(at: flow, wanting: wanted, item: item, now: now, open: open, isIdle: rest.isEmpty)
     }
 
     private mutating func doTheNext() -> PairingFlow.Event? {
@@ -348,7 +404,7 @@ private struct Phone {
             let isDone = isWritten(next.data, as: PairingItem.name)
             if next.entries > (item?.entries ?? 0) {
                 // The flow compares it as soon as it hears that it is written. An entry that was not written says nothing.
-                if isDone { watch?.fitted = typed == next.doneDigits ? next.text : nil }
+                if isDone { watch?.fitted = typed == next.doneDigits ? next.link.pairingId : nil }
                 typed = nil
             }
             if isDone { item = next }
@@ -395,12 +451,14 @@ private struct Phone {
 
     // MARK: From outside
 
-    mutating func answer(_ answer: PairingAnswer, door: String? = nil) {
+    /// `at`: where it came from, when that was at home.
+    mutating func answer(_ answer: PairingAnswer, door: String? = nil, at home: HomeAddress? = nil) {
         if isEnding { return start() }
         switch open {
-        case .askPair(_, let number), .askToken(_, _, let number):
+        case .askPair(let item, let number), .askToken(let item, _, let number):
             open = nil
-            send(.answered(answer, door: door ?? item?.door, number: number))
+            watch?.heard(answer, at: home, of: item)
+            send(.answered(answer, door: door ?? self.item?.door, at: home, number: number))
         default: Issue.record("nothing was asked, \(flow.state)")
         }
     }
@@ -429,13 +487,15 @@ private struct Phone {
 }
 
 extension PairingFlow.Effect {
-    /// The code of a question to the computer.
-    fileprivate var asksFor: String? {
+    /// The item with which the computer is asked.
+    fileprivate var asked: PairingItem? {
         switch self {
-        case .askPair(let item, _), .askToken(let item, _, _): item.text
+        case .askPair(let item, _), .askToken(let item, _, _): item
         default: nil
         }
     }
+    /// The pairing of a question to the computer.
+    fileprivate var asksFor: String? { asked?.link.pairingId }
 }
 
 /// How far a pairing is, before the next answer.
@@ -444,12 +504,12 @@ private enum Place: CaseIterable {
 }
 
 extension Phone {
-    /// A phone that came as far as this, with nothing in its log.
-    static func at(_ place: Place, seed: UInt64 = 7) throws -> Phone {
+    /// A phone that came as far as this, with nothing in its log. With `homes` its code came from the screen.
+    static func at(_ place: Place, seed: UInt64 = 7, address: String = address, homes: [String] = []) throws -> Phone {
         var phone = Phone(seed: seed)
         phone.start()
         #expect(phone.flow.state == .scan)
-        phone.send(.read(try link(&phone.dice)))
+        phone.send(.read(try link(&phone.dice, address: address, homes: homes), from: homes.isEmpty ? .text : .camera))
         for next in Place.allCases.prefix(while: { $0 != place }) { try phone.goOn(from: next) }
         _ = phone.news()
         return phone
@@ -914,6 +974,184 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         }
     }
 
+    /// The same for a code with addresses at home. Whoever answers there has shown the key of the code, so a no without a signature is the computer's own.
+    @Test(arguments: [Place.asking, .revealing, .confirming, .finishing, .asksAgain, .late], [address, nowhere])
+    fileprivate func everyOtherAnswerAtHome(_ place: Place, _ address: String) throws {
+        let isOut = [.finishing, .asksAgain, .late].contains(place), hasTailnet = address != nowhere
+        let wait = place == .late ? "pause 10" : isOut ? "pause 2" : "pause 3"
+        func phone() throws -> Phone { try Phone.at(place, address: address, homes: ["192.168.50.20", "10.0.0.7"]) }
+        let ends: [(PairingAnswer, PairingEnd, HomeAddress?)] = [
+            (.stranger(status: 401), .unknownThere, there), (.stranger(status: 403), .unknownThere, there), (.stranger(status: 429), .unknownThere, attic),
+            (.refused(code: "device_revoked"), .removed, there), (.refused(code: "device_revoked"), .removed, nil),
+            (.refused(code: "pairing_used"), .used, there),
+            (.refused(code: "pairing_expired"), .expired, there), (.refused(code: "pairing_failed"), .failed, there), (.keyGone, .keyGone, nil),
+        ]
+        for (answer, end, home) in ends {
+            var phone = try phone()
+            let code = try #require(phone.item?.text)
+            phone.answer(answer, at: home)
+            #expect(phone.flow.state == .scan && phone.flow.notice == .ended(end) && phone.news() == ["mark", "delete"], "\(answer)")
+            #expect(phone.open == nil && phone.item == nil && phone.ended.has(code) && phone.records.isEmpty)
+        }
+        let misses = HomeMiss.allCases.map { (PairingAnswer.notAtHome($0), PairingTrouble?.some(.notAtHome($0, hasTailnet: hasTailnet)), HomeAddress?.none) }
+        let again = misses + [
+            (.nothing, .notAtHome(.broke, hasTailnet: hasTailnet), there), (.noMonadd, .noMonadd, there), (.notThrough, .notThrough, attic),
+            (.stranger(status: 500), .stranger, there), (.refused(code: "request_repeated"), nil, there),
+        ]
+        for (answer, trouble, home) in again {
+            var phone = try phone()
+            let item = phone.item
+            for _ in 0..<2 {
+                phone.answer(answer, at: home)
+                #expect(phone.flow.state == state(place, phone) && phone.flow.trouble == trouble && !phone.flow.isHeld && phone.news() == [wait], "\(answer)")
+                phone.pause()
+                #expect(phone.news() == [place == .asking ? "ask pair" : "ask token"] && phone.item == item)
+            }
+        }
+    }
+
+    /// Nobody is told to switch on a Tailscale that he does not have.
+    @Test(arguments: [Place.asking, .revealing, .confirming, .finishing, .asksAgain, .late])
+    fileprivate func aCodeWithoutTailscaleNeverNamesIt(_ place: Place) throws {
+        for (address, home, trouble) in [
+            (nowhere, there, PairingTrouble.notAtHome(.broke, hasTailnet: false)), (nowhere, nil, .notAtHome(.broke, hasTailnet: false)),
+            (address, there, .notAtHome(.broke, hasTailnet: true)), (address, nil, .unreachable),
+        ] {
+            var phone = try Phone.at(place, address: address, homes: ["192.168.50.20"])
+            phone.answer(.nothing, at: home)
+            #expect(phone.flow.trouble == trouble && phone.flow.state == state(place, phone), "\(address) \(home?.host ?? "Tailscale")")
+        }
+    }
+
+    /// iOS tells nobody what the person answered. But the app is in front again then, and nobody has to wait for the end of the pause.
+    @Test(arguments: [Place.asking, .revealing, .confirming, .finishing, .asksAgain, .late], [address, nowhere])
+    fileprivate func anAllowIsHeardAtOnce(_ place: Place, _ address: String) throws {
+        let ask = place == .asking ? "ask pair" : "ask token", trouble = PairingTrouble.notAtHome(.notAllowed, hasTailnet: address != nowhere)
+        var phone = try Phone.at(place, address: address, homes: ["192.168.50.20"])
+        let item = phone.item
+        phone.answer(.notAtHome(.notAllowed))
+        #expect(phone.flow.trouble == trouble)
+        guard case .pause(_, let number) = phone.open else { Issue.record("\(phone.flow.state)"); return }
+        _ = phone.news()
+        phone.send(.returned)
+        #expect(phone.flow.trouble == nil && phone.flow.state == state(place, phone) && phone.isAsking && phone.news() == [ask] && phone.item == item)
+        // The end of that pause can be on its way, and then the app is told once more that it is there.
+        let open = phone.open
+        for event in [PairingFlow.Event.pauseIsOver(number: number), .returned] { phone.send(event) }
+        #expect(phone.news() == [] && phone.open == open)
+        // The words stay while the next look goes on, and an allow takes them away. That look hears it by itself.
+        phone.answer(.notAtHome(.notAllowed))
+        phone.pause()
+        #expect(phone.flow.trouble == trouble && phone.isAsking)
+        let (under, _) = (phone.open, phone.news())
+        phone.send(.returned)
+        #expect(phone.flow.trouble == nil && phone.open == under && phone.news() == [])
+        // Any other pause goes on to its end.
+        for answer in [PairingAnswer.notAtHome(.silent), .notAtHome(.noNetwork), .notAtHome(.broke), .nothing, .noMonadd] {
+            phone.answer(answer)
+            let (open, trouble) = (phone.open, phone.flow.trouble)
+            _ = phone.news()
+            phone.send(.returned)
+            #expect(phone.open == open && phone.flow.trouble == trouble && trouble != nil && phone.news() == [], "\(answer)")
+            phone.pause()
+        }
+    }
+
+    // MARK: Whom the person pairs with
+
+    /// Whoever makes a false code writes his own key into it, and the name of the person's own computer. So at home that name is never whom the phone pairs
+    /// with. Through Tailscale the system has checked it. Before anybody answered, also after a start of the app, it is only one of the places that the code
+    /// names.
+    @Test func theNameIsWhereTheAnswerCameFrom() throws {
+        let name = "studio.example.ts.net"
+        var phone = try Phone.at(.asking, homes: ["192.168.50.20", "10.0.0.7"])
+        let places = "192.168.50.20, 10.0.0.7 or \(name)"
+        func expect(_ host: String, unchecked: String?, _ what: Comment) {
+            #expect(phone.flow.host == host && phone.flow.uncheckedName == unchecked && phone.flow.hasOneName == (host != places), what)
+        }
+        /// None of these is a word of the computer.
+        func expectNoChange(_ host: String, unchecked: String?) {
+            for answer in [PairingAnswer.nothing, .noMonadd, .notThrough, .stranger(status: 500), .notAtHome(.silent), .notAtHome(.notAllowed)] {
+                phone.answer(answer)
+                expect(host, unchecked: unchecked, "\(answer)")
+                // It came through Tailscale, and no address at home was asked. Where nobody was found, it is about all of them.
+                let isOfTailscale = if case .notAtHome = answer { false } else { true }
+                #expect(phone.flow.troubleHost == (isOfTailscale ? name : host), "\(answer)")
+                phone.pause()
+            }
+        }
+        expect(places, unchecked: nil, "before the first answer")
+        expectNoChange(places, unchecked: nil)
+        phone.answer(.requested(random: phone.dice.text(32)), door: phone.dice.text(16), at: attic)
+        expect("10.0.0.7", unchecked: name, "at home")
+        expectNoChange("10.0.0.7", unchecked: name)
+        // Whoever is there has shown the key again, whatever he says, or if he says nothing.
+        phone.answer(.nothing, at: there)
+        expect("192.168.50.20", unchecked: name, "at the other address")
+        #expect(phone.flow.troubleHost == "192.168.50.20")
+        phone.pause()
+        phone.answer(.refused(code: "request_repeated"))
+        expect(name, unchecked: nil, "signed, and through Tailscale")
+        phone.pause()
+        phone.answer(.waiting, at: attic)
+        expect("10.0.0.7", unchecked: name, "the digits")
+        phone.send(.entered(phone.wrongDigits))
+        phone.send(.entered(try #require(phone.item?.doneDigits)))
+        expect("10.0.0.7", unchecked: name, "the four fitted")
+        // A start of the app knows only the code, until the next answer.
+        phone.start()
+        expect(places, unchecked: nil, "after a start")
+        expectNoChange(places, unchecked: nil)
+        phone.answer(.waiting, at: there)
+        expect("192.168.50.20", unchecked: name, "after its next answer")
+        // Another code is another computer.
+        phone.send(.read(try link(&phone.dice, address: elsewhere, homes: ["192.168.50.20"]), from: .camera))
+        #expect(phone.flow.state == .asking && phone.flow.host == "192.168.50.20 or tower.example.ts.net" && !phone.flow.hasOneName)
+        #expect(phone.flow.troubleHost == phone.flow.host)
+        // The link to copy leads to one place, and the system checks its name at each connection.
+        phone.send(.read(try link(&phone.dice)))
+        #expect(phone.flow.state == .asking)
+        expect(name, unchecked: nil, "a link to copy")
+    }
+
+    /// The approval went out, and the next app has nothing but the code. It may not send the person to the list of a computer that only somebody else named.
+    @Test func afterAStartItIsLateAtEveryPlaceOfTheCode() throws {
+        var phone = try Phone.at(.finishing, homes: ["192.168.50.66"])
+        phone.start()
+        phone.answer(.notAtHome(.silent))
+        phone.now += 300_000
+        phone.send(.timeWentBy)
+        #expect(phone.flow.state == .finishing(isLate: true) && phone.flow.host == "192.168.50.66 or studio.example.ts.net" && !phone.flow.hasOneName)
+        phone.pause()
+        phone.answer(.waiting, at: HomeAddress(host: "192.168.50.66", port: 7333))
+        #expect(phone.flow.host == "192.168.50.66" && phone.flow.uncheckedName == "studio.example.ts.net" && phone.flow.hasOneName)
+    }
+
+    /// There is no name at all, and until somebody answers it can be any of the addresses.
+    @Test func withoutTailscaleItHasOnlyItsAddress() throws {
+        for homes in [["192.168.50.20"], ["192.168.50.20", "10.0.0.7"]] {
+            var phone = try Phone.at(.asking, address: nowhere, homes: homes)
+            #expect(phone.flow.host == homes.joined(separator: " or ") && phone.flow.uncheckedName == nil && phone.flow.hasOneName == (homes.count == 1))
+            phone.answer(.notAtHome(.silent))
+            #expect(phone.flow.host == homes.joined(separator: " or "))
+            phone.pause()
+            phone.answer(.requested(random: phone.dice.text(32)), door: phone.dice.text(16), at: there)
+            #expect(phone.flow.host == "192.168.50.20" && phone.flow.uncheckedName == nil && phone.flow.hasOneName)
+        }
+        // Nobody who pairs with nothing has several names.
+        #expect(PairingFlow().hasOneName && PairingFlow().uncheckedName == nil && PairingFlow().host == nil)
+    }
+
+    /// The computer is called so until it says its own name.
+    @Test(arguments: [address, nowhere], [HomeAddress?.some(there), nil]) func theRecordHasTheNameOfThatMoment(_ address: String, _ home: HomeAddress?) throws {
+        var phone = try Phone.at(.finishing, address: address, homes: ["192.168.50.20"])
+        phone.answer(.nothing, at: attic)
+        phone.pause()
+        phone.answer(.paired(deviceId: phone.dice.id()), at: home)
+        let name = home == nil && address != nowhere ? "studio" : "192.168.50.20"
+        #expect(phone.flow.state == .done(name: name) && phone.records.map(\.name) == [name] && phone.records.map(\.address) == [address])
+    }
+
     /// No step waits for it.
     @Test func aLaterDoorIsWrittenToo() throws {
         var phone = try Phone.at(.revealing)
@@ -1009,6 +1247,9 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         case .failed: phone.answer(.refused(code: "pairing_failed"))
         case .used: phone.answer(.refused(code: "pairing_used"))
         case .doesNotWork: phone.answer(.stranger(status: 401))
+        case .unknownThere: phone.answer(.stranger(status: 401), at: there)
+        case .removed: phone.answer(.refused(code: "device_revoked"))
+        case .changed: phone.send(.read(try changed(code, "k=", &phone.dice)))
         case .broken:
             try phone.breakItem()
             phone.start()
@@ -1167,6 +1408,345 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         (phone.writes, phone.failsAt) = (0, 2)
         phone.send(.read(try link(&phone.dice)))
         #expect(phone.flow.state == .scan && phone.flow.notice == .keychain && phone.news() == ["keys", "mark", "fails:", "item", "delete"] && phone.item == nil)
+    }
+
+    // MARK: A code with addresses at home
+
+    /// Whoever sends somebody a link can write any address into it.
+    @Test func aCodeOfTheScreenIsNotTakenFromAText() throws {
+        func expectNothing(_ phone: inout Phone, _ text: String, _ what: Comment) throws {
+            let (state, item, open, all, isHeld) = (phone.flow.state, phone.item, phone.open, phone.shelf.all, phone.flow.isHeld)
+            for pasted in [text, text + "\n", " \(text) "] {
+                #expect(!phone.flow.has(pasted, from: .text), what)
+                phone.send(.read(pasted, from: .text))
+                #expect(phone.flow.notice == .cameraOnly && phone.flow.state == state && phone.flow.isHeld == isHeld && phone.news() == [], what)
+                #expect(phone.item == item && phone.open == open && phone.shelf.all == all, what)
+            }
+        }
+        for place in Place.allCases {
+            for homes in [[], ["10.0.0.7"]] {
+                var phone = try Phone.at(place, homes: homes)
+                let copy = try #require(phone.item?.text), own = homes.isEmpty ? onScreen(copy) : copy
+                // That of the pairing under way, the same one changed, and another one.
+                let texts = try [own, changed(own, "k=", &phone.dice), link(&phone.dice, homes: ["192.168.50.20"])]
+                for text in texts { try expectNothing(&phone, text, "\(place)") }
+                // It goes on where it was.
+                if place == .asking { try phone.goOn(from: place) } else { phone.send(.returned) }
+                #expect(phone.flow.state == (place == .asking ? .revealing : state(place, phone)))
+            }
+        }
+        // Without a code, and under the question about one.
+        var phone = Phone(seed: 9)
+        phone.start()
+        let code = try link(&phone.dice), other = try link(&phone.dice, homes: ["192.168.50.20"])
+        _ = phone.news()
+        try expectNothing(&phone, onScreen(code), "scan")
+        phone.paired = [try #require(ProofLink(code)).machineId: "Studio"]
+        phone.send(.read(code))
+        #expect(phone.news() == ["keys"])
+        for text in [onScreen(code), other] { try expectNothing(&phone, text, "replace") }
+        phone.send(.mayReplace(true))
+        #expect(phone.item?.text == code && phone.item?.link.homes == [])
+        // Why the last one ended is still known.
+        phone.answer(.refused(code: "pairing_used"))
+        _ = phone.news()
+        for text in [onScreen(code), other] { try expectNothing(&phone, text, "ended") }
+        phone.send(.read(code))
+        #expect(phone.flow.notice == .ended(.used))
+        // The default is the strict one.
+        phone.send(.read(other))
+        #expect(phone.flow.notice == .cameraOnly)
+    }
+
+    /// White space comes with a paste and never with a code.
+    @Test func aCameraIsReadToTheByte() throws {
+        for homes in [[], ["192.168.50.20"]] {
+            var phone = Phone(seed: 10)
+            phone.start()
+            _ = phone.news()
+            let code = try link(&phone.dice, homes: homes)
+            for text in [code + "\n", " " + code, code + " "] {
+                phone.send(.read(text, from: .camera))
+                #expect(phone.flow.notice == .noLink && phone.flow.state == .scan && phone.news() == [], "\(text.debugDescription)")
+            }
+            phone.send(.read(code, from: .camera))
+            #expect(phone.flow.notice == nil && phone.flow.state == .asking && phone.item?.text == code && phone.item?.link.homes.count == homes.count)
+            #expect(phone.flow.has(code, from: .camera) && !phone.flow.has(code + "\n", from: .camera) && phone.flow.has(code + "\n", from: .text) == homes.isEmpty)
+        }
+    }
+
+    /// The form is right, so the person hears that it is where the code leads.
+    @Test func aReleaseSaysThatACodeLeadsAway() throws {
+        let away = try PairingExamples.read().testModeLinks.map(\.link)
+        for text in away {
+            var phone = Phone(seed: 11)
+            phone.start()
+            _ = phone.news()
+            phone.send(.read(text, from: .camera))
+            #expect(phone.flow.notice == .leadsAway && phone.flow.state == .scan && phone.news() == [], "\(text)")
+            phone.send(.read(text, from: .text))
+            #expect(phone.flow.notice == .cameraOnly && phone.flow.state == .scan && phone.news() == [], "\(text)")
+            // Only for a test's monadd.
+            var debug = PairingFlow(takesAnyHost: true)
+            _ = debug.on(.stored(.nothing, EndedCodes()), now: morning)
+            #expect(!debug.on(.read(text, from: .camera), now: morning).isEmpty && debug.notice == nil, "\(text)")
+        }
+        // Without addresses at home the words are the ones of before.
+        var phone = Phone(seed: 11)
+        phone.start()
+        phone.send(.read(try link(&phone.dice, address: "https://monad.example:7332"), from: .camera))
+        #expect(phone.flow.notice == .notInTailnet)
+        // With the id of the pairing under way it says as little about that one.
+        for place in Place.allCases {
+            var phone = try Phone.at(place)
+            let (item, open) = (try #require(phone.item), phone.open)
+            for text in [onScreen(item.text, "127.0.0.1:7333"), onScreen(item.text).replacing(address, with: "https://studio.ts.net.example:7332")] {
+                #expect(!phone.flow.has(text, from: .camera))
+                phone.send(.read(text, from: .camera))
+                #expect(phone.flow.notice == .leadsAway && phone.flow.state == state(place, phone) && phone.news() == [], "\(place)")
+                #expect(phone.item == item && phone.open == open)
+            }
+        }
+    }
+
+    /// The person has to update this app, and nobody has to look for a mistake.
+    @Test func aNewerMonadIsNamed() throws {
+        var phone = Phone(seed: 12)
+        phone.start()
+        _ = phone.news()
+        let v4 = try PairingExamples.read().wrongLinks.map(\.link).filter { $0.hasPrefix("monad-pair://v4?") }
+        #expect(!v4.isEmpty)
+        for source in [CodeSource.camera, .text] {
+            for (text, notice) in v4.map({ ($0, PairingNotice.newerMonad) }) + [
+                ("monad-pair://v4?", .newerMonad), ("monad-pair://v9?u=x", .newerMonad), ("monad-pair://v10?u=x", .newerMonad), ("monad-pair://v19?u=x", .newerMonad),
+                ("monad-pair://v999?u=x", .newerMonad), ("monad-pair://v1?u=x", .olderMonad),
+                ("monad-pair://v2x?u=x", .noLink), ("monad-pair://v2?u=x", .noLink), ("monad-pair://v3?u=x", .noLink), ("monad-pair://v0?u=x", .noLink),
+                ("monad-pair://v?u=x", .noLink), ("monad-pair://v", .noLink), ("monad-pair://v4", .noLink), ("monad-pair://v4x?u=x", .noLink),
+                ("monad-pair://v04?u=x", .noLink), ("monad-pair://v4000?u=x", .noLink), ("monad-pair://v-4?u=x", .noLink), ("xmonad-pair://v4?u=x", .noLink),
+            ] as [(String, PairingNotice)] {
+                phone.send(.read(text, from: source))
+                #expect(phone.flow.notice == notice && phone.flow.state == .scan && phone.news() == [], "\(text)")
+            }
+        }
+    }
+
+    /// The person pasted the link, and then the camera sees the screen. The pairing gets the addresses and nothing else.
+    @Test(arguments: Place.allCases) fileprivate func bothTextsAreOnePairing(_ place: Place) throws {
+        var phone = try Phone.at(place)
+        let (before, open, now) = (try #require(phone.item), phone.open, phone.now)
+        let screen = onScreen(before.text), homes = try #require(ProofLink(screen)).homes
+        #expect(phone.flow.has(screen, from: .camera) && phone.flow.has(before.text) && phone.flow.has(before.text, from: .camera))
+        phone.send(.read("nonsense"))
+        for _ in 0..<2 { phone.send(.read(screen, from: .camera)) }
+        // One write, and no new keys, no new time and no question.
+        let after = try #require(phone.item)
+        #expect(phone.news().count == 1 && phone.flow.state == state(place, phone) && phone.flow.notice == nil && phone.open == open)
+        #expect(after.text == screen && after.link.homes == homes && homes.count == 2 && after == before.with(text: screen) && after != before)
+        #expect(after.keys == before.keys && after.readAt == before.readAt && after.entries == before.entries && after.random == before.random)
+        #expect(after.door == before.door && after.digits == before.digits && after.approvalWentOut == before.approvalWentOut)
+        // Nobody has answered yet in the first place, and in the others the computer did through Tailscale.
+        #expect(phone.flow.host == (place == .asking ? "192.168.50.20, 10.0.0.7 or studio.example.ts.net" : "studio.example.ts.net"))
+        #expect(phone.flow.has(before.text) && phone.flow.has(screen, from: .camera))
+        // The link to copy takes nothing away again.
+        phone.send(.read(before.text))
+        #expect(phone.item == after && phone.news() == [])
+        // Nor does a start of the app, and the way goes on to its end.
+        if place == .revealing { phone.start() }
+        for next in Place.allCases.drop(while: { $0 != place }).prefix(while: { $0 != .asksAgain }) { try phone.goOn(from: next) }
+        #expect(phone.item?.text == screen && phone.item?.keys == before.keys)
+        phone.answer(.paired(deviceId: phone.dice.id()))
+        #expect(phone.flow.state == .done(name: "studio") && phone.records.count == 1 && phone.now - now < 60_000)
+        #expect(phone.ended.has(screen) && phone.ended.has(before.text) && phone.shelf.all[PairingItem.name] == nil)
+    }
+
+    /// The computer has other addresses than when the code was read, or the screen shows its link to copy.
+    @Test(arguments: Place.allCases) fileprivate func anotherHomeIsTheSamePairing(_ place: Place) throws {
+        var phone = try Phone.at(place, homes: ["192.168.50.20"])
+        let (item, open) = (try #require(phone.item), phone.open)
+        let copy = toCopy(item.text)
+        #expect(ProofLink(copy)?.homes == [] && item.link.homes.count == 1)
+        for (text, source) in [(copy, CodeSource.text), (copy, .camera), (onScreen(copy), .camera), (onScreen(copy, "10.0.0.8:1"), .camera), (item.text, .camera)] {
+            phone.send(.read("nonsense"))
+            #expect(phone.flow.has(text, from: source))
+            phone.send(.read(text, from: source))
+            #expect(phone.flow.notice == nil && phone.flow.state == state(place, phone) && phone.item == item && phone.open == open && phone.news() == [], "\(text)")
+        }
+    }
+
+    /// One of the two was changed on its way, and it can be the one under way: that one may have come out of a chat.
+    @Test(arguments: Place.allCases) fileprivate func twoCodesOfOneIdEndThePairing(_ place: Place) throws {
+        for field in ["u=", "s=", "m=", "k=", "a="] {
+            for (hasHomes, isOnScreen) in [(false, false), (false, true), (true, false), (true, true)] {
+                var phone = try Phone.at(place, homes: hasHomes ? ["10.0.0.7"] : [])
+                let (item, open) = (try #require(phone.item), phone.open)
+                let copy = try changed(hasHomes ? toCopy(item.text) : item.text, field, &phone.dice)
+                let (other, source) = isOnScreen ? (onScreen(copy), CodeSource.camera) : (copy, .text)
+                #expect(!phone.flow.has(other, from: source))
+                phone.send(.read(other, from: source))
+                if item.approvalWentOut {
+                    // The four digits had fitted by then, so the code under way is the computer's.
+                    #expect(phone.flow.notice == .otherText && phone.flow.state == state(place, phone) && phone.news() == [], "\(field)")
+                    #expect(phone.item == item && phone.open == open)
+                    phone.send(.read(item.text, from: .camera))
+                    #expect(phone.flow.notice == nil && phone.item == item && phone.news() == [])
+                    continue
+                }
+                #expect(phone.flow.notice == .ended(.changed) && phone.flow.state == .scan && phone.news() == ["mark", "delete"] && phone.item == nil, "\(field)")
+                // Neither of them begins anew, and what was under way meets nobody.
+                for (text, source) in [(other, source), (item.text, .camera), (other, source)] {
+                    phone.send(.read("nonsense"))
+                    phone.send(.read(text, from: source))
+                    #expect(phone.flow.notice == .ended(.changed) && phone.flow.state == .scan && phone.news() == [], "\(field)")
+                }
+                if phone.isAsking { phone.answer(.requested(random: phone.dice.text(32)), door: phone.dice.text(16)) }
+                #expect(phone.flow.state == .scan && phone.news() == [] && phone.item == nil)
+            }
+        }
+        // To the computer without Tailscale leads another address too.
+        var phone = try Phone.at(place, homes: ["192.168.50.20"])
+        let text = try #require(phone.item?.text), isOut = phone.item?.approvalWentOut == true
+        phone.send(.read(text.replacing(address, with: nowhere), from: .camera))
+        #expect(phone.flow.notice == (isOut ? .otherText : .ended(.changed)) && (phone.item == nil) == !isOut)
+    }
+
+    /// The item with the addresses would be the one of before the step.
+    @Test(arguments: [Place.asking, .comparing, .approving], [false, true]) fileprivate func nothingOlderIsWrittenOverNewer(_ place: Place, _ fails: Bool) throws {
+        var phone = try Phone.at(place)
+        let screen = onScreen(try #require(phone.item?.text)), right = phone.item?.doneDigits
+        #expect(phone.flow.has(screen, from: .camera))
+        phone.isByHand = true
+        switch place {
+        case .asking: phone.answer(.requested(random: phone.dice.text(32)), door: phone.dice.text(16))
+        case .comparing: phone.send(.entered(try #require(right)))
+        default: phone.finger()
+        }
+        let step = phone.flow.state
+        func expectNothing(_ what: Comment) {
+            let waits = phone.rest.map(\.effect)
+            #expect(!phone.flow.has(screen, from: .camera), what)
+            phone.send(.read(screen, from: .camera))
+            #expect(phone.flow.notice == nil && phone.flow.state == step && phone.rest.map(\.effect) == waits, what)
+        }
+        #expect(phone.rest.count == 1)
+        expectNothing("while it is written")
+        if fails {
+            phone.shelf.isClosed = true
+            phone.step()
+            #expect(phone.flow.trouble == .keychain)
+            // The step that is held has what the computer said. An entry did not count, and a finger is asked for anew.
+            if place == .asking { expectNothing("while it is held") }
+            phone.shelf.isClosed = false
+            if place != .comparing { phone.send(.tryAgain) }
+        }
+        phone.finish()
+        // The camera sees it a moment later.
+        let newer = try #require(phone.item)
+        #expect(newer.link.homes == [] && newer.random != nil && phone.flow.has(screen, from: .camera))
+        #expect(fails && place != .asking || newer.entries == (place == .asking ? 0 : 1) && newer.approvalWentOut == (place == .approving))
+        phone.send(.read(screen, from: .camera))
+        phone.finish()
+        #expect(phone.item == newer.with(text: screen) && phone.item?.link.homes.count == 2)
+    }
+
+    /// The other way round: what comes after the addresses has them.
+    @Test func aStepAfterTheAddressesKeepsThem() throws {
+        var phone = try Phone.at(.comparing)
+        let screen = onScreen(try #require(phone.item?.text))
+        phone.isByHand = true
+        phone.send(.read(screen, from: .camera))
+        phone.send(.entered(try #require(phone.item?.doneDigits)))
+        #expect(phone.rest.count == 2)
+        phone.finish()
+        #expect(phone.flow.state == .confirming(isLate: false) && phone.item?.text == screen && phone.item?.entries == 1)
+        // Not written, they are there until the app ends, and then the camera has to see them once more.
+        phone = try Phone.at(.revealing)
+        phone.shelf.isClosed = true
+        phone.send(.read(screen, from: .camera))
+        #expect(phone.news() == ["fails:", "random"] && phone.flow.trouble == nil && phone.item?.link.homes == [])
+        phone.shelf.isClosed = false
+        phone.answer(.waiting)
+        phone.send(.entered(phone.wrongDigits))
+        #expect(phone.item?.text == screen && phone.item?.entries == 1)
+    }
+
+    /// The phone still asks about it, so nothing has begun, and the other text is another question.
+    @Test func theQuestionIsAboutTheTextThatWasRead() throws {
+        var phone = Phone(seed: 13)
+        phone.start()
+        let code = try link(&phone.dice)
+        (phone.paired, phone.hasOtherKeys) = ([try #require(ProofLink(code)).machineId: "Studio"], true)
+        _ = phone.news()
+        phone.send(.read(code))
+        #expect(phone.flow.state == .replace(name: "Studio", host: "studio.example.ts.net", hasOtherKeys: true) && phone.news() == ["keys"])
+        for _ in 0..<2 { phone.send(.read(onScreen(code), from: .camera)) }
+        // The person decides about a code of which nothing was checked yet, so every place in it is named.
+        #expect(phone.flow.state == .replace(name: "Studio", host: "192.168.50.20, 10.0.0.7 or studio.example.ts.net", hasOtherKeys: true))
+        #expect(phone.news() == ["keys"] && phone.shelf.log.isEmpty)
+        phone.send(.mayReplace(true))
+        #expect(phone.flow.state == .asking && phone.item?.text == onScreen(code) && phone.news() == ["item", "ask pair"])
+    }
+
+    /// Three more entries would be there for whoever changed the link.
+    @Test(arguments: [false, true]) func aCodeThatEndedIsNotTakenAsTheOtherText(_ hasHomes: Bool) throws {
+        for address in hasHomes ? [address, nowhere] : [address] {
+            var phone = Phone(seed: 14)
+            phone.start()
+            let code = try link(&phone.dice, address: address, homes: hasHomes ? ["192.168.50.20"] : [])
+            // Nobody copies the code of a computer without Tailscale.
+            let others = hasHomes ? (address == nowhere ? [] : [toCopy(code)]) + [onScreen(toCopy(code), "10.0.0.8:7333")] : [onScreen(code)]
+            phone.send(.read(code, from: .camera))
+            phone.answer(.refused(code: "pairing_failed"))
+            #expect(phone.flow.notice == .ended(.failed) && phone.ended.marks.count == 1)
+            for notice in [PairingNotice.ended(.failed), .endedBefore] {
+                _ = phone.news()
+                for text in others + [code] {
+                    phone.send(.read("nonsense"))
+                    phone.send(.read(text, from: .camera))
+                    #expect(phone.flow.notice == notice && phone.flow.state == .scan && phone.news() == [], "\(text)")
+                }
+                // After a start nobody knows any more why it ended.
+                phone.start()
+            }
+        }
+    }
+
+    /// An app of before wrote the hash of the whole link, and could only have read the one to copy.
+    @Test func aMarkOfTheAppOfBeforeStillCounts() throws {
+        var phone = Phone(seed: 15)
+        let code = try link(&phone.dice), other = try link(&phone.dice)
+        phone.shelf.all[EndedCodes.name] = Data(#"{"marks":[{"sha256":"\#(SHA256.hex(Data(code.utf8)))","readAt":1800000000000}]}"#.utf8)
+        phone.start()
+        _ = phone.news()
+        for (text, source) in [(code, CodeSource.text), (code, .camera), (onScreen(code), .camera)] {
+            phone.send(.read("nonsense"))
+            phone.send(.read(text, from: source))
+            #expect(phone.flow.notice == .endedBefore && phone.flow.state == .scan && phone.news() == [], "\(text)")
+        }
+        // It stays beside the new ones.
+        phone.send(.read(other))
+        phone.answer(.refused(code: "pairing_used"))
+        #expect(phone.ended.marks.count == 2 && phone.ended.has(code) && phone.ended.has(other))
+    }
+
+    /// Its item is the same, whichever app wrote it. The app was updated in the five minutes.
+    @Test func aPairingOfTheAppOfBeforeGoesOn() throws {
+        var old = try Phone.at(.comparing)
+        let item = try #require(old.item), random = try #require(item.random), door = try #require(item.door)
+        let stored = """
+            {"form":1,"link":"\(item.text)","readAt":1800000000000,"approvalKey":"\(item.keys.approval.handle.base64EncodedString())",
+            "requestKey":"\(item.keys.request.handle.base64EncodedString())","reveal":"\(item.keys.reveal)","entries":1,"random":"\(random)",
+            "door":"\(door)","approvalWentOut":false}
+            """
+        old.shelf.all[PairingItem.name] = Data(stored.utf8)
+        old.start()
+        #expect(old.item == item.withOneMoreEntry() && old.flow.state == .revealing && old.news() == ["read", "ask token"])
+        old.send(.read(onScreen(item.text), from: .camera))
+        #expect(old.item == item.withOneMoreEntry().with(text: onScreen(item.text)) && old.news() == ["entry 1"])
+        // That app was ended between the mark and the deletion.
+        old.shelf.all[PairingItem.name] = Data(stored.utf8)
+        old.shelf.all[EndedCodes.name] = Data(#"{"marks":[{"sha256":"\#(SHA256.hex(Data(item.text.utf8)))","readAt":1800000000000}]}"#.utf8)
+        old.start()
+        #expect(old.flow.state == .scan && old.flow.notice == nil && old.news() == ["read", "delete"] && old.shelf.all[PairingItem.name] == nil)
     }
 
     // MARK: While something is written
@@ -1371,17 +1951,29 @@ private struct Watch {
         var approvals: Set<String> = []
     }
 
-    /// Every code of which an item was written.
+    /// Every pairing of which an item was written, by its id: two texts can be one.
     var codes: [String: Seen] = [:]
-    /// The code whose four digits fitted since the app was started. Whoever writes the entry says it.
+    /// The one whose four digits fitted since the app was started. Whoever writes the entry says it.
     var fitted: String?
     /// The last one that came after that.
     var nonce: String?
+    /// Where the last word of a computer came from, by the pairing: through Tailscale with a signature, or at home. Missing: it has said nothing yet.
+    var words: [String: HomeAddress?] = [:]
+    /// The code of each pairing in its last text. Its addresses at home count before they are written, and also when they cannot be.
+    var links: [String: ProofLink] = [:]
     var wrong: [String] = []
     /// What came about at all, so that the test does not hold because nothing did.
     var happened: [String: Int] = [:]
 
-    mutating func appWasStarted() { (fitted, nonce) = (nil, nil) }
+    mutating func appWasStarted() { (fitted, nonce, words, links) = (nil, nil, [:], [:]) }
+
+    /// What came to the question that is open. One that came too late is not told here.
+    mutating func heard(_ answer: PairingAnswer, at home: HomeAddress?, of item: PairingItem) {
+        switch answer {
+        case .noMonadd, .notThrough, .stranger, .nothing, .notAtHome, .locked, .keyGone: if home != nil { words[item.link.pairingId] = home }
+        default: words[item.link.pairingId] = .some(home)
+        }
+    }
 
     private mutating func expect(_ isSo: Bool, _ what: String) { if !isSo { wrong.append(what) } }
 
@@ -1398,53 +1990,72 @@ private struct Watch {
             }
         }
         if let code = effect.asksFor { expect(open?.asksFor != code, "asked twice at once") }
-        /// What is asked is what is stored, but for a door that could not be written.
-        func isStored(_ asked: PairingItem) -> Bool { item.map { asked.door.flatMap($0.with(door:)) ?? $0 } == asked }
+        /// What is asked is what is stored, but for a door or addresses at home that could not be written.
+        func isStored(_ asked: PairingItem) -> Bool { item.flatMap { $0.with(text: asked.text) }.map { asked.door.flatMap($0.with(door:)) ?? $0 } == asked }
         switch effect {
         case .askPair(let asked, _):
             expect(isStored(asked) && asked.random == nil, "pair without what is stored")
-            expect(codes[asked.text]?.random == nil, "a second random")
-            expect(!isOver(asked, now) && !ended.has(asked.text), "pair with a code that is over")
+            expect(codes[asked.link.pairingId]?.random == nil, "a second random")
+            expect(!isOver(asked, now) && !ended.has(asked.link, asked.text), "pair with a code that is over")
         case .askToken(let asked, let approval, _):
             expect(isStored(asked) && asked.random != nil, "reveal before random is stored")
-            expect([nil, asked.random].contains(codes[asked.text]?.random), "reveal for another random")
-            codes[asked.text]?.random = asked.random
+            expect([nil, asked.random].contains(codes[asked.link.pairingId]?.random), "reveal for another random")
+            codes[asked.link.pairingId]?.random = asked.random
             expect(!isOver(asked, now) || asked.approvalWentOut, "asked with a code that is over")
-            expect(!ended.has(asked.text), "asked with a code that ended")
+            expect(!ended.has(asked.link, asked.text), "asked with a code that ended")
             guard let approval else { break }
             expect(asked.approvalWentOut, "an approval without its mark")
             expect(approval.nonce == nonce, "an approval of another number")
-            expect(codes[asked.text]?.approvals.insert(approval.signature).inserted == true, "an approval twice")
+            expect(codes[asked.link.pairingId]?.approvals.insert(approval.signature).inserted == true, "an approval twice")
         case .approve(let asked, let number, _):
-            expect(asked.approvalWentOut || fitted == asked.text, "an approval before the four fitted")
+            expect(asked.approvalWentOut || fitted == asked.link.pairingId, "an approval before the four fitted")
             expect(!isOver(asked, now) || asked.approvalWentOut, "an approval for a code that is over")
             expect(number == nonce, "a number that came too early")
             if case .replace = state { expect(false, "a finger under the question about another code") }
         case .writeItem(let next, _):
-            if let item, item.text == next.text {
+            if let item, item.link.pairingId == next.link.pairingId {
                 expect(next.keys == item.keys && next.readAt == item.readAt, "other keys")
                 expect((item.entries...item.entries + 1).contains(next.entries) && (item.random == nil || next.random == item.random), "the item goes back")
                 expect(next.approvalWentOut || !item.approvalWentOut, "the approval came back")
+                expect(next.link.isSamePairing(as: item.link) && (!next.link.homes.isEmpty || item.link.homes.isEmpty), "another code, or its addresses went")
             } else {
-                expect(item.map { ended.has($0.text) } ?? true, "another code before the mark")
-                expect(codes[next.text] == nil && next.entries == 0, "a code for the second time")
+                expect(item.map { ended.has($0.link, $0.text) } ?? true, "another code before the mark")
+                expect(codes[next.link.pairingId] == nil && next.entries == 0, "a code for the second time")
             }
-            expect(!ended.has(next.text) && next.entries <= 3, "a fourth entry")
+            expect(!ended.has(next.link, next.text) && next.entries <= 3, "a fourth entry")
         case .writeRecord(let record, _):
             expect(item?.approvalWentOut == true && record.signKey == item?.link.signKey && record.requestKey == item?.keys.request.handle, "a record of nothing")
-        case .deleteItem: expect(item.map { ended.has($0.text) } ?? true, "deleted before the mark")
+        case .deleteItem: expect(item.map { ended.has($0.link, $0.text) } ?? true, "deleted before the mark")
         case .readStore, .makeKeys, .writeEnded, .pause, .wake: break
         }
     }
 
-    /// `isIdle` says that all the flow wanted was done, but for what is `open`.
-    mutating func look(at flow: PairingFlow, item: PairingItem?, now: Int64, open: PairingFlow.Effect?, isIdle: Bool) {
-        if let item, codes[item.text] == nil { codes[item.text] = Seen() }
+    /// `wanted` is what the flow wanted just now. `isIdle` says that all it wanted was done, but for what is `open`.
+    mutating func look(
+        at flow: PairingFlow, wanting wanted: [PairingFlow.Effect], item: PairingItem?, now: Int64, open: PairingFlow.Effect?, isIdle: Bool
+    ) {
+        for case .writeItem(let next, _) in wanted { links[next.link.pairingId] = next.link }
+        if let item, codes[item.link.pairingId] == nil { codes[item.link.pairingId] = Seen() }
         if case .comparing(let digits, let left) = flow.state {
             expect(item.map { !isOver($0, now) && $0.digits == digits && $0.entries == 3 - left && left > 0 } == true, "the digits of a code that is over")
             expect(open?.asksFor == nil, "asked while the digits are shown")
         }
-        if case .confirming = flow.state { expect(item.map { $0.approvalWentOut || fitted == $0.text } == true, "went on without the four") }
+        if let item, let host = flow.host {
+            // A name out of Tailscale stands alone only once the last word came from there, or where the code leads nowhere else.
+            let word = words[item.link.pairingId], home = word ?? nil, link = links[item.link.pairingId] ?? item.link
+            expect(host == home?.host ?? (word == nil ? link.places : link.host), "\(host) is whom it pairs with")
+            expect(flow.uncheckedName == (home == nil ? nil : item.link.name), "a name that nobody checked")
+            // Here the person decides by it, so it is never only what the code says.
+            switch flow.state {
+            case .comparing, .confirming(false), .approving: expect(words.keys.contains(item.link.pairingId), "whom it pairs with before anybody said a word")
+            default: break
+            }
+            if item.link.name == nil {
+                let isOfTailscale = switch flow.trouble { case .unreachable, .notAtHome(_, hasTailnet: true): true; default: false }
+                expect(!isOfTailscale, "it looks for a Tailscale that is not there")
+            }
+        }
+        if case .confirming = flow.state { expect(item.map { $0.approvalWentOut || fitted == $0.link.pairingId } == true, "went on without the four") }
         // Then an answer has to come, or a finger, or the end of a pause, or the person.
         if isIdle {
             switch flow.state {
@@ -1478,7 +2089,7 @@ extension Phone {
         case .pause: pause()
         default:
             switch flow.state {
-            case .scan, .done: send(.read(codes.randomElement(using: &dice)!))
+            case .scan, .done: read(codes)
             case .replace: send(.mayReplace(dice.chance(70)))
             case .comparing: enter(isRight: dice.chance(60))
             default: send(flow.isHeld ? .tryAgain : .returned)
@@ -1489,7 +2100,16 @@ extension Phone {
     private mutating func say(_ answer: PairingAnswer) {
         // A number counts only when it came after the four digits.
         if case .confirmed(let nonce) = answer, flow.state != .revealing { watch?.nonce = nonce }
-        self.answer(answer, door: dice.chance(20) ? dice.text(16) : item?.door ?? dice.text(16))
+        let homes = open?.asked?.link.homes ?? [], isMiss = if case .notAtHome = answer { true } else { false }
+        // Where the code has a name in Tailscale too, the answer can come from there.
+        let isThere = !homes.isEmpty && !isMiss && (open?.asked?.link.name == nil || dice.chance(60))
+        self.answer(answer, door: dice.chance(20) ? dice.text(16) : item?.door ?? dice.text(16), at: isThere ? homes.randomElement(using: &dice) : nil)
+    }
+
+    /// Most of the time as it is meant: a code with addresses at home by the camera.
+    private mutating func read(_ codes: [String]) {
+        let code = codes.randomElement(using: &dice)!
+        send(.read(code, from: dice.chance(80) == code.hasPrefix(ProofLink.homePrefix) ? .camera : .text))
     }
 
     private mutating func enter(isRight: Bool) {
@@ -1503,8 +2123,9 @@ extension Phone {
         let refusals = ["request_repeated", "too_many_requests", "clock_differs", "login_refused", "seal_refused", "nonce_refused", "signature_invalid", "x"]
         let answers: [PairingAnswer] = [
             .requested(random: dice.text(32)), .waiting, .confirmed(nonce: dice.text(32)), .paired(deviceId: dice.id()), .unreadable, .noMonadd, .notThrough, .nothing,
-            .nothing, .locked, .keyGone, .stranger(status: [401, 403, 429, 500, 200].randomElement(using: &dice)!), .refused(code: refusals.randomElement(using: &dice)!),
-            .refused(code: "pairing_expired"), .refused(code: "pairing_failed"), .refused(code: "pairing_used"),
+            .nothing, .locked, .keyGone, .refused(code: refusals.randomElement(using: &dice)!), .stranger(status: 401),
+            .stranger(status: [401, 403, 429, 500, 200].randomElement(using: &dice)!), .notAtHome(.silent), .notAtHome(.notAllowed), .notAtHome(.noNetwork),
+            .refused(code: "pairing_expired"), .refused(code: "pairing_failed"), .refused(code: "pairing_used"), .refused(code: "device_revoked"),
         ]
         let answer = answers.randomElement(using: &dice)!
         switch Int.random(in: 0..<11, using: &dice) {
@@ -1514,7 +2135,7 @@ extension Phone {
         case 3: if case .approve = open { finger([.notConfirmed, .keyGone].randomElement(using: &dice)!) }
         case 4: send(.computerShowsNoCode)
         case 5: enter(isRight: false)
-        case 6: send(.read((codes + ["nonsense"]).randomElement(using: &dice)!))
+        case 6: read(codes + ["nonsense"])
         case 7: send(.tryAgain)
         case 8: send(.mayReplace(dice.chance(50)))
         case 9: send(dice.chance(50) ? .returned : .timeWentBy)
@@ -1535,7 +2156,12 @@ extension Phone {
         for seed in 0..<100 {
             var phone = Phone(seed: UInt64(part * 1000 + seed + 1))
             (phone.watch, phone.isByHand) = (Watch(), true)
-            let codes = try (0..<6).map { _ in try link(&phone.dice) }
+            // Three are from a screen, and two of these from a computer without Tailscale.
+            var codes = try (0..<6).map {
+                try link(&phone.dice, address: [3, 4].contains($0) ? nowhere : address, homes: [0, 3, 4].contains($0) ? ["192.168.50.20", "10.0.0.7"] : [])
+            }
+            // The other text of two of them, and one that was changed on its way.
+            codes += [toCopy(codes[0]), onScreen(codes[1]), try changed(codes[2], "k=", &phone.dice)]
             // Two of them lead to a computer that is paired already.
             for code in codes.prefix(2) { phone.paired[try #require(ProofLink(code)).machineId] = "Studio" }
             phone.hasOtherKeys = seed.isMultiple(of: 2)
@@ -1554,7 +2180,10 @@ extension Phone {
         ]
         for state in states { #expect(happened[state, default: 0] > 0, "never \(state)") }
         let ends = PairingEnd.allCases.map { "\(PairingNotice.ended($0))" }
-        for end in ends + ["endedBefore", "keychain"] { #expect(happened[end, default: 0] > 0, "never \(end)") }
+        for end in ends + ["endedBefore", "keychain", "cameraOnly"] { #expect(happened[end, default: 0] > 0, "never \(end)") }
+        // One alone can be missing in a part: that needs the right code and the right answer.
+        func misses(_ which: String) -> Int { happened.filter { $0.key.contains("notAtHome") && $0.key.contains(which) }.values.reduce(0, +) }
+        for miss in HomeMiss.allCases.map({ "\($0)," }) + ["hasTailnet: true", "hasTailnet: false"] { #expect(misses(miss) > 0, "never \(miss)") }
     }
 }
 

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { type BackendFactory, type OpenQuestion, questionCard, SessionManager, SessionStore } from "@aaroncx/engine";
+import { type BackendFactory, type OpenQuestion, questionCard, SessionManager, type SessionManagerOptions, SessionStore } from "@aaroncx/engine";
 import type { ErrorPayload, Permissions, QuestionCard, SessionRecord } from "@aaroncx/protocol";
 import { type CodexBackendOptions, createBackendFactory, createCodexBackend } from "../../src/index.ts";
 import { type CodexBench, THIS_KIND, within } from "./codex.ts";
@@ -57,10 +57,10 @@ export function codexMonad(bench: CodexBench, { idleEndMs, db, ...codexOptions }
 export function monadWith(
   bench: Pick<CodexBench, "root" | "repo">,
   createBackend: BackendFactory,
-  { idleEndMs = 0, db = "monad.db" }: { idleEndMs?: number; db?: string } = {},
+  { idleEndMs = 0, db = "monad.db", ...options }: { db?: string } & Pick<Partial<SessionManagerOptions>, "idleEndMs" | "next" | "receiverOf"> = {},
 ): CodexMonad {
   const store = new SessionStore({ dbPath: join(bench.root, db), index: false });
-  const manager = new SessionManager({ store, idleEndMs, createBackend, env: { ...process.env, MONAD_HOME: bench.root } });
+  const manager = new SessionManager({ store, idleEndMs, createBackend, env: { ...process.env, MONAD_HOME: bench.root }, ...options });
   // As where the folder is registered and the computer allows every phone every word.
   manager.judgePermissions(() => ({ registered: true, allowed: true }));
   const waiting = (id: string): OpenQuestion | undefined => manager.questions().find(({ sessionId }) => sessionId === id);

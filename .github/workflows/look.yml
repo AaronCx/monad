@@ -1,10 +1,9 @@
 name: Look
 
-# The app on computers that are not there: used as a person uses it, and drawn into pictures, which are files of the run.
+# One try of work that is not finished, away from a Mac that has to be quiet.
 on:
-  workflow_dispatch:
   push:
-    branches: ["app/look*", "app/screens*"]
+    branches: ["app/look-night-*"]
 
 permissions:
   contents: read
@@ -13,23 +12,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Three machines at once: one after the other it takes hours.
 jobs:
   look:
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        # The third takes what the two before leave, also a file of tests that is new. Not those that need a real monadd (make realtest).
-        include:
-          - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: starts and models, ui: "-only-testing:MonadUITests/StartTests -only-testing:MonadUITests/FolderTests -only-testing:MonadUITests/ModelListTests -only-testing:MonadUITests/SwitchTests -only-testing:MonadUITests/AgreementTests -only-testing:MonadUITests/ScrollTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/StartTests -skip-testing:MonadUITests/FolderTests -skip-testing:MonadUITests/ModelListTests -skip-testing:MonadUITests/SwitchTests -skip-testing:MonadUITests/AgreementTests -skip-testing:MonadUITests/ScrollTests -skip-testing:MonadUITests/RealComputerTests" }
-          - { part: pictures }
-    name: ${{ matrix.part }}
+    name: a try
     runs-on: xcode-27
-    # The slowest of these Macs need twice the time of the others.
-    timeout-minutes: 120
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ios
@@ -41,43 +28,7 @@ jobs:
           build=$("$app/Contents/Developer/usr/bin/xcodebuild" -version | awk '/^Build version/ {print $3}')
           [[ "$build" == 27A9275 ]] || { echo "$app is build $build, not 27A9275" >&2; exit 1; }
           echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: An iOS 27.1 simulator runtime
-        run: |
-          have() { xcrun simctl list runtimes -j | python3 -I -c 'import json,sys; print(any(r["platform"]=="iOS" and r["isAvailable"] and [int(x) for x in r["version"].split(".")][:2]==[27,1] for r in json.load(sys.stdin)["runtimes"]))'; }
-          [[ "$(have)" == True ]] || xcodebuild -downloadPlatform iOS | tail -1
-          [[ "$(have)" == True ]]
-      - name: Start the simulator
-        # A new one keeps the machine busy for minutes after it has started, and an app that is launched then times out.
-        run: xcrun simctl boot "$(scripts/sim.sh "iPhone Duo")"
-      - name: Install XcodeGen 2.45.4
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.45.4/xcodegen.zip
-          echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  xcodegen.zip" | shasum -a 256 -c
-          unzip -q xcodegen.zip
-          echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
-      - name: Build
-        run: |
-          set -o pipefail; make build | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
-      - name: Use
-        if: matrix.part != 'pictures'
-        run: |
-          set -o pipefail
-          for _ in {1..60}; do (( $(sysctl -n vm.loadavg | awk '{print int($2)}') < 6 )) && break; sleep 10; done; sysctl -n vm.loadavg
-          make uitest UI="${{ matrix.ui }}" | grep --line-buffered -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
-      - name: Draw
-        if: matrix.part == 'pictures'
-        run: scripts/gallery.sh "$RUNNER_TEMP/gallery"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # Also when the time was over.
-        if: failure() || cancelled()
-        with:
-          name: uitests-${{ strategy.job-index }}
-          path: ios/build/UITests.xcresult
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.part == 'pictures' && (success() || failure())
-        with:
-          name: gallery
-          path: ${{ runner.temp }}/gallery
-          retention-days: 14
+      - name: Try
+        env:
+          TRY: "bash try.sh"
+        run: bash -c "$TRY"
