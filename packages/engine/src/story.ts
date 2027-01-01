@@ -974,6 +974,10 @@ function fill(shelf: Shelf, entries: readonly Entry[], { situation, behind }: St
   const places = entries.map((_, at) => at);
   const of = (at: number) => entries[at] as Entry;
   const isWords = (at: number) => of(at).kind === "said" || of(at).kind === "plan";
+  const isCutOffCall = (at: number) => {
+    const entry = of(at);
+    return entry.kind === "did" && endingOf(entry.call) === "unknown";
+  };
   const turns: number[][] = [];
   for (const at of places) {
     if (at > 0 && of(at).turn === of(at - 1).turn) {
@@ -998,6 +1002,7 @@ function fill(shelf: Shelf, entries: readonly Entry[], { situation, behind }: St
   const done = (keep: number) => {
     const newest = open.toReversed();
     const calls = newest.filter((at) => of(at).kind === "did");
+    const cutOff = calls.filter(isCutOffCall);
     const words = newest.filter(isWords);
     shelf.put(
       newest.filter((at) => of(at).kind === "wrote"),
@@ -1005,6 +1010,9 @@ function fill(shelf: Shelf, entries: readonly Entry[], { situation, behind }: St
       keep,
     );
     shelf.put(words.slice(0, 1), { text: OLDER_MAX, more: 0 }, keep);
+    // These can have had an effect that nobody saw, and a line that only counts calls does not say so. The call of a helper agent is
+    // the oldest of its answer and has all that the helper did behind it. With very many of them half of the room is left for others.
+    shelf.put(cutOff, { text: SHORT_CALL_MAX, more: 0 }, keep + Math.floor((shelf.left - keep) / 2));
     shelf.put(calls.slice(0, NEWEST_CALLS), { text: CALL_MAX, more: OUTPUT_MAX }, keep);
     shelf.put(calls.slice(NEWEST_CALLS), { text: SHORT_CALL_MAX, more: 0 }, keep);
     shelf.put(words.slice(1), { text: BETWEEN_MAX, more: 0 }, keep);

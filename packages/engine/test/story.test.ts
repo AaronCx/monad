@@ -1167,6 +1167,40 @@ describe("the room", () => {
     expect(read(all).lines.filter(({ did }) => did !== undefined)).toHaveLength(200);
   });
 
+  test("a call that was cut off has its place before all that are finished, however old it is", () => {
+    const older = Array.from({ length: 40 }, (_, turn) => [
+      wrote(`question ${turn} ${words("q", 400)}`),
+      said(`answer ${turn} ${words("a", 400)}`, `m${turn}`),
+    ]).flat();
+    const start = (toolCallId: string, title: string) =>
+      update("tool_call", { ...claudeMeta("Agent"), toolCallId, title, kind: "think", status: "pending" });
+    // A helper agent is the oldest call of its answer, and is open as long as it works. Then the limit comes.
+    const helped = (count: number) =>
+      Array.from({ length: count }, (_, index) => ran(`${index}`, `step ${index}`, words("o", 900))).flat();
+    const cut = (toolCallId: string) =>
+      update("tool_call_update", { toolCallId, status: "failed", _meta: { [CUT_OFF_META_KEY]: true } });
+    for (const room of [24_000, 60_000]) {
+      for (const count of [1, 100, 300, 2_000]) {
+        const events = log(...older, wrote("go"), start("agent", "Deploy the site"), ...helped(count), cut("agent"));
+        const { lines, tail } = story(events, { room, situation: { kind: "limit", prompt: older.length + 1 } });
+        expect(lines.filter((line) => line.end === "unknown")).toEqual([
+          { who: "Claude", did: "Deploy the site", end: "unknown", now: true },
+        ]);
+        expect(tail).toContain('"unknown" was cut off and may have had an effect.');
+        // It costs the newest ones nothing of what they gave.
+        expect(String(lines.at(-1)?.gave).length).toBeGreaterThan(800);
+      }
+    }
+    // With very many of them the others still have their part, and the newest of them come first.
+    const open = Array.from({ length: 2_000 }, (_, index) => start(`open ${index}`, `Agent ${index} ${words("x", 100)}`));
+    const { lines } = story(log(wrote("go"), ...open, ...helped(50)), { situation: { kind: "limit", prompt: 1 } });
+    expect(lines.filter(({ did }) => String(did).startsWith("step "))).toHaveLength(50);
+    expect(String(lines.at(-1)?.gave).length).toBeGreaterThan(800);
+    const unknown = lines.filter(({ end }) => end === "unknown");
+    expect(unknown.length).toBeGreaterThan(50);
+    expect(unknown.at(-1)?.did).toStartWith("Agent 1999 ");
+  });
+
   test("many changed files stay in the last line", () => {
     const edits = Array.from({ length: 5_000 }, (_, index) =>
       update("tool_call", {
