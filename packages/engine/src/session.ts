@@ -795,16 +795,16 @@ interface LiveSession {
  * the session stays with the one before, and the log says nothing of a change.
  */
 interface Takeover {
-  /** What the sentences begin with, and what the vendor said, for whoever sent the message. */
-  limit: { says: string; error: LimitReachedError };
+  /** Who is at it, what the sentences begin with, and what the vendor said, for whoever sent the message. */
+  limit: { ai: string; says: string; error: LimitReachedError };
   /** What the chat's event will say of it, but for who goes on. */
   from: Omit<Handover, "why" | "to">;
   /** That one is at no limit: it was to go on for another one, and its vendor never got the message. */
   isAtNoLimit?: boolean;
   /** Who could not go on with this message, and why: the clause of each for a sentence, by its name (aiOf). */
   failed: Map<string, string>;
-  /** The clauses of those that the one that starts now stands behind in the list. */
-  passed: string[];
+  /** The same of those that the one that starts now stands behind in the list. */
+  passed: Map<string, string>;
   /** Aborted by what ends the change at once: a Stop, a close, the end of monadd, another mode. */
   ends: AbortController;
   /** Why nobody goes on any more though nobody stopped the turn, as it turned out in the step that would have changed the session. */
@@ -2645,10 +2645,10 @@ export class SessionManager {
       const said = saidInChat(this.store.replay(id, session.promptSeq), error.message);
       session.hadIt = session.sentOn;
       session.takeover = {
-        limit: { says: `${from.name} ${atItsLimit(error.until)}`, error },
+        limit: { ai: aiOf(runsOn.backend, runsOn.model), says: `${from.name} ${atItsLimit(error.until)}`, error },
         from: { from, ...(error.until === undefined ? {} : { until: error.until }), ...(said === undefined ? {} : { said }) },
         failed: before?.failed ?? new Map(),
-        passed: [],
+        passed: new Map(),
         ends: new AbortController(),
         lateAt: 0,
       };
@@ -2680,7 +2680,8 @@ export class SessionManager {
         continue;
       }
       if (!entry) {
-        throw fails(nobodyCould(limit.says, takeover.passed, this.wayBack(id)));
+        takeover.passed.delete(limit.ai); // The sentence begins with that one.
+        throw fails(nobodyCould(limit.says, [...takeover.passed.values()], this.wayBack(id)));
       }
       await this.endBefore(session, takeover); // Two would work in one folder.
       if (ends.signal.aborted) {
@@ -2792,7 +2793,7 @@ export class SessionManager {
       }
       passed.set(entry.ai, `${entry.name} ${why}`);
     }
-    takeover.passed = [...passed.values()];
+    takeover.passed = passed;
     return chosen;
   }
 
@@ -2835,7 +2836,7 @@ export class SessionManager {
     this.endPermissions(id, "handover");
     const { from, limit, passed, isAtNoLimit } = takeover;
     const line: ErrorPayload = {
-      message: goesOn(isAtNoLimit ? undefined : limit.says, passed, entry.name),
+      message: goesOn(isAtNoLimit ? undefined : limit.says, [...passed.values()], entry.name),
       notice: true,
       handover: changeTo(takeover, entry),
     };

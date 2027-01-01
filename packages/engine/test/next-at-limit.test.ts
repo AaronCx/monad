@@ -1353,12 +1353,12 @@ describe("the next one that does not come to it", () => {
   });
 
   test("names the first one as the AI of the turn where nobody is left then, and its own conversation counts as empty", async () => {
-    const { id, turn, ...s } = await working();
+    const { id, turn, ...s } = await working({ list: [CLAUDE, CODEX] });
     s.vendors["codex-acp"] = { sent: () => s.turns.at(-1)?.end(new BackendSetupError("it ended", "Codex ended before it had the message")) };
     turn.end(atLimit());
     await s.isOver(id);
     expect(s.log(id).slice(3)).toEqual([
-      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex ended before it had the message. ${NOT_FINISHED}`,
+      `error of claude-acp: ${CLAUDE_AT_LIMIT} Nobody could take over: Codex ended before it had the message. ${NOT_FINISHED} For Claude run this first: monad back ${id}`,
     ]);
     expect([s.has(id), s.manager.queue(id).prompts, JSON.stringify(s.store.replay(id)).includes("notSent")]).toEqual(["codex-acp", [], false]);
     s.vendors["codex-acp"] = {};
