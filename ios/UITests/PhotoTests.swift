@@ -1,7 +1,7 @@
 import UIKit
 import XCTest
 
-/// Photos in a message, on the computers of the demo, which are not there. `-handsIn` adds drawn ones at a tap on the button: the picker of iOS is another
+/// Photos in a message, on the computers of the demo, which are not there. `-handsIn` adds drawn ones where the picker of iOS would come: that is another
 /// process, and its words change with iOS. Only the last test opens it.
 @MainActor
 final class PhotoTests: XCTestCase {
@@ -12,7 +12,9 @@ final class PhotoTests: XCTestCase {
 
     private func element(_ name: String) -> XCUIElement { app.descendants(matching: .any)[name].firstMatch }
     private var composer: XCUIElement { element("Message") }
-    private var add: XCUIElement { app.buttons["Add photos"].firstMatch }
+    private var add: XCUIElement { app.buttons["Add photos or files"].firstMatch }
+    /// The same at a computer that takes no text files.
+    private var addOnlyPhotos: XCUIElement { app.buttons["Add photos"].firstMatch }
     private var send: XCUIElement { app.buttons["Send"].firstMatch }
     private var next: XCUIElement { app.buttons["Next"].firstMatch }
     private var start: XCUIElement { app.buttons["Start"].firstMatch }
@@ -25,7 +27,7 @@ final class PhotoTests: XCTestCase {
     /// What the agents of the demo say to photos.
     private var answer: XCUIElement { text("I see what is on them.") }
 
-    /// "Read the whiteboard" has two photos already.
+    /// "Read the whiteboard" has photos already, and a file.
     private func openTheChat(_ more: [String], named name: String = "Read the whiteboard") {
         launchDemo(app, more)
         let row = app.buttons.containing(.staticText, identifier: name).firstMatch, edge = app.windows.firstMatch.frame.maxY - 110
@@ -63,7 +65,7 @@ final class PhotoTests: XCTestCase {
         openTheChat(["-handsIn", "3"])
         checkItsSize(add)
         app.write("What do these photos say?", in: composer)
-        add.tap()
+        app.pick("Photos")
         XCTAssert(tile(3, of: 3).waitForExistence(timeout: 15), "they are not in the field")
         XCTAssert(send.wait(for: \.isEnabled, toEqual: true, timeout: 20), "they never got ready")
         for number in 1...3 { checkItsSize(tile(number, of: 3)) }
@@ -80,13 +82,13 @@ final class PhotoTests: XCTestCase {
     func testAPhotoNeedsNoWordsAndCanBeTakenOut() {
         openTheChat(["-handsIn", "1"])
         XCTAssertFalse(send.isEnabled, "there is nothing to send")
-        add.tap()
+        app.pick("Photos")
         XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15) && send.wait(for: \.isEnabled, toEqual: true, timeout: 20), "a photo alone cannot go")
         send.tap()
         XCTAssert(mine(1, of: 1).waitForExistence(timeout: 30) && answer.waitForExistence(timeout: 30), "the message did not arrive")
         XCTAssert(tile(1, of: 1).waitForNonExistence(timeout: 10), "it is still in the field")
 
-        add.tap()
+        app.pick("Photos")
         XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15) && send.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         tile(1, of: 1).tap()
         XCTAssert(large(1, of: 1).waitForExistence(timeout: 10), "it is not shown large")
@@ -101,7 +103,7 @@ final class PhotoTests: XCTestCase {
     func testTurningLosesNoPhoto() throws {
         openTheChat(["-handsIn", "3"])
         app.write("Which one?", in: composer)
-        add.tap()
+        app.pick("Photos")
         XCTAssert(tile(3, of: 3).waitForExistence(timeout: 15) && send.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         var hasTurned = false
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
@@ -119,22 +121,6 @@ final class PhotoTests: XCTestCase {
         XCTAssert(large(2, of: 3).waitForNonExistence(timeout: 10) && tile(3, of: 3).waitForExistence(timeout: 10), "they are gone from the field")
         XCTAssert(composer.waitForValue(containing: "Which one?"), "the words are gone")
         try skipUnless(hasTurned: hasTurned)
-    }
-
-    /// The row moves under a finger, and what stops and sends stays where it is.
-    private func bringIn(_ wanted: XCUIElement) {
-        var isIn: Bool {
-            let (place, end) = (wanted.frame, send.frame.minX)
-            // The name of a model can be wider than the row.
-            return wanted.isHittable && (place.minX >= app.frame.minX && place.maxX <= end || place.width > end - app.frame.minX - 40)
-        }
-        for _ in 0..<12 {
-            if isIn { break }
-            let (place, all) = (wanted.frame, app.frame), isFurther = place.maxX > send.frame.minX
-            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: all.width * (isFurther ? 0.6 : 0.2), dy: place.midY - all.minY))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: all.width * (isFurther ? -0.3 : 0.3), dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
-        }
-        XCTAssert(isIn, "\(wanted.label) cannot be reached: \(wanted.frame)")
     }
 
     private static let largestLetters = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -160,7 +146,7 @@ final class PhotoTests: XCTestCase {
         XCTAssert(send.isHittable && send.frame.maxX <= app.frame.maxX && send.frame.maxY <= keyboard.minY, "Send is out of reach")
         checkItsSize(send)
         for wanted in [add] + (1...5).map({ tile($0, of: 5) }) + [element("chat.model"), add] {
-            bringIn(wanted)
+            app.bringIn(wanted)
             checkItsSize(wanted)
             XCTAssertLessThanOrEqual(wanted.frame.maxY, keyboard.minY, "\(wanted.label) is under the keyboard")
         }
@@ -175,13 +161,14 @@ final class PhotoTests: XCTestCase {
         XCTAssert(send.isHittable && send.frame.maxY <= keyboard.minY, "Send is at \(send.frame), and the keyboard at \(keyboard)")
     }
 
+    /// At a computer without text files. Where there are some, `FileTests` has it.
     func testAModelThatSeesNoPhotosIsNamed() {
         openThePicture("152-photos-model")
         let choose = "gpt-oss-20b cannot see photos. Choose another model."
         let notice = element("gpt-oss-20b cannot see photos. Choose another model, or take the photos out.")
         XCTAssert(notice.waitForExistence(timeout: 60), "nothing says why the photos cannot go")
         XCTAssertFalse(send.isEnabled, "it would send them to a model that sees none")
-        XCTAssertEqual(add.value as? String, "Not available. \(choose)")
+        XCTAssertEqual(addOnlyPhotos.value as? String, "Not available. \(choose)")
         for count in [2, 1] {
             tile(1, of: count).tap()
             XCTAssert(large(1, of: count).waitForExistence(timeout: 10))
@@ -190,14 +177,14 @@ final class PhotoTests: XCTestCase {
         }
         XCTAssert(send.wait(for: \.isEnabled, toEqual: true, timeout: 10) && !notice.exists, "the words alone could go")
         XCTAssertFalse(element(choose).exists)
-        add.tap()
+        addOnlyPhotos.tap()
         XCTAssert(element(choose).waitForExistence(timeout: 10), "the pale button does not say why")
     }
 
     /// Nobody signs photos that are not on screen, and what is new comes in below the end. So this holds only where the app hears that it is to be seen.
     func testAPhotoGoesOutWhereEachMessageIsSigned() {
         openTheChat(["-signs", "YES", "-handsIn", "1"])
-        add.tap()
+        app.pick("Photos")
         XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15) && send.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         send.tap()
         XCTAssert(mine(1, of: 1).waitForExistence(timeout: 30), "the message is not in the conversation")
@@ -210,7 +197,7 @@ final class PhotoTests: XCTestCase {
     func testLongWordsLeaveThePhotoInSightWhereItIsSigned() {
         openTheChat(["-signs", "YES", "-handsIn", "1"])
         app.write(Array(repeating: "The photo is what we agreed on.", count: 14).joined(separator: " "), in: composer)
-        add.tap()
+        app.pick("Photos")
         XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15) && send.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         send.tap()
         XCTAssert(mine(1, of: 1).waitForExistence(timeout: 30), "the message is not in the conversation")
@@ -222,7 +209,7 @@ final class PhotoTests: XCTestCase {
     /// The arrow makes the conversation anew, so the row of the message is there twice for a moment. What the old one says as it goes is not of the new one.
     func testAPhotoGoesOutAfterTheWayToTheNewest() {
         openTheChat(["-long", "YES", "-signs", "YES", "-losesPhoto", "YES", "-handsIn", "1"], named: "A long talk")
-        add.tap()
+        app.pick("Photos")
         XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15) && send.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         send.tap()
         let again = app.buttons["Again"].firstMatch, newest = app.buttons["To the newest"].firstMatch
@@ -248,11 +235,12 @@ final class PhotoTests: XCTestCase {
     // MARK: At a new session
 
     /// The sheet of the demo, and the field in it.
-    private func openTheSheet() -> XCUIElement {
-        launchDemo(app, ["-handsIn", "1"])
+    private func openTheSheet(_ more: [String] = []) -> XCUIElement {
+        launchDemo(app, ["-handsIn", "1"] + more)
         app.buttons["New session"].firstMatch.tap()
         let field = app.textFields["What should it do?"].waitForExistence(timeout: 15) ? app.textFields["What should it do?"] : app.textViews["What should it do?"]
-        XCTAssert(field.waitForExistence(timeout: 10) && add.waitForExistence(timeout: 10), "the sheet did not come")
+        let button = more.contains("-onlyPhotos") ? addOnlyPhotos : add
+        XCTAssert(field.waitForExistence(timeout: 10) && button.waitForExistence(timeout: 10), "the sheet did not come")
         return field
     }
 
@@ -272,7 +260,7 @@ final class PhotoTests: XCTestCase {
         XCTAssert(add.waitForExistence(timeout: 10))
         XCTAssertFalse(start.isEnabled, "there is nothing to start with")
 
-        add.tap()
+        app.pick("Photos")
         XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15) && start.wait(for: \.isEnabled, toEqual: true, timeout: 20), "a photo alone cannot start")
         picture("the card with a photo")
         let title = app.navigationBars["New session"].firstMatch
@@ -299,7 +287,7 @@ final class PhotoTests: XCTestCase {
 
     /// The pale button stays where it is and says why, and another agent makes it a button again.
     func testAnAgentThatSeesNoPhotosIsNamed() {
-        let field = openTheSheet()
+        let field = openTheSheet(["-onlyPhotos", "YES"]), add = addOnlyPhotos
         // With words in it a finger that moves the page does not take the sheet away.
         app.write("Look at this", in: field)
         /// The card is above the agents.
@@ -329,7 +317,7 @@ final class PhotoTests: XCTestCase {
     func testOneTapStartsAfterThePageWasRead() {
         openThePicture("78-start-from-the-list", ["-handsIn", "1"])
         XCTAssert(add.waitForExistence(timeout: 60), "the sheet did not come")
-        add.tap()
+        app.pick("Photos")
         XCTAssert(tile(1, of: 1).waitForExistence(timeout: 15))
         press("monad")
         press("All 30 models")
@@ -348,7 +336,7 @@ final class PhotoTests: XCTestCase {
     func testThePickerOfIOS() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["MONAD_PICKER"] == "1", "Only with TEST_RUNNER_MONAD_PICKER=1.")
         openTheChat([])
-        add.tap()
+        app.pick("Photos")
         // A simulator has some photos from the beginning.
         let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH[c] 'photo'")).firstMatch
         let isOpen = photo.waitForExistence(timeout: 30)

@@ -19,6 +19,8 @@ final class Demo {
     let home: FakeHome
     private let look: Duration?
     private(set) var sessions: [String: String] = [:]
+    /// False for a Studio that takes photos and no text files. `-onlyPhotos YES` does the same.
+    var takesFiles = !UserDefaults.standard.bool(forKey: "onlyPhotos")
 
     nonisolated static let now = Date(timeIntervalSince1970: 1_797_500_000 + 200)
 
@@ -75,10 +77,11 @@ final class Demo {
         """
 
     /// Drawn once, for the conversation that has them.
-    nonisolated private static let board = [DemoPhotos.whiteboard, .failure].compactMap { try? $0.photo() }
+    nonisolated private static let board = [[DemoPhotos.whiteboard, .failure], [.note, .chart]].map { $0.compactMap { try? $0.photo() } }
 
-    /// What an agent of the demo does with any message. At photos it only looks.
+    /// What an agent of the demo does with any message. At photos and files it only looks.
     private static let script: @Sendable (String) -> [FakeMachine.Step] = { text in
+        if text.contains("files") { return [.say("I read what is in them. The build found one file too many.")] }
         if text.isEmpty || text.contains("photo") { return [.say("I see what is on them. The board and the run do not agree.")] }
         return [
             .think("Look at the code before changing it."), .say("I will look at how this works today, and then change as little as I can."),
@@ -149,6 +152,8 @@ final class Demo {
     func start(only names: Set<String> = ["Studio", "Tower", "Attic"]) async {
         // Tower and Attic are computers of before.
         await studio.set(takesPhotos: true)
+        await studio.set(takesFiles: takesFiles)
+        let log = takesFiles ? try? await DemoFiles.log.read() : nil
         sessions["starter"] = await studio.tell(
             "Names for a sourdough starter", context: 0.04, lastLine: "Clint Yeastwood is hard to beat, but here are nine more.", at: Self.ago(3),
             turns: [("Names for a sourdough starter?", [.say("Clint Yeastwood is hard to beat, but here are nine more.")])])
@@ -164,8 +169,11 @@ final class Demo {
         sessions["clean"] = await studio.tell("Clean up old builds", project: "harbor-api", context: 0.35, at: Self.ago(20))
         sessions["whiteboard"] = await studio.tell(
             "Read the whiteboard", project: "harbor-api", context: 0.12, at: Self.ago(48),
-            turns: [("What does the board say about uploads, and does the run agree?", [.say("Three tries, and all of them with one key. The run does not agree: the same file sent twice still makes two.")])],
-            pictures: [Self.board])
+            turns: [
+                ("What does the board say about uploads, and does the run agree?", [.say("Three tries, and all of them with one key. The run does not agree: the same file sent twice still makes two.")]),
+                ("This is the whole log, with the list for Monday and the times.", [.say("Two uploads had no key. They are the two that took longest.")]),
+            ],
+            pictures: Self.board, files: [[], [log].compactMap(\.self)])
         sessions["notes"] = await tower.tell("Tidy the release notes", project: "atlas", model: "qwen", context: 0.18, lastLine: "Done. Nine entries, two of them merged into one.", at: Self.ago(6))
         sessions["runner"] = await tower.tell("Move the build to the new runner", project: "harbor-api", context: 0.88, lastLine: "The model server did not answer", at: Self.ago(70))
         await tower.set(state: .error, of: sessions["runner"]!)

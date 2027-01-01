@@ -67,6 +67,8 @@ enum PhotoPicture: String, CaseIterable {
 
     private func stage() async throws -> Gallery.Stage {
         let demo = Demo(pace: .milliseconds(1), patience: self == .away ? .milliseconds(50) : nil)
+        // As before text files. There the button is for photos alone, and is pale where none can go.
+        if self == .blind { demo.takesFiles = false }
         await demo.studio.set(backends: [Offered.claude(), Offered.codex()])
         await demo.studio.set(providers: Self.providers)
         return switch self {

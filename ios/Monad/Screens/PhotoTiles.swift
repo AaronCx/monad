@@ -205,7 +205,7 @@ struct AddPhotosButton: View {
                     Menu {
                         // Where no photo can go, what is said of it is too long for a menu.
                         Button("Photos", systemImage: "photo") { addPhotos() }
-                        Button("Files", systemImage: "doc") { picking = .files }
+                        Button("Files", systemImage: "doc") { addFiles() }
                     } label: {
                         sign("paperclip")
                     }
@@ -231,6 +231,13 @@ struct AddPhotosButton: View {
         if DemoPhotos.handsIn(to: photos) { return }
         #endif
         picking = .photos
+    }
+
+    private func addFiles() {
+        #if DEBUG
+        if DemoFiles.handsIn(to: photos) { return }
+        #endif
+        picking = .files
     }
 }
 
