@@ -313,7 +313,7 @@ test("asking again takes back every number that a phone could still sign with, a
     expect([...refusal(late), late.json.error.message]).toEqual([
       401,
       "nonce_refused",
-      "That took too long, was sent before, or was taken back because somebody had a session ask again. Look at it again, then sign once more.",
+      "That took too long, was sent before, or was taken back because somebody had a session ask again or a chat went to another AI. Look at it again, then sign once more.",
     ]);
     const card = question as Question;
     const { choices } = JSON.parse(card.card) as QuestionCard;

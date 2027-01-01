@@ -461,7 +461,9 @@ describe("a takeover", () => {
     expect(await asked).toEqual({ outcome: { outcome: "cancelled" } });
     const askedAgain = asks(id);
     const [{ key }] = manager.questions() as [OpenQuestion];
-    expect(refusal(await phone.deliver(late))).toEqual([401, "nonce_refused"]);
+    const refused = await phone.deliver(late);
+    // Nobody had a session ask again, so the sentence names what did it. It can be about a question in any other session.
+    expect([...refusal(refused), refused.json?.error?.message]).toEqual([401, "nonce_refused", expect.stringContaining("or a chat went to another AI.")]);
     expect(manager.questions().map((each) => each.key)).toEqual([key]);
     manager.answerQuestion(key, "no", { kind: "computer" });
     expect(await askedAgain).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
