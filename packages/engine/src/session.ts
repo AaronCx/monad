@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -2873,7 +2874,7 @@ export class SessionManager {
     }
     const allows = this.next.allows(record);
     if (!allows && this.store.writing.origin(id) === undefined) {
-      throw new LimitReachedError(error.code, onlyRegistered(error.message, record.cwd), error.data, error.until);
+      throw new LimitReachedError(error.code, onlyRegistered(error.message, record.cwd, existsSync(join(record.cwd, ".git"))), error.data, error.until);
     }
     return allows;
   }

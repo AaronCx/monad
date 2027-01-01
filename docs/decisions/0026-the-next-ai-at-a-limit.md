@@ -77,8 +77,8 @@ the time at which the vendor says that it ends, if the vendor says one (`package
 
 Those that a person talks with, at the top of a registered folder, in a copy of one, or without a folder, also chats from before the
 list. Not in a folder that is not registered or that was only picked on a phone, because the person spoke of their own code as they
-agreed. Where only the registering is missing, the error names the command for it. That helps only at the top of a repository: in a
-folder below it monad refuses the command, and the chat has to be started at the top. Not in a review, a fix, a pull request or a
+agreed. Where only the registering is missing, the error names the command for it. Only the top of a git repository can be registered: in
+a folder below it the error says so instead, and the chat has to be started at the top. Not in a review, a fix, a pull request or a
 mixed session: those have rules that are written for one harness. And not with a message that is a command, such as `/compact`: it
 means something only to the AI that it was for. `monad exec` has no list.
 

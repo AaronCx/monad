@@ -89,9 +89,11 @@ function asOneWord(folder: string): string {
   return /^[\w:./-]+$/.test(folder) ? folder : `'${folder.replaceAll("'", "'\\''")}'`;
 }
 
-/** The vendor's own words, and behind them what would have had another AI go on. */
-export const onlyRegistered = (said: string, folder: string): string =>
-  `${asSentence(said)} Another AI takes over only in a registered folder: monad project add ${asOneWord(folder)}`;
+/** The vendor's own words, and behind them what would have had another AI go on. Only the top of a git repository can be registered. */
+export const onlyRegistered = (said: string, folder: string, isTop: boolean): string =>
+  isTop
+    ? `${asSentence(said)} Another AI takes over only in a registered folder: monad project add ${asOneWord(folder)}`
+    : `${asSentence(said)} Another AI takes over only in a chat that was started in a registered folder, and that is always the top of a git repository.`;
 
 /**
  * Why an AI does not go on, as a clause of such a sentence, from what its backend tells a person of it (BackendSetupError.shown, or the words

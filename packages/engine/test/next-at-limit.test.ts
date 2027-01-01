@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ContentBlock, type PromptResponse, RequestError } from "@agentclientprotocol/sdk";
@@ -684,7 +684,13 @@ describe("a chat in which nobody takes over", () => {
 
   test("is one in a folder that the person did not agree to, and says how they do where only that is missing", async () => {
     const not = (s: Monad) => Object.assign(s.world, { allowed: false });
-    expect(await stays({}, {}, "Mend it.", not)).toBe(`${AS_EVER}. Another AI takes over only in a registered folder: monad project add /tmp/repo`);
+    const cwd = mkdtempSync(join(tmpdir(), "monad-next-folder-"));
+    cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
+    // Below the top of a repository, or in none, monad would refuse the command.
+    const only = "Another AI takes over only in a chat that was started in a registered folder, and that is always the top of a git repository.";
+    expect(await stays({}, { cwd }, "Mend it.", not)).toBe(`${AS_EVER}. ${only}`);
+    mkdirSync(join(cwd, ".git"));
+    expect(await stays({}, { cwd }, "Mend it.", not)).toBe(`error of claude-acp: ${onlyRegistered(SAID, cwd, true)}`);
     expect(await stays({}, { mode: "review", trust: "trusted" }, "Mend it.", not)).toBe(AS_EVER);
     // A phone picked this one, and registering is not what keeps another AI out of it.
     expect(await stays({}, {}, "Mend it.", (s, id) => {
@@ -733,7 +739,7 @@ describe("what the one at its limit left behind, which its backend says with the
     for (const [options, change, error] of [
       [{ without: true }, {}, SAID],
       [{ list: [] }, {}, SAID],
-      [{}, { allowed: false }, onlyRegistered(SAID, "/tmp/repo")],
+      [{}, { allowed: false }, onlyRegistered(SAID, "/tmp/repo", false)],
       [{}, { not: { [CODEX.ai]: "is not signed in" } }, `${CLAUDE_AT_LIMIT} Nobody could take over: Codex is not signed in. ${NOT_FINISHED}`],
     ] as const) {
       const { id, turn, ...s } = await working(options as Parameters<typeof monad>[0]);
@@ -2315,7 +2321,7 @@ describe("a folder in a command", () => {
       ["win32", "C:\\it's My Code", '"C:\\it\'s My Code"'],
     ] as const) {
       Object.defineProperty(process, "platform", { value: platform });
-      expect(onlyRegistered(`${SAID}.`, folder)).toBe(`${SAID}. Another AI takes over only in a registered folder: monad project add ${word}`);
+      expect(onlyRegistered(`${SAID}.`, folder, true)).toBe(`${SAID}. Another AI takes over only in a registered folder: monad project add ${word}`);
     }
   });
 });
