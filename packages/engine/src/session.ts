@@ -4124,6 +4124,21 @@ export class SessionManager {
         this.store.setAgentSessionId(id, agentSessionId);
         session.justLoaded = false; // A new one after all: the one from before was not there any more.
       });
+      const leftMode = whileOpen((reportedModeId: string) => {
+        if (deciding) {
+          console.error(`monadd: the vendor of session ${id} left the mode in which it decides by itself for "${reportedModeId}"`);
+          this.endPermissions(id, "harness");
+          return;
+        }
+        // Not awaited by the backend's update handler. Every vendor
+        // failure is handled inside; what can still throw is the store
+        // itself (closed at shutdown), which goes to the daemon log.
+        this.restoreVendorMode(session, reportedModeId).catch((error) => {
+          console.error(
+            `monadd: answering the vendor's switch to "${reportedModeId}" for session ${id} failed: ${errorMessage(error)}`,
+          );
+        });
+      });
       const hooks: BackendHooks = {
         onUpdate: whileOpen((params) => {
           if (isNamedAfterFile(params)) {
@@ -4170,21 +4185,15 @@ export class SessionManager {
             this.endPermissions(id, "harness");
           }
         }),
-        onVendorModeChange: whileOpen((reportedModeId) => {
-          if (deciding) {
-            console.error(`monadd: the vendor of session ${id} left the mode in which it decides by itself for "${reportedModeId}"`);
-            this.endPermissions(id, "harness");
+        onVendorModeChange: (reportedModeId) => {
+          if (next?.state === "starts") {
+            // Kept until it has the session, this would be answered only after the message is out. So it does not get that (handOver).
+            console.error(`monadd: ${next.entry.ai} went to its "${reportedModeId}" mode in session ${id} before it had the message`);
+            session.takeover?.failed.set(next.entry.ai, `${next.entry.name} left the mode in which it asks`);
             return;
           }
-          // Not awaited by the backend's update handler. Every vendor
-          // failure is handled inside; what can still throw is the store
-          // itself (closed at shutdown), which goes to the daemon log.
-          this.restoreVendorMode(session, reportedModeId).catch((error) => {
-            console.error(
-              `monadd: answering the vendor's switch to "${reportedModeId}" for session ${id} failed: ${errorMessage(error)}`,
-            );
-          });
-        }),
+          leftMode(reportedModeId);
+        },
         replayLog: () => {
           const events = this.store.replayKinds(id, ["prompt", "update", "turn_ended", "error"]);
           const letOut = new Set(promptsLetOut(events).map(({ seq }) => seq));

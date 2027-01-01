@@ -1130,6 +1130,22 @@ describe("the next one that does not come to it", () => {
     expect(s.closed).toEqual(["claude-acp", "codex-acp"]);
   });
 
+  test("is one that leaves the mode in which it asks before it has the message, and it never gets that", async () => {
+    const leaves = (hooks: BackendHooks) => hooks.onVendorModeChange("bypassPermissions");
+    const modes: string[] = [];
+    for (const when of ["starting", "sending"] as const) {
+      await fails({ [when]: leaves, switching: () => void modes.push(when) }, "left the mode in which it asks");
+    }
+    expect([modes, logged.filter((line) => line.includes("bypassPermissions")).length]).toEqual([[], 2]);
+
+    // Afterwards it is set back, as in every chat.
+    const { id, turn, ...s } = await working();
+    const second = await s.nextTurn(() => turn.end(atLimit()));
+    leaves(second.hooks);
+    await until(() => s.log(id).at(-1)?.includes("monad set the session's mode again"), "the mode");
+    second.end();
+  });
+
   test("is one that hangs as it starts: it has its time and no more, and what comes of it later is ended", async () => {
     const held = gate();
     const s = await fails({ starting: held.wait }, "did not start in time", { nextStartMs: 400 });
