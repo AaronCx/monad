@@ -20,6 +20,11 @@ import Testing
         #expect(FileWords.notShown(1) == "1 more file is not shown here." && FileWords.notShown(3) == "3 more files are not shown here.")
     }
 
+    @Test func whatIsSaidOnACardAndAboveAText() {
+        #expect(FileWords.chosen("build.log", 12_288) == "File build.log, 12 KB" && FileWords.chosen("build.log", nil) == "File build.log")
+        #expect(FileWords.length(12_288, lines: 1204) == "12 KB, 1,204 lines" && FileWords.length(1, lines: 1) == "1 byte, 1 line")
+    }
+
     // MARK: Where one writes
 
     /// Three of each kind.

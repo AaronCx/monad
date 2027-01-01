@@ -21,6 +21,8 @@ import Synchronization
     func file(_ sha256: String) -> KnownFile? { tray.items.first { $0.sha256 == sha256 }?.file?.known }
     func readyPhoto(_ sha256: String, longest: Int) -> CGImage? { nil }
     func photo(_ sha256: String, longest: Int, isFirst: Bool) async throws(PhotoMiss) -> CGImage { throw .missed }
+    func readyText(_ sha256: String) -> FileText? { nil }
+    func text(_ sha256: String, isFirst: Bool) async throws(PhotoMiss) -> FileText { throw .missed }
 
     var names: [String] { tray.attachments.map(\.name) }
     /// What the cards say of their sizes.

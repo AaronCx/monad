@@ -11,6 +11,7 @@ public struct ChosenFile: Equatable, Sendable {
     /// What only the person can say. Until they do it stands in the field, and nothing is sent. The note waits with it.
     fileprivate(set) var asks: FileQuestion?
     fileprivate var note = FileNote()
+    public var isAsking: Bool { asks != nil }
 }
 
 /// How one that somebody picked is read.

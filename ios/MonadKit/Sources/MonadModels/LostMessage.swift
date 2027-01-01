@@ -8,7 +8,7 @@ public enum LostMessage: Equatable, Sendable {
     case again
     /// The chat is too long for its model, and the same one would not take it a second time either.
     case chooseFirst
-    /// It has a file that is no photo, and this app would send the message without it.
+    /// It has a file of a kind that is not known here, and this app would send the message without it.
     case hasOtherFile
 
     /// `rows`: what is here of the conversation, to its end. `hasLeft`: a queue that was asked for after the log said it did not have the message.

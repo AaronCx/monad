@@ -52,6 +52,9 @@ public struct PhotoOnItsWay: Equatable, Sendable {
     func readyPhoto(_ sha256: String, longest: Int) -> CGImage?
     /// From this phone or from the computer. `longest`: one of the sizes of `PhotoShelf`. `isFirst`: somebody waits for this very one.
     func photo(_ sha256: String, longest: Int, isFirst: Bool) async throws(PhotoMiss) -> CGImage
+    /// The same of a text file.
+    func readyText(_ sha256: String) -> FileText?
+    func text(_ sha256: String, isFirst: Bool) async throws(PhotoMiss) -> FileText
 }
 
 extension TakesPhotos {
@@ -77,10 +80,18 @@ extension TakesPhotos {
     }
     var whyTheButtonDoesNothing: String? { tray.asksWhy ? whyNoMore : nil }
 
-    /// Nobody asks it for a photo now, and it comes once this is over.
+    /// Nobody asks it for a photo or a file now, and it comes once this is over.
     public var isAway: Bool { computer?.reach.isHopeful != true }
-    /// What is said in the place of a photo.
-    public func words(for miss: PhotoMiss) -> String { PhotoWords.none(miss, isAway: isAway, on: computer?.name ?? "") }
+    /// What is said in the place of a photo or of the text of a file.
+    public func words(for miss: PhotoMiss, _ what: Things = 1) -> String { PhotoWords.none(miss, isAway: isAway, on: computer?.name ?? "", what) }
+
+    /// What a person should know of a text file. `name`: as the message has it.
+    public func notes(on sha256: String, _ name: String) -> [String] { file(sha256)?.note.map { FileWords.lines($0, name) } ?? [] }
+    /// The same above its text, and that it is the text of a PDF. Of one of another phone only the name says that.
+    public func lines(above sha256: String, _ name: String) -> [String] {
+        let isPDF = file(sha256)?.note.map { $0.pages > 0 } ?? false || FileName.isTextOfPDF(name)
+        return notes(on: sha256, name) + (isPDF ? [FileWords.ofPDF(isPart: FileName.isPart(name))] : [])
+    }
 
     /// Each is made small, one after the other. Whoever asked can go meanwhile: the computer holds a conversation only while a screen shows it, and
     /// whoever goes back to the list wants to find them.

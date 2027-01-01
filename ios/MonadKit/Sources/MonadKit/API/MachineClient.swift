@@ -268,14 +268,17 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         try await readQueue(of: session, signatures: signatures).queue
     }
 
-    /// One waiting message, whole, for whoever takes it back: a queue has only the beginning of each. Nil when it does not wait there.
-    public func message(ofWaiting id: String, in session: String) async throws(MachineFailure) -> NewPrompt? {
+    /// One waiting message, whole, for whoever takes it back: a queue has only the beginning of each. Nil when it does not wait there. `files`: what the
+    /// computer says of its text files. A message does not say which of its hashes are some.
+    public func message(ofWaiting id: String, in session: String) async throws(MachineFailure) -> (prompt: NewPrompt, files: [String: KnownFile])? {
         let rows = try await readQueue(of: session, signatures: false).wire["prompts"]?.array
         guard let row = rows?.first(where: { $0["id"]?.string == id }), let text = row["text"]?.string else { return nil }
-        // Without its photos it would be another message, so then it stays where it is, and so does one with a file that is no photo.
-        guard row["attachments"]?.array?.allSatisfy({ Picture.Kind($0["kind"]) == .photo }) != false else { throw .unreadable("Invalid waiting queue response.") }
+        // Without its photos and files it would be another message, so then it stays where it is, and so does one with a file of a kind that is not known here.
+        let all = row["attachments"]?.array ?? []
+        guard all.allSatisfy({ Picture.Kind($0["kind"]) != .other }) else { throw .unreadable("Invalid waiting queue response.") }
         let photos: [Attachment]? = try row["attachments"].map { list throws(MachineFailure) in try read(encode(list) ?? Data()) }
-        return NewPrompt(id: id, text: text, attachments: photos ?? [])
+        let files = all.filter { Picture.Kind($0["kind"]) == .text }.compactMap { one in one["sha256"]?.string.map { ($0, KnownFile(size: one["size"]?.integer)) } }
+        return (NewPrompt(id: id, text: text, attachments: photos ?? []), Dictionary(files) { first, _ in first })
     }
 
     private func readQueue(of session: String, signatures: Bool) async throws(MachineFailure) -> (queue: WaitingQueue, wire: JSONValue) {
