@@ -677,6 +677,14 @@ export class AppDoor {
     return this.removed !== undefined && Date.now() < this.removed.until;
   }
 
+  /**
+   * Whether every phone that is paired no longer has its last answer, and none may still come for one. Asked anew for each
+   * thing that closes: the computer can remove the last phone while a door opens, and that one has its minute on every way.
+   */
+  private allSaid(): boolean {
+    return (this.lastAnswers === 0 || this.closed) && !this.staysForRemoved();
+  }
+
   private async apply(): Promise<void> {
     const config = this.config();
     // A file that cannot be read now says nothing about the door for the home network: that stays as it is, and lets
@@ -689,15 +697,13 @@ export class AppDoor {
     if (!unread && this.relay?.address !== config?.relay) {
       await this.closeRelay();
     }
-    // Nobody who is paired no longer has an answer to come, or may still ask for one.
-    const allSaid = (this.lastAnswers === 0 || this.closed) && !this.staysForRemoved();
     if (!this.server && this.needed()) {
       const keys = this.readKeys();
       // Without keys every phone would be refused. With others than the phones know, none of them is paired any more.
       if (keys && this.needed()) {
         await this.listenNow(keys);
       }
-    } else if (this.server && !this.needed() && allSaid) {
+    } else if (this.server && !this.needed() && this.allSaid()) {
       await this.stop();
       this.log("monadd: the app listener closed: no pairing is open and no device is paired");
     }
@@ -707,7 +713,7 @@ export class AppDoor {
       await this.openHome(this.opening);
     }
     // Only for phones that are paired, or may still hear that they are not: nobody pairs through it.
-    if (this.relay && allSaid && this.devices.activeCount() === 0) {
+    if (this.relay && this.allSaid() && this.devices.activeCount() === 0) {
       await this.closeRelay();
     } else if (this.opening && !this.relay && config?.relay !== undefined && this.devices.activeCount() > 0) {
       await this.openRelay(this.opening, config.relay);

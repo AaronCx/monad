@@ -342,6 +342,56 @@ describe("what ends a phone's connections", () => {
     expect(said(await answer)).toEqual(refused(401, "device_revoked"));
     await waitFor(() => standing(door) === "nobody_paired" && relay.came.every(({ destroyed }) => destroyed), "the end of the line", 10_000);
   });
+
+  /** One phone over the relay, which the computer removes while `expose --home` opens a door, before monadd looks at the line again. */
+  async function removedAtExpose(options: Partial<AppDoorOptions> = {}) {
+    const home = tempHome();
+    const relay = await openRelay(home.name);
+    home.save({ relay: relay.address });
+    let remove = (): void => {};
+    const log = (line: string): void => {
+      if (line.startsWith("monadd: the door for the home network")) {
+        remove();
+      }
+    };
+    const { door } = openDoor(home.dir, { ...options, log });
+    const far = (await pairedPhone(door)).overRelay(relay.port, home.name);
+    await waitFor(() => standing(door) === "connected", "the line");
+    const expose = async (): Promise<void> => {
+      remove = () => void door.revoke(far.deviceId as string, "computer");
+      await door.setHome(true);
+      await door.refresh();
+      expect(door.devices.activeCount()).toBe(0);
+    };
+    return { door, far, expose };
+  }
+
+  test("the last phone that the computer removes while the door for the home network opens, or cannot, has its minute over the relay", async () => {
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => other.close());
+    for (const homePort of [0, (other.address() as { port: number }).port]) {
+      const { door, far, expose } = await removedAtExpose({ homePort });
+      await expose();
+      expect({ opened: door.homePort !== undefined, line: standing(door) }).toEqual({ opened: homePort === 0, line: "connected" });
+      expect(said(await far.machine())).toEqual(refused(401, "device_revoked"));
+    }
+  });
+
+  test("and the answer to what it asked before goes out whole there, also without that minute", async () => {
+    const { door, far, expose } = await removedAtExpose({ removedKeptMs: 0 });
+    const request = far.prepare("POST", "/app/v1/search", { body: { q: "zebra" } });
+    const rest = Promise.withResolvers<void>();
+    cleanups.push(() => rest.resolve());
+    const answer = far.deliver(request, { hold: { at: request.headBytes, until: rest.promise } });
+    answer.catch(() => {});
+    await waitFor(() => door.connections.count(far.deviceId as string) === 1, "the request");
+    await expose();
+    expect(standing(door)).toBe("connected");
+    rest.resolve();
+    expect(said(await answer)).toEqual(refused(401, "device_revoked"));
+    await waitFor(() => standing(door) === "nobody_paired", "the end of the line", 10_000);
+  });
 });
 
 describe("a flood", () => {
