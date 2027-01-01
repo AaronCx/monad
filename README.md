@@ -907,9 +907,9 @@ monad relay uninstall root@203.0.113.5     # the old one, once each of them has,
   from getting through the new one too. He can read nothing and change nothing.
 - A phone hears of the new one when somebody opens monad on it, on any way, once the line to the new one stands. If the app is open there already, leave it and open it again. A phone with Tailscale on never comes through a relay, so "has heard of it" is enough for that one.
 - The app keeps one relay, and gives up the old one when it hears of the new one. So try that once, with Wi-Fi and Tailscale off. If the phone does not get through, run `monad relay install` with the old server, or with `--address <address>` for one that came without ssh, which makes that the present one again, and open monad once at home or in your tailnet.
-- `monad relay uninstall` with the new server takes that one off instead, and the old one is the place again. For a server that is gone already, add `--gone`.
+- `monad relay uninstall` with the new server takes that one off instead, and the old one is the place again. For a server that is gone already, add `--gone`. Without a server it says how each of the two ends, and changes nothing.
 - If the old server came without ssh, monad cannot take anything off there. Delete it at the provider once your phones know the new one, unless another computer of yours uses it, and then run `monad relay uninstall <address> --gone`.
-- `monadd` calls two at most. With a third one the oldest goes, and monad says first which phones know only that one.
+- `monadd` calls two at most. With a third one the oldest goes, or the one of now where only the oldest still answers. monad says first which phones lose their way by that.
 - Another `--port` on the same server is no second place, because the relay there has moved. A phone that is out finds your computer again once it was at home or in your tailnet.
 
 **A relay by hand.** On any Linux server, after `bun run --cwd apps/cli build:linux-x64` here (or `build:linux-arm64`):
