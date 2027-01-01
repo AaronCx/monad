@@ -42,8 +42,10 @@ started again, the phone names every place that the code leads to.
 
 When the phone says that no answer came, look first whether it is in the same network. A guest network or the firewall of
 the computer can be in the way. Then look at the computer: the code has to be there still, and below it stand the
-addresses for which the code had no room. A VPN into your network at home is not enough. Where iOS keeps monad out of
-the local network the phone says that, with a button to Settings, and goes on once it is allowed.
+addresses for which the code had no room. Once you have confirmed with Face ID or Touch ID, it can be gone because the
+computer has the phone already. Then make no new one: back in the network, the phone goes on by itself. A VPN into your
+network at home is not enough. Where iOS keeps monad out of the local network the phone says that, with a button to
+Settings, and goes on once it is allowed.
 
 **Pairing through Tailscale.** After `monad device expose` on the computer, and with Tailscale on and signed in at both,
 the phone can be anywhere, and there is a link to paste.
