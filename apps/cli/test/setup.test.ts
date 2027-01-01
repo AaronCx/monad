@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_AGENT_ACP } from "@aaroncx/backends";
@@ -244,6 +244,42 @@ describe("monad setup", () => {
     expect(part.asked).toEqual([FETCH, START]);
     expect(part.output).toContain("Not all of Claude Code, and of the adapter through which monad speaks with it, is here.");
     expect(part.output).not.toContain("not here yet");
+  });
+
+  test.skipIf(process.platform === "win32")("where there is no Node.js it says what to do, and that is another thing behind a version manager without a default version", async () => {
+    const nodeDir = join(root, "no-node-here");
+    const shims = join(root, "shims");
+    mkdirSync(shims);
+    const PATH = process.env.PATH;
+    const withPath = async (path: string, answers: Answer[] = ["n", "n"]) => {
+      process.env.PATH = path;
+      try {
+        return await setup(answers, { ...withoutAdapter(() => expect.unreachable()), nodeDir });
+      } finally {
+        process.env.PATH = PATH;
+      }
+    };
+    const none = await withPath(nodeDir);
+    expect(none.asked).toEqual([FETCH, START]);
+    expect(none.output).toContain(`and none was found in ${nodeDir} or on PATH. Get it from https://nodejs.org, open a new terminal then, and run monad setup again.\n`);
+
+    const shim = join(shims, "node");
+    writeFileSync(shim, "#!/bin/sh\necho 'No version is set for command node' >&2\nexit 126\n");
+    chmodSync(shim, 0o755);
+    const noDefault = await withPath(shims);
+    expect(noDefault.output).toContain(`but for ${shim}, which starts no node in ${state} within ten seconds. Set a default version of node in your version manager, and run monad setup again.\n`);
+    expect(noDefault.output).not.toContain("nodejs.org");
+
+    // One that hangs is ended with setup, and nobody waits ten seconds for it.
+    writeFileSync(shim, `#!/bin/sh\necho $$ > '${join(root, "hanging")}'\nexec /bin/sleep 60\n`);
+    process.env.PATH = shims;
+    const terminal = new FakeTerminal({ answers: [] });
+    const code = runSetup(terminal, { ...withoutAdapter(() => expect.unreachable()), nodeDir, probe: async () => undefined });
+    await waitFor(() => hanging() !== undefined, "the shim");
+    process.env.PATH = PATH;
+    terminal.pressCtrlC();
+    expect(await code).toBe(130);
+    expect(pidAlive(hanging() as number)).toBe(false);
   });
 
   test("after the fetch it says who is not signed in and how to, and never more of it", async () => {

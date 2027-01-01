@@ -915,6 +915,9 @@ export async function resolveBackendCommand(
   return { argv: [node, resolveClaudeAgentBin(env)], nodeFolder: folder };
 }
 
+/** What a person without any node can do. */
+export const INSTALL_NODE = "install node";
+
 /**
  * The node that a vendor's adapter runs under, and where it was looked for, in words. The adapter runs in the folder of a session, so
  * nothing there may choose what runs (decision record 0007, "What a project brings"):
@@ -936,7 +939,7 @@ export async function findNode(
   const dir = nodeDir ?? defaultNodeDir(platform);
   const searched = dir === undefined ? "on PATH" : `in ${dir} or on PATH`;
   const passedOver = new Set<string>();
-  let advice = "install node";
+  let advice: string = INSTALL_NODE;
   for (const PATH of nodeSearchPath(env, dir, platform).split(platform === "win32" ? win32.delimiter : posix.delimiter)) {
     const file = Bun.which("node", { PATH });
     if (file === null) {

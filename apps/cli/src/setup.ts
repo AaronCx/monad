@@ -10,6 +10,7 @@ import {
   fetchClaudeAdapter,
   fetchedClaudeAdapter,
   findNode,
+  INSTALL_NODE,
   hasClaudeAdapter,
   lookAtHarness,
   vendorFolder,
@@ -42,12 +43,14 @@ class Stopped extends Error {}
 export interface SetupOptions {
   /** Where the adapter is looked for. A test leaves the checkout's own out. */
   roots?: string[];
+  /** Where Node.js is looked for before PATH. A test leaves this computer's own out. */
+  nodeDir?: string;
   fetchAdapter?: () => Promise<void>;
   /** Whether an address answers that Tailscale has just published. A test may ask nobody outside this computer. */
   probe?: (address: string) => Promise<string | undefined>;
 }
 
-interface Setup extends Required<SetupOptions> {
+interface Setup extends Required<Omit<SetupOptions, "nodeDir">>, Pick<SetupOptions, "nodeDir"> {
   /** As it is, for what has a word of its own for Ctrl-C. */
   terminal: Terminal;
   /** The same, where a Ctrl-C at a question ends everything and is no mere no. */
@@ -60,11 +63,19 @@ interface Setup extends Required<SetupOptions> {
 }
 
 /** Why Claude Code's adapter could not run, where that is for want of a Node.js. */
-async function whyNoNode(): Promise<string | undefined> {
-  const { node, searched } = findNode(process.env);
+async function whyNoNode({ terminal, nodeDir }: Setup): Promise<string | undefined> {
+  // A version manager's shim is asked for its node, in a group of its own, which hears nothing of a Ctrl-C.
+  const stop = new AbortController();
+  const stopListening = terminal.onInterrupt(() => stop.abort());
+  const { node, searched, advice } = await findNode(process.env, nodeDir, undefined, stop.signal)
+    .catch((error) => {
+      throw stop.signal.aborted ? new Stopped() : error;
+    })
+    .finally(stopListening);
   const get = "Get it from https://nodejs.org, open a new terminal then, and run monad setup again.";
   if (node === null) {
-    return `Claude Code's adapter runs in Node.js 22 or later, and none was found ${searched}. ${get}`;
+    const todo = advice === INSTALL_NODE ? get : `${advice[0]?.toUpperCase()}${advice.slice(1)}, and run monad setup again.`;
+    return `Claude Code's adapter runs in Node.js 22 or later, and none was found ${searched}. ${todo}`;
   }
   const run = Bun.spawn([node, "--version"], { stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
   const version = (await new Response(run.stdout).text()).trim();
@@ -85,9 +96,10 @@ function whatItFetches(): string {
   return `The adapter through which monad speaks with Claude Code is here in version ${displayText(there)}, and this monad needs ${CLAUDE_AGENT_ACP.version}. monad fetches that one and its Claude Code ${from("about")} They take the place of what is there.`;
 }
 
-async function claudeCode({ terminal, say, wants, roots, fetchAdapter }: Setup): Promise<Outcome> {
+async function claudeCode(setup: Setup): Promise<Outcome> {
+  const { terminal, say, wants, roots, fetchAdapter } = setup;
   const isOther = Boolean(process.env[BACKEND_CMD_ENV]?.trim());
-  const noNode = isOther ? undefined : await whyNoNode();
+  const noNode = isOther ? undefined : await whyNoNode(setup);
   if (isOther) {
     say(`${BACKEND_CMD_ENV} names a program in its place, so there is nothing to fetch.`);
   }
@@ -336,7 +348,7 @@ const STEPS: Array<{ name: string; needsMonadd?: true; run: (setup: Setup, handl
   { name: "Your phone", needsMonadd: true, run: phone },
 ];
 
-export async function runSetup(terminal: Terminal, { roots = claudeAgentSearchRoots(), fetchAdapter = () => fetchClaudeAdapter(), probe = probeAddress }: SetupOptions = {}): Promise<number> {
+export async function runSetup(terminal: Terminal, { roots = claudeAgentSearchRoots(), fetchAdapter = () => fetchClaudeAdapter(), probe = probeAddress, nodeDir }: SetupOptions = {}): Promise<number> {
   const { interactive } = terminal;
   const say = (text: string): void => terminal.write(`${text}\n`);
   const asking: Asking = {
@@ -361,7 +373,7 @@ export async function runSetup(terminal: Terminal, { roots = claudeAgentSearchRo
     const typed = await ask(question);
     return typed?.trim() === "" || isYes(typed);
   };
-  const setup: Setup = { terminal, asking, say, ask, wants, roots, fetchAdapter, probe };
+  const setup: Setup = { terminal, asking, say, ask, wants, roots, fetchAdapter, probe, nodeDir };
 
   say(
     interactive
