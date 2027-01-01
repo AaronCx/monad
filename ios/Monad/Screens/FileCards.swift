@@ -13,7 +13,7 @@ struct SentFile: View {
         let name = FileName.shown(file.name)
         Button { large?.wrappedValue = .file(file) } label: {
             // Without a size it would be lower than a finger needs.
-            FileFace(name: name, below: size.map(FileWords.size)).onACard().frame(minHeight: 44).contentShape(.rect)
+            FileFace(name: name, below: size.map(FileWords.size)).insideACard().onACard().frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(ChoiceButton())
         .frame(maxWidth: FileCard.widest, alignment: .trailing)
@@ -74,10 +74,11 @@ struct FileCard: View {
                 Button { if !isAsking { large?.wrappedValue = shown } } label: {
                     VStack(alignment: .leading, spacing: Look.Gap.small) {
                         let face = FileFace(name: name, below: below, symbol: miss.map { photos.sign(for: $0, .file) }, isLoading: !isAsking && text == nil && miss == nil)
-                        if place == .field { AtMost(width: 216) { face } } else { face }
+                        if place == .field { InTwoRows(width: 216) { face } } else { face }
                         if place != .field { HowItBegins(text: text, why: why) }
                     }
-                    .contentShape(.rect)
+                    // A finger finds it up to the edge of the card.
+                    .insideACard(atLeast: place == .field ? 56 : nil, isOpenBelow: place == .start).contentShape(.rect)
                 }
                 .buttonStyle(ChoiceButton())
                 .accessibilityLabel(Text(verbatim: place == .outbox ? FileWords.yours(name, size) : FileWords.chosen(name, size)))
@@ -87,9 +88,10 @@ struct FileCard: View {
                 if place == .start, let chosen {
                     Button { photos.takeOut(chosen) } label: { Text("Remove").font(.subheadline).foregroundStyle(Look.act).frame(minHeight: 44).contentShape(.rect) }
                         .buttonStyle(ChoiceButton()).accessibilityLabel(Text(verbatim: "Remove \(name)")).accessibilityInputLabels(["Remove"])
+                        .padding(.horizontal, Look.Gap.medium)
                 }
             }
-            .onACard(atLeast: place == .field ? 56 : nil, isOpenBelow: place == .start)
+            .onACard()
             .frame(maxWidth: place == .field ? nil : Self.widest, alignment: place == .outbox ? .trailing : .leading)
             .modifier(SaysHowItLooks(look: text != nil ? .drawn : miss.map(PhotoLook.missed) ?? .loading, says: says))
         }
@@ -156,25 +158,38 @@ private struct HowItBegins: View {
     }
 }
 
-/// As wide as what is in it, and no wider than this. In a row that scrolls nothing else says how wide it may get.
-private struct AtMost: Layout {
+/// As wide as what is in it, and no wider than this, as long as the name has room in two rows then. Above the keyboard there is none for a third one, and the
+/// row in which these stand can be moved. So a longer name makes it wider, and is all there.
+private struct InTwoRows: Layout {
     var width: CGFloat
 
-    private var offer: ProposedViewSize { ProposedViewSize(width: width, height: nil) }
+    private func offer(_ face: Subviews.Element) -> ProposedViewSize {
+        // With the name in one row. Each more of them is half as high as that, or a little more.
+        let low = face.sizeThatFits(.unspecified)
+        var width = max(width, low.width / 2)
+        while width < low.width, face.sizeThatFits(ProposedViewSize(width: width, height: nil)).height > low.height * 1.7 { width += 16 }
+        return ProposedViewSize(width: width, height: nil)
+    }
 
-    func sizeThatFits(proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { subviews.first?.sizeThatFits(offer) ?? .zero }
+    func sizeThatFits(proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize { subviews.first.map { $0.sizeThatFits(offer($0)) } ?? .zero }
 
     /// As it was reckoned with. Where the width that it takes is rounded to a hair less, a word would go to another line.
-    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) { subviews.first?.place(at: bounds.origin, proposal: offer) }
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        if let face = subviews.first { face.place(at: bounds.origin, proposal: offer(face)) }
+    }
 }
 
 extension View {
+    fileprivate func onACard() -> some View {
+        background(Look.raised, in: .rect(cornerRadius: Look.smallCorner, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: Look.smallCorner, style: .continuous).strokeBorder(Look.line) }
+    }
     /// `isOpenBelow`: what is tapped at the lower end has room of its own.
-    fileprivate func onACard(atLeast height: CGFloat? = nil, isOpenBelow: Bool = false) -> some View {
+    fileprivate func insideACard(atLeast height: CGFloat? = nil, isOpenBelow: Bool = false) -> some View {
         padding(.horizontal, Look.Gap.medium).padding(.top, Look.Gap.small).padding(.bottom, isOpenBelow ? 0 : Look.Gap.small)
             .frame(minWidth: height.map { _ in 160 }, minHeight: height, alignment: .leading)
-            .background(Look.raised, in: .rect(cornerRadius: Look.smallCorner, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: Look.smallCorner, style: .continuous).strokeBorder(Look.line) }
+            // Where less room is offered the frame would take that, and the words would stand out of it.
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Of a text with the name of a file.
