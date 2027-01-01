@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,6 +96,18 @@ describe.skipIf(process.platform === "win32")("a version manager's shim under th
     expect(await requireNode(env("asdf/shims"), empty)).toEqual({ node: real, nodeFolder: dirname(real) });
     // A node that is no shim is found again by whatever runs below it, as it always was.
     expect(await requireNode(env("installs/22/bin"), empty)).toEqual({ node: real });
+  });
+
+  test("is asked where monad has no folder yet too, and only a folder that cannot be made is a reason of its own", async () => {
+    const real = node("installs/22/bin/node");
+    shim("asdf/shims/node", `exec '${real}' "$@"`);
+    // As at `monad harness login codex` before monadd ever ran.
+    const own = { ...env("asdf/shims"), MONAD_HOME: join(root, "not-there-yet") };
+    expect(await requireNode(own, empty)).toEqual({ node: real, nodeFolder: dirname(real) });
+    expect(statSync(own.MONAD_HOME).mode & 0o777).toBe(0o700);
+    // The version manager has a default version, so nobody is told to set one.
+    writeFileSync(join(root, "a-file"), "");
+    expect(await failure(requireNode({ ...own, MONAD_HOME: join(root, "a-file", "monad") }, empty))).toStartWith("ENOTDIR");
   });
 
   test("another default version counts from the next start on, also while the one before is still there", async () => {

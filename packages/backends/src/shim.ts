@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { isBunForNode, realPath } from "@aaroncx/checks";
 import { monadStateDir } from "@aaroncx/engine";
@@ -46,10 +46,14 @@ function pathIn(said: string): string | undefined {
 
 /** Starts it, reads no more than such an answer can be, and ends it and all that it started. */
 async function ask(shim: string, env: Env, stop: AbortSignal): Promise<string | undefined> {
+  // `monad harness login codex` can be the first thing that somebody does with monad. Where that folder cannot be made, this throws: to say
+  // of the version manager that it has no default version would be wrong.
+  const cwd = monadStateDir(env);
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
   let child: Bun.Subprocess<"ignore", "pipe", "ignore">;
   try {
     child = Bun.spawn([shim, "-p", "process.execPath"], {
-      cwd: monadStateDir(env),
+      cwd,
       env,
       stdin: "ignore",
       stdout: "pipe",
@@ -59,7 +63,7 @@ async function ask(shim: string, env: Env, stop: AbortSignal): Promise<string | 
       detached: process.platform !== "win32",
     });
   } catch {
-    return undefined; // It cannot be started, or monad has no folder yet.
+    return undefined; // It cannot be started.
   }
   const reader = child.stdout.getReader();
   let said = "";

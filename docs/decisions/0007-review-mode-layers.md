@@ -515,7 +515,8 @@ folder named `bin`, with nothing in its name or behind it that says so (inferred
 RULE nodeBehind: it is asked for each start and each look, since another default version has to count from the next one on, as it does with the
 shim itself. It has ten seconds, in which nothing else in monadd waits. What it says last counts, more than 64 KB of it are not an answer, and
 whatever it started ends with it. One that took too long is not asked again for a minute. One that answered at once that it has no version is,
-because a person who just set one would read the old answer otherwise.
+because a person who just set one would read the old answer otherwise. Where monad has no folder of its own yet it is made for the question, as
+at a `monad harness login codex` before monadd ever ran.
 
 A shim also puts the folder of its version on the PATH of what it starts. RULE withNodeFolder: where the node was found behind a shim, monad does
 that, for Claude Code and for Codex's adapter, so that a person's own MCP servers that start with `npx` find the one of that version. Where no
