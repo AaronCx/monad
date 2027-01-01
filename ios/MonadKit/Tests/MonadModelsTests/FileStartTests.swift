@@ -191,6 +191,18 @@ import Testing
         await stage.app.end()
     }
 
+    /// The sheet has what keeps them from going in a line of its own, and the rest below it.
+    @Test func whatDidNotComeIsSaidAsWell() async throws {
+        let stage = try await StartStage(on: StartStage.blind, takesFiles: true), new = stage.new, why = FileWords.why(.noText, "all.zip")
+        await stage.choose(files: .miss("one.png", .isPicture), Self.log, .miss("all.zip", .noText))
+        #expect(new.whyNotThese == "blind cannot see photos. Choose another model, or take the photos out." && new.otherNotice == why && !new.canStart)
+        #expect(new.photoNotice == [new.whyNotThese, why].compactMap(\.self).joined(separator: " "))
+        // At another tap on "Photos" it is the same reason, and it stands there once.
+        new.tray.asksWhy = true
+        #expect(new.otherNotice == why)
+        await stage.app.end()
+    }
+
     /// They are for a message and not for a computer. Whether they can go is judged anew.
     @Test func anotherComputerKeepsThem() async throws {
         let tower = FakeMachine(name: "Tower")
