@@ -225,7 +225,7 @@ to a relay for that by itself: Tailscale answers, so it has to be off first. Of 
 account is known, so none is compared. The app does not resend a failed message.
 
 Archiving takes a session off the list. Where the session asks a person it does nothing else: its agent goes on, an
-open question still waits for an answer, and what you typed and did not send stays on the phone, with its photos. The
+open question still waits for an answer, and what you typed and did not send stays on the phone, with its photos and files. The
 search finds the session again. [Where not everything asks](#when-a-session-does-not-ask) the computer also has it ask again.
 
 Check the conversation before retrying an uncertain send.
@@ -406,11 +406,12 @@ A message that the agent did not get and that is not **Queued** here stays where
 example one that you took back, or one from another device. It is pale, with **The agent did not get this.**, and
 below it stands how its turn ended. As long as no other message came after it and nothing sends it any more, it has
 **Send again**. The phone then asks the computer first what became of it, and it runs once, however often and on
-however many phones you tap. When the chat is too long for its model, **Choose** stands there until another model is
-chosen, because the same one would not take it either. A message with a file that is no photo, from a later app on
-another device, has neither: this app would send it without the file, and it says so. A row that says that a
-message had to wait has **Take back** while that waits, unless the message stands below the conversation, where it
-has its own.
+however many phones you tap. When the chat is too long for its model, **Restore** and **Choose** stand there until another
+model is chosen, because the same one would not take the message either. **Restore** puts it back into the field where
+that is empty, with its photos and files, so that you can send less of it. A message with a file of a kind that this app
+does not know, from a later app on another device, has none of these: this app would send it without the file, and it
+says so. A row that says that a message had to wait has **Take back** while that waits, unless the message stands below
+the conversation, where it has its own.
 
 Messages of one conversation go out one after the other. One that still waits on the phone has not
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
@@ -449,8 +450,9 @@ accepted any more, so a message there comes back and waits for another choice.
 
 ## Photos in a message
 
-Tap the button with the picture where you write, and choose up to five photos. iOS shows your library and gives
-the app only the ones you choose, so the app asks for no permission. They stand above the field until you send.
+Tap the button with the picture where you write, and choose up to five photos. Where the computer takes
+[text files](#text-files-in-a-message) too, it is a paper clip, and **Photos** is in its menu. iOS shows your library and
+gives the app only the ones you choose, so the app asks for no permission. They stand above the field until you send.
 Tap one to see it large or to take it out. A message can also be photos alone, and a new session can start with
 photos too.
 
@@ -484,12 +486,38 @@ so while it is away their places stay empty until it is back. The words are ther
 
 The computer needs `photos-v1`; without it there is no button. The button is pale where the model cannot see
 photos or the computer does not know whether it can, before a model is chosen, before the computer has said what
-it can do, while the server of a local model is off, and with five photos in the field. A tap says which it is.
+it can do, while the server of a local model is off, and with five photos in the field. A tap says which it is. The paper
+clip is pale only with five photos and files in the field, and **Photos** in its menu says the rest.
 When you change the model, the photos stay and **Send** waits until you choose another model or take them out. A
 chat that keeps its model cannot get another one, so there the app tells you to start a new session for photos.
 When the model is changed while the photos are on their way, to one that cannot see them, to one of which that is
 not known, or to one that somebody else gets, the message stays on the phone and says so. It stays there too when
 no answer came to your change of the model, and **Again** sends it. Mixed sessions have no photos.
+
+## Text files in a message
+
+Where the computer has `files-v1`, the button where you write is a paper clip with two entries, **Photos** and **Files**.
+**Files** opens the browser of iOS, and the app sees only what you choose there. A log, code or a table goes as text in
+UTF-8, and a text in another encoding is turned into that. Of a PDF the app takes the text and sends it as a text file, so
+pictures and layout stay behind. It is all the text in the PDF, also what its pages do not show, such as white letters on
+white. A picture goes as a photo. Anything else cannot go, and neither can a PDF that needs a password, does not allow
+its text to be copied or has more than 100 MB. The app says which it is.
+
+The files stand above the field beside the photos. Tap one to read exactly what is sent, or to take it out. A message has
+room for five photos and files, and for 256 KB of words and text files together. Of a longer file the app offers the
+beginning or the end, of a longer PDF the beginning, and the name then says that it is a part. On the screen of a file in
+the field **Keep a part** makes one of 2 KB or more shorter. The app also asks before it loads a file of more than 20 MB
+that is not on this phone yet, and whether the pages of a PDF with little text or none should go as photos. What it could
+not read, or had to guess, stands below the field for as long as the file does.
+
+Every model reads files, also one that sees no photos. Mixed sessions have none. On the way a file is what a photo is: it
+goes to the computer before its message, the phone keeps it until the computer has that message, and what you take back
+has it again. What stays at the computer, and for how long, is the same too.
+
+Where a message in a conversation needs your fingerprint, the card of each file has to have been on screen there, with its
+name, its size and how it begins, and one of the cards, or the photos, at that moment. Not all of the text: what you
+sign is the file that a tap on its card shows. A new session is signed on its sheet. The same cards stand on it, but the
+app does not check that you scrolled to each.
 
 ## Who says yes
 
@@ -685,7 +713,8 @@ same computer has a different device identity, so pairing anew costs access to t
   - `Pairing`: from the code to the record of the computer, as a value that knows no network and no view.
   - `Transcript`: from log events to the rows of a conversation, the window a screen holds, the feed of
     one open session. `MixedTranscript` reads pages into memory and resumes from the latest event.
-  - `Store` keeps ordinary transcripts, drafts, the outbox and the photos of messages that were not sent in SQLite.
+  - `Store` keeps ordinary transcripts, drafts, the outbox and the photos and files of messages that were not sent in
+    SQLite.
   - `Render`: Markdown that grows, line diffs, colours for code, and text that shows what it hides.
   - `Fake` supplies signed in-memory computer fixtures for Debug builds.
 - `MonadKit/Sources/MonadModels` holds screen state and actions without SwiftUI.
@@ -728,11 +757,13 @@ screen gallery, and with `-only 2` those pictures whose names begin with "2".
 `-gallery 112-asking-keyboard` a conversation in which Claude decides. `-gallery 138-who-from-the-list` opens a new session
 on a computer that allows the phone both choices of [who says yes](#who-says-yes).
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
-`-handsIn 3` has the button for [photos](#photos-in-a-message) add three drawn ones, without the picker of iOS. With
-`-demo YES` the conversation **Read the whiteboard** has two already, and with `-signs YES` as well each message there is
-signed, and in the long one of `-long YES` too. With `-losesPhoto YES` the next photo for **Studio** does not get through, so
-its message waits with **Again**. The picker itself has a test that runs only with `TEST_RUNNER_MONAD_PICKER=1` in front of
-`make uitest`.
+`-handsIn 3` has **Photos** in the menu of the paper clip add three [drawn ones](#photos-in-a-message), without the picker of
+iOS, and `-handsInFiles log,report` has **Files** there add a made-up build log and the text of a
+[PDF](#text-files-in-a-message). `Monad/Gallery/DemoFiles.swift` has the names of the others. With `-demo YES` the
+conversation **Read the whiteboard** has photos and a file already, and with `-signs YES` as well each message there is
+signed, and in the long one of `-long YES` too. With `-onlyPhotos YES` **Studio** takes no text files. With `-losesPhoto YES`
+the next photo for **Studio** does not get through, so its message waits with **Again**. The picker of iOS and its browser
+have a test each that runs only with `TEST_RUNNER_MONAD_PICKER=1` in front of `make uitest`.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
 the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
@@ -743,9 +774,10 @@ decides, one of `packages/protocol/src/ways-examples.json`, how a computer says 
 relay, and the certificate that it has there, one of `packages/protocol/src/pairing-examples.json`, codes, wrong
 ones, and a whole pairing at home, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
 questions and the log of a command with Codex, one of `packages/protocol/src/opencode-examples.json`, the same with
-opencode, one of `packages/protocol/src/photos-examples.json`, messages with photos and what the computer answers to
-them, two conversations as claude-agent-acp 0.117.1 sent them, and the permission cards that monadd makes for
-each tool, with neutral names and paths.
+opencode, one each of `packages/protocol/src/photos-examples.json` and `packages/protocol/src/files-examples.json`,
+messages with photos and with text files and what the computer answers to them, two conversations as
+claude-agent-acp 0.117.1 sent them, and the permission cards that monadd makes for each tool, with neutral names
+and paths.
 
 ## Security and design rules
 
@@ -793,12 +825,17 @@ each tool, with neutral names and paths.
   A compact strip opens the question on its own screen when space is tight.
 - The app has no access to the photo library. iOS shows it, and gives the app copies of what the person chose. The app
   removes each once its smaller copy is made.
-- A signed message counts for its photos too, by the hash of each. The app shows the very bytes that it signs, not
+- The app reads a file where it lies, and gives the access back once it has its bytes. The text that it will send stays on
+  the phone until the computer has the message, or until you take the file out. Of a file in UTF-8 that is the file
+  itself, or the part of it that you kept.
+- A signed message counts for its photos and files too, by the hash of each. The app shows the very bytes that it signs, not
   cut. For a message in a conversation it asks for the finger only once each of its photos was drawn and at least half
   of it on screen, on that screen of the conversation, and while at least half of their place is on screen. A spinner or
-  a sign in the place of a photo does not count, and what one screen showed does not count for another. For a start the
-  sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind the page that says
-  who gets the chat.
+  a sign in the place of a photo does not count, and what one screen showed does not count for another. Of a text file
+  it is the card that counts, with the whole name, the size and the first lines, because a file can have thousands of them
+  and nobody would read those at a finger. A tap on the card shows all of it. Of the cards one has to be on screen at that
+  moment, since five of them can be higher than the screen. For a start the sheet in which they were chosen has to be open,
+  and photos and cards can be scrolled away there or behind the page that says who gets the chat.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
 - The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended
