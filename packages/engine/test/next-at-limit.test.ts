@@ -14,6 +14,7 @@ import {
   COMPANY_MARK,
   LimitReachedError,
   type NextAis,
+  NoRoomError,
   type SessionBackend,
   SessionManager,
   type SessionManagerOptions,
@@ -1279,10 +1280,17 @@ describe("monad's own loop, which reads the log and not the message", () => {
   test("gets the message as it is, and finds the record in the log before and after the chat is its own", async () => {
     const { id, turn, ...s } = await working({ list: [LOOP], ...mark });
     const read: string[][] = [];
-    s.vendors.native = { sending: (hooks) => void read.push(prompts(hooks)) };
+    const isNext: unknown[] = [];
+    s.vendors.native = {
+      sending: (hooks) => {
+        read.push(prompts(hooks));
+        isNext.push(hooks.isNext?.());
+      },
+    };
     turn.says(SAID);
     const second = await s.nextTurn(() => turn.end(atLimit()));
     read.push(prompts(second.hooks));
+    isNext.push(second.hooks.isNext?.());
     second.says("Mended.");
     second.end();
     await s.isOver(id);
@@ -1294,6 +1302,7 @@ describe("monad's own loop, which reads the log and not the message", () => {
 
     const third = await s.say(id, "And now?");
     expect([textsOf(third), read[2], s.starts.length]).toEqual([["And now?"], [record, "Mend it.", "And now?"], 2]);
+    expect(isNext).toEqual([true, false, false]);
   });
 
   test("writes nothing where its look at the server failed: the one behind it goes on, and the chat says what the look found", async () => {
@@ -1365,6 +1374,29 @@ describe("monad's own loop, which reads the log and not the message", () => {
     (await s.nextTurn(() => turn.end(atLimit()))).end();
     await s.isOver(id);
     expect(s.log(id).slice(2)).toEqual([`line: ${CLAUDE_AT_LIMIT} qwen3:8b in monad has no room for this chat, so Codex goes on here with your message.`, "end of codex-acp: end_turn"]);
+  });
+
+  test("leaves it to that one also where the server says so, which is after the chat is its own", async () => {
+    const { id, turn, ...s } = await working({ list: [LOOP, CODEX], ...mark });
+    const refused = () => s.turns.at(-1)?.end(new NoRoomError("This chat no longer fits this model. Choose a model with more room."));
+    s.vendors.native = { sent: refused };
+    turn.end(atLimit());
+    await until(() => s.turns.length === 3, "the one behind it");
+    const third = s.turns[2] as Turn;
+    third.end();
+    await s.isOver(id);
+    expect(s.log(id).slice(2)).toEqual([
+      `line: ${CLAUDE_AT_LIMIT} qwen3:8b in monad goes on here with your message.`,
+      "line: qwen3:8b in monad has no room for this chat, so Codex goes on here with your message.",
+      "end of codex-acp: end_turn",
+    ]);
+    expect([heard(third), wordsOf(third)]).toEqual([["Claude: I look."], ["Mend it."]]);
+
+    // In a chat of its own that is an error like every other, and nobody goes on.
+    const own = await s.session(LOOP);
+    s.send(own, "Mend it.");
+    await until(() => s.log(own).length === 2, "the end of the turn");
+    expect([s.log(own), s.has(own)]).toEqual([["person: Mend it.", `error of ${LOOP.backend}: This chat no longer fits this model. Choose a model with more room.`], LOOP.backend]);
   });
 
   test("says of the same look in a chat of its own what it always said, and the message counts as sent", async () => {

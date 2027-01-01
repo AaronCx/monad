@@ -31,6 +31,9 @@ export function momentOf(iso: string, now = new Date()): string {
 export const atItsLimit = (until: string | undefined): string =>
   until === undefined ? "is at its limit and did not say until when" : `is at its limit until ${momentOf(until)}`;
 
+/** Why an AI does not go on, where its model is too small for what it would have to read. */
+export const hasNoRoom = (name: string): string => `${name} has no room for this chat`;
+
 /**
  * The chat's line for a person: who goes on with their message. `limit` is absent where the one before was at none, and `passed` says why
  * each before this one in the list could not.

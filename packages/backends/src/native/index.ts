@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { attachmentGone, attachmentLink, type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
+import { attachmentGone, attachmentLink, type BackendHooks, BackendSetupError, monadStateDir, NoRoomError, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionMode, type SessionRecord, USAGE_PARTIAL_META_KEY } from "@aaroncx/protocol";
 import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
@@ -18,6 +18,7 @@ import {
   buildNativeModel,
   configuredKeys,
   isOwnAddress,
+  isTooLong,
   loadProvidersConfig,
   type NativeModel,
   nativeProviderFetch,
@@ -372,7 +373,7 @@ export class NativeBackend implements SessionBackend {
       } else {
         this.message = { ask, out: false };
       }
-      const turn = new Turn(this.agent);
+      const turn = new Turn(this.agent, this.hooks.isNext?.());
       this.turn = turn;
       const run = turn.run(this.hooks.replayLog());
       this.running = run.catch(() => {});
@@ -395,7 +396,8 @@ export class NativeBackend implements SessionBackend {
       };
       return response;
     } catch (error) {
-      throw new Error(this.agent.errorText(error));
+      const isUnread = this.turn?.inFirstStep && this.message?.out === false && isTooLong(error); // No model has the message.
+      throw new (isUnread ? NoRoomError : Error)(this.agent.errorText(error));
     } finally {
       this.turn = undefined;
       this.message = undefined;

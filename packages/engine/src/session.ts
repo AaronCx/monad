@@ -106,6 +106,7 @@ import {
   callsWithoutEnd,
   clauseOf,
   goesOn,
+  hasNoRoom,
   hasPicture,
   named,
   nobodyCould,
@@ -217,6 +218,13 @@ export class BackendSetupError extends Error {
     this.name = "BackendSetupError";
   }
 }
+
+/**
+ * The chat is too long for the model of monad's own loop, and that has none of it: the loop saw so before it sent anything, or the server
+ * refused the first request. In a chat of the loop's own that is an error like every other. Where it goes on for another AI at a limit, the
+ * next one of the list may have more room.
+ */
+export class NoRoomError extends Error {}
 
 /**
  * The account of a vendor has reached a limit, as of a session or a week: thrown by a backend in place of the vendor's own error.
@@ -568,6 +576,12 @@ export interface BackendHooks {
    * or a dropped backend.
    */
   replayLog(): EventRecord[];
+  /**
+   * Whether the session is still that of another AI, which is at its limit: this backend gets it with the message of the running turn, or
+   * leaves both to the next one of the list. For monad's own loop, which looks at the length of the chat before it sends anything. Optional,
+   * and "no" where it is absent.
+   */
+  isNext?(): boolean;
   /**
    * The same prompts with the turn_ended, error and options_changed events between them: what became of each message, and on which
    * model. Where others had the session too, only of the AI that this backend is started for: no other message is in its conversation.
@@ -2526,7 +2540,7 @@ export class SessionManager {
           }
           const answered = await answer;
           if (next?.state === "starts" && answered.stopReason === "max_tokens") {
-            throw new BackendSetupError(`the chat is too long for ${runsOn.backend}`, `${next.entry.name} has no room for this chat`);
+            throw new NoRoomError(`the chat is too long for ${runsOn.backend}`);
           }
           response = answered;
         } catch (error) {
@@ -2685,9 +2699,10 @@ export class SessionManager {
         ends: new AbortController(),
         lateAt: 0,
       };
-    } else if (before && error instanceof BackendSetupError) {
+    } else if (before && (error instanceof BackendSetupError || error instanceof NoRoomError)) {
       const from = named(runsOn, this.store.next.list());
-      before.failed.set(aiOf(runsOn.backend, runsOn.model), clauseOf(from.name, "did not get the message", loggedMessage(id, error)));
+      const why = error instanceof NoRoomError ? hasNoRoom(from.name) : clauseOf(from.name, "did not get the message", loggedMessage(id, error));
+      before.failed.set(aiOf(runsOn.backend, runsOn.model), why);
       session.takeover = { ...before, from: { from }, isAtNoLimit: true, ends: new AbortController() };
     } else {
       return undefined;
@@ -4295,6 +4310,7 @@ export class SessionManager {
           }
           leftMode(reportedModeId);
         },
+        isNext: () => next?.state === "starts",
         replayLog: () => logForLoop(this.soFar(session, this.store.replay(id)), this.readerOf(id, record.backend)),
         replayTurns: () => {
           const events = ownPart(this.soFar(session, this.store.replayKinds(id, [...PROMPTS_AND_ENDS, "options_changed"])), aiOf(record.backend, record.model));
@@ -4447,6 +4463,9 @@ function whyNotNext(id: SessionId, { ai, backend, name }: NextAi, error: unknown
   }
   if (error instanceof LimitReachedError) {
     return `${name} ${atItsLimit(error.until)}`;
+  }
+  if (error instanceof NoRoomError) {
+    return hasNoRoom(name);
   }
   const hasWords = error instanceof RequestError || parseBackendId(backend)?.kind === "native";
   if (error instanceof BackendSetupError || (hasStarted && hasWords)) {

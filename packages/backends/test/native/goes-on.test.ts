@@ -129,6 +129,7 @@ async function withClaude(ports: Parameters<typeof on>[1], turns: Turn[], list: 
 const text = (words: string): ContentBlock => ({ type: "text", text: words });
 const LIMIT = "Claude is at its limit and did not say until when.";
 const GOES_ON = `notice: ${LIMIT} Qwen goes on here with your message.`;
+const NO_ROOM = `notice: ${LIMIT} Qwen has no room for this chat, so Codex goes on here with your message.`;
 
 /** The record before the message in the first words that the server got, and the message. */
 function split(content: string) {
@@ -246,8 +247,56 @@ describe("a chat that another AI had until its limit", () => {
     const run = await withClaude({ ollama: server.port }, [ends(...LONG), stops(saysIt("I mend it."))], [LOOP, CODEX]);
     await run.prompt("Why does it fail?");
     await run.prompt(ASKED);
-    expect(run.told()).toEqual([`notice: ${LIMIT} Qwen has no room for this chat, so Codex goes on here with your message.`]);
+    expect(run.told()).toEqual([NO_ROOM]);
     expect([server.chats(), run.has(), run.heard.at(-1)]).toEqual([[], "codex-acp", `codex-acp: ${ASKED}`]);
+  });
+
+  /** An Ollama whose model has the room that people often give a llama.cpp or an LM Studio. */
+  const small = (charsPerToken: number) => ollama({ models: { "qwen3:8b": { context: 16_384, capabilities: ["completion", "tools"] } }, charsPerToken });
+
+  test("leaves it to that one too where the chat fits only if it is as light as prose, which nobody has counted yet", async () => {
+    const server = small(2.5);
+    const run = await withClaude({ ollama: server.port }, [ends(...LONG), stops(saysIt("I mend it."))], [LOOP, CODEX]);
+    await run.prompt("Why does it fail?");
+    await run.prompt(ASKED);
+    expect(run.told()).toEqual([NO_ROOM]);
+    expect([server.chats(), run.has(), run.heard.at(-1)]).toEqual([[], "codex-acp", `codex-acp: ${ASKED}`]);
+  });
+
+  test("goes on in as small a model where the chat is short enough", async () => {
+    const server = small(2.5);
+    const run = await withClaude({ ollama: server.port }, [ends(...LONG.slice(0, 2)), stops(saysIt("I mend it."))], [LOOP, CODEX]);
+    readme(run);
+    await run.prompt("Why does it fail?");
+    for (const words of [ASKED, "read it again"]) {
+      expect(await run.prompt(words)).toMatchObject({ stopReason: "end_turn" });
+    }
+    expect([run.told(), run.has(), server.chats().length]).toEqual([[GOES_ON], QWEN, 4]);
+  });
+
+  test("has that care for no chat that nobody passed on, and for none that is its own by now", async () => {
+    const server = small(4);
+    const long = "The cache is old and it says so. ".repeat(900);
+    const run = await on(QWEN, { ollama: server.port }, { next: NEXT });
+    await run.prompt(long);
+    expect([server.chats().length, run.log().at(-1)?.kind]).toEqual([1, "turn_ended"]);
+
+    const passed = await withClaude({ ollama: server.port }, [stops(saysIt("I mend it."))]);
+    server.state.chat = () => Response.json({ error: "not now" }, { status: 400 }); // So nobody has counted anything after it either.
+    expect(await failed(passed.prompt("Mend it."))).toBe("not now");
+    server.state.chat = undefined;
+    expect(await passed.prompt(long)).toMatchObject({ stopReason: "end_turn" });
+  });
+
+  /** So dense that only the server knows it: a token for nearly each character. */
+  const DENSE = `Mend it: ${"7".repeat(15_000)}`;
+
+  test("leaves it to that one where the server refuses the first request for its length, since no model has the message then", async () => {
+    const server = small(1);
+    const run = await withClaude({ ollama: server.port }, [stops(saysIt("I mend it."))], [LOOP, CODEX]);
+    expect(await run.prompt(DENSE)).toMatchObject({ stopReason: "end_turn" });
+    expect(run.told()).toEqual([GOES_ON, "notice: Qwen has no room for this chat, so Codex goes on here with your message."]);
+    expect([server.chats().length, run.has(), run.heard.at(-1)]).toEqual([1, "codex-acp", `codex-acp: ${DENSE}`]);
   });
 });
 
