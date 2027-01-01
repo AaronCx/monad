@@ -697,12 +697,12 @@ describe("a chat in which nobody takes over", () => {
 });
 
 /** Where a takeover can be as something else comes: what the vendors and the look at the next one wait for. */
-const MOMENTS: Record<string, (s: Monad, wait: () => Promise<void>) => void> = {
+const MOMENTS: Record<string, (s: Monad, wait: () => Promise<void>, first?: string) => void> = {
   "the next one is looked at": (s, wait) => {
     s.world.looking = wait;
   },
-  "the first one ends": (s, wait) => {
-    s.vendors["claude-acp"] = { closing: wait };
+  "the first one ends": (s, wait, first = "claude-acp") => {
+    s.vendors[first] = { closing: wait };
   },
   "the next one starts": (s, wait) => {
     s.vendors["codex-acp"] = { starting: wait };
@@ -718,7 +718,7 @@ describe("before the next one has the message, while", () => {
       const s = await working(options);
       const held = gate();
       holdAt(s, held.wait);
-      s.turn.says("I mend.");
+      s.turn.says(SAID); // As Claude Code does it.
       s.turn.end(atLimit());
       await held.reached;
       return { ...s, go: held.go, free: () => {
@@ -729,7 +729,7 @@ describe("before the next one has the message, while", () => {
         held.go();
       } };
     };
-    const SO_FAR = [...BEGUN, "says: I mend."];
+    const SO_FAR = [...BEGUN, `says: ${SAID}`];
     /** The next message goes to Claude, in its own conversation, and Codex never had one. */
     const isClaudes = async (s: Monad, id: string) => {
       const turn = await s.say(id, "Go on.");
@@ -749,6 +749,31 @@ describe("before the next one has the message, while", () => {
       expect(s.log(id)).toEqual(log);
       s.manager.withdraw(id, s.manager.queue(id).prompts[0]?.promptId as string);
       await isClaudes(s as Monad, id);
+    });
+
+    test(`${moment}, a Stop says of the limit what the chat does not have yet, since opencode writes no sentence about it`, async () => {
+      const ENDED = "end of opencode-acp: cancelled";
+      for (const [says, act, ending] of [
+        [undefined, "cancel", [`notice: opencode ${atItsLimit(UNTIL)}.`, ENDED]],
+        [SAID, "cancel", [ENDED]],
+        [undefined, "close", [ENDED, "closed"]],
+      ] as const) {
+        const s = monad({ list: [CODEX] });
+        const id = await s.session(OPENCODE);
+        const turn = await s.ask(id, "Mend it.");
+        const held = gate();
+        holdAt(s, held.wait, "opencode-acp");
+        if (says) {
+          turn.says(says);
+        }
+        turn.end(atLimit());
+        await held.reached;
+        const acted = s.manager[act](id);
+        await until(() => s.log(id).includes(ENDED), "the end of the turn");
+        held.go();
+        await acted;
+        expect(s.log(id).slice(says ? 2 : 1)).toEqual([...ending]);
+      }
     });
 
     test(`${moment}, a close is the last word, and no program is left`, async () => {

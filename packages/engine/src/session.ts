@@ -2525,6 +2525,7 @@ export class SessionManager {
           clearInterval(looks);
           const goesOn = this.next && (await this.nextFor(session, error, runsOn, params.prompt, next, kept));
           if (goesOn === "stopped") {
+            this.tellLimit(session);
             given = undefined;
             response = { stopReason: "cancelled" };
             continue;
@@ -2691,6 +2692,18 @@ export class SessionManager {
       takeover.lateAt = Date.now() + this.nextStartMs;
       takeover.next = { entry, agentSessionId: had?.agentSessionId, behind: had?.behind ?? 0, held: [], state: "starts", taken: Promise.withResolvers() };
       return runOptions(entry);
+    }
+  }
+
+  /**
+   * Says of the limit what the chat does not have yet, where a turn is stopped before anybody went on: its end names none. Claude Code and
+   * Codex write a sentence about it there and opencode does not. Nothing in a session that was closed, which has had its last word.
+   */
+  private tellLimit(session: LiveSession): void {
+    const { id, takeover } = session;
+    const isClosed = this.closedSince(session) || this.mustGet(id).status === "closed";
+    if (takeover && !takeover.isAtNoLimit && takeover.from.said === undefined && !isClosed) {
+      this.appendAndPublish(id, "error", { message: `${takeover.limit.says}.`, notice: true } satisfies ErrorPayload);
     }
   }
 
