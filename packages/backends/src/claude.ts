@@ -776,7 +776,7 @@ export interface PinnedPackage {
   bin: string;
 }
 
-const CLAUDE_AGENT_ACP: PinnedPackage = {
+export const CLAUDE_AGENT_ACP: PinnedPackage = {
   name: CLAUDE_AGENT_ACP_PACKAGE,
   version: CLAUDE_AGENT_ACP_VERSION,
   bin: "claude-agent-acp",
