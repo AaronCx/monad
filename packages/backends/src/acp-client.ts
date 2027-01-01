@@ -502,10 +502,6 @@ export class AcpClientBackend implements SessionBackend {
     return this.exited.signal.aborted;
   }
 
-  get pid(): number {
-    return this.proc.pid;
-  }
-
   /** The vendor's initialize response, verbatim. */
   get initializeResponse(): InitializeResponse {
     return this.init;
