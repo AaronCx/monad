@@ -302,6 +302,25 @@ describe("a server that does not get the chat", () => {
     expect([requests.filter(({ path }) => path === "/v1/chat/completions"), run.has()]).toEqual([[], "codex-acp"]);
   });
 
+  /** For this one the SDK asks twice more, and waits six seconds for that. */
+  test("says why too where it is gone between the look and the first request", async () => {
+    const lm = lmStudio();
+    const { requests } = lm;
+    const push = requests.push.bind(requests);
+    requests.push = (...asked) => {
+      const has = push(...asked);
+      const at = requests.findIndex(({ path }) => path === "/api/v1/chat");
+      if (at !== -1 && requests.slice(at).filter(({ path }) => path === "/api/v1/models").length === 2) {
+        lm.stop();
+      }
+      return has;
+    };
+    const run = await withClaude({ "lm-studio": lm.port }, [stops(saysIt("I mend it."))], [entry(LM, "Qwen"), CODEX]);
+    expect(await run.prompt("Mend it.")).toMatchObject({ stopReason: "end_turn" });
+    expect(run.told()).toEqual([`notice: ${LIMIT} Qwen did not take the message (lm-studio does not answer), so Codex goes on here with your message.`]);
+    expect([lm.chats(), run.has()]).toEqual([[], "codex-acp"]);
+  });
+
   test("leaves the chat with the one before at a Stop while the loop still looks", async () => {
     const server = ollama();
     server.state.silent = ["/api/version"];

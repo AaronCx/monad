@@ -1317,6 +1317,17 @@ describe("monad's own loop, which reads the log and not the message", () => {
     expect([heard(second), s.closed, s.store.next.ofSession(id).map(({ ai }) => ai)]).toEqual([["Claude: I look."], ["claude-acp", "native"], [CLAUDE.ai, OPENCODE.ai]]);
   });
 
+  test("says why too where it failed before it asked for the message, as every error of its is for a person", async () => {
+    const { id, turn, ...s } = await working({ list: [LOOP, CODEX], ...mark });
+    s.vendors.native = { sending: () => Promise.reject(new Error("lm-studio does not answer. It may be off or asleep.")) };
+    (await s.nextTurn(() => turn.end(atLimit()))).end();
+    await s.isOver(id);
+    expect(s.log(id).slice(2)).toEqual([
+      `line: ${CLAUDE_AT_LIMIT} qwen3:8b in monad did not take the message (lm-studio does not answer), so Codex goes on here with your message.`,
+      "end of codex-acp: end_turn",
+    ]);
+  });
+
   test("leaves the chat with the first one where nobody is behind it, whose next message is that one's", async () => {
     const { id, turn, ...s } = await working({ list: [LOOP], ...mark });
     s.vendors.native = {
