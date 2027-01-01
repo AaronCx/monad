@@ -686,8 +686,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   works the server from before is in it under `before`, until `uninstall` (`relay-note.ts`).
 - `monad relay install` without a server (`relay-order.ts`, decision record 0023, "A server without ssh") leads through the order of one, and
   `--paste` prints the start script for it (`relay-paste.ts`): `relay-server.sh` again, packed, with its word `start`. What both ways have in
-  common is in `relay-reach.ts`, which has monadd call the relay and sees that it has its line. `relay.json` then has no server, and until the
-  relay answered the address that was ordered (`relay-note.ts`).
+  common is in `relay-reach.ts`: what becomes of the relays that monadd calls now, in words for before the yes, and then to have monadd call the
+  new one and see that it has its line. `relay.json` then has no server, and until the relay answered the address that was ordered, under `ordered`
+  and beside the relays that are there. Both entries for a relay, the present one and `before`, can be of either kind (`relay-note.ts`).
 - `monad project add <folder> [--name <text>] [--area]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
   folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
   their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.
