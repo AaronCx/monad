@@ -22,7 +22,9 @@ public enum FileName {
             }
         }
         if seen.last == " " { seen.removeLast() }
-        return seen.isEmpty ? "File.txt" : made("", String(seen).precomposedStringWithCanonicalMapping, "")
+        let name = seen.isEmpty ? "File.txt" : made("", String(seen).precomposedStringWithCanonicalMapping, "")
+        // Only the app calls one a part, or a part of this one would go out under the name of the whole. So it begins with a small letter.
+        return isPart(name) ? name.prefix(1).lowercased() + name.dropFirst() : name
     }
 
     /// Of the text that was read out of a PDF.

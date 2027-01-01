@@ -436,4 +436,16 @@ import Testing
         await field.tray.add(files: ["a.log", "one.jpg", "nowhere.log"].map { FileLoad(PickedFile(folder.appending(path: $0))) })
         #expect(field.names == ["a.log", "Photo 1.jpg"] && field.sizes == [1, nil] && field.tray.notice == FileWords.why(.notRead, "nowhere.log"))
     }
+
+    /// Nothing is cut in silence, whatever somebody called the whole file.
+    @Test func aPartOfOneThatIsCalledAPart() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "part-\(UUID().uuidString)"), field = FileField(), words = Data((1000..<2000).map { "\($0)\n" }.joined().utf8)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try words.write(to: folder.appending(path: "Part of speech.txt"))
+        await field.tray.add(files: [FileLoad(PickedFile(folder.appending(path: "Part of speech.txt")))])
+        #expect(field.names == ["part of speech.txt"] && field.sizes == [5000])
+        field.keep(.last, of: try #require(field.tray.items.first).id, FileText(try #require(TextFile(words))))
+        #expect(field.names == ["Last part of part of speech.txt"] && field.sizes == [2045])
+    }
 }
