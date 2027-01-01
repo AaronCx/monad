@@ -93,7 +93,7 @@ With that it runs from the start of the computer on, without a sign-in. That is 
 What monad switched on stands in the unit, and `uninstall` takes that back too. Where it was on before, it stays.
 
 **Without a systemd** it says so and changes nothing: in a container, in WSL where `/etc/wsl.conf` does not ask for one, and after `su` or over an SSH that opens no
-session, where it gives the command that helps. By hand monadd starts everywhere.
+session, where it gives the command that helps. By hand monadd starts everywhere. `uninstall` takes the unit and its link away itself there, and says that systemd can still know it.
 
 ## What it changes for a session
 

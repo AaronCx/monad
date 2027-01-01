@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, release } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ask, jobEnv, type Job, NEXT_SIGN_IN, NOT_THIS_ONE, notFromFile, type Said, type Starter } from "./starter.ts";
 import { type Asking, isYes } from "./terminal.ts";
 
@@ -14,6 +14,8 @@ export const SYSTEMD_PROGRAMS_ENV = "MONAD_SYSTEMD_PROGRAMS";
 export const UNIT = "monadd.service";
 
 const unitPath = () => join(homedir(), ".config", "systemd", "user", UNIT);
+/** What `systemctl enable` makes of WantedBy, and by which systemd starts the unit at a sign-in. */
+const wantedPath = () => join(dirname(unitPath()), "default.target.wants", UNIT);
 /** The first line of each of monad's: a file without it is somebody else's. */
 const MADE_BY = "# Made by monad daemon install, which writes it anew each time. monad daemon uninstall takes it away.";
 const LINGERS_BY_MONAD = "# monad also ran loginctl enable-linger for this account. monad daemon uninstall takes that back too.";
@@ -179,14 +181,21 @@ export const systemd: Starter = {
   async remove() {
     const isToEnd = hasLingersByMonad();
     await systemctl("disable", UNIT);
+    if (isOwnPath(wantedPath())) {
+      rmSync(wantedPath()); // It cannot do that where no systemd answers for the account.
+    }
     rmSync(unitPath(), { force: true });
-    await systemctl("daemon-reload");
+    const reload = await systemctl("daemon-reload");
     await systemctl("reset-failed", UNIT);
+    const left = reload.ok
+      ? []
+      : [`systemd did not answer here (${reload.says}), so it can still know the service, until it starts again for your account. In a terminal where it answers this ends that at once: systemctl --user daemon-reload`];
     if (!isToEnd) {
-      return [];
+      return left;
     }
     const { ok, says } = await run("loginctl", "--no-ask-password", "disable-linger");
     return [
+      ...left,
       ok
         ? "Linux keeps the programs of your account no longer while nobody is signed in, which monad had switched on. If something else here needs it: loginctl enable-linger"
         : `That Linux keeps the programs of your account while nobody is signed in, which monad had switched on, is still so (${says}). This ends it: sudo loginctl disable-linger "$(id -un)"`,

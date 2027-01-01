@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pidAlive } from "../src/daemon.ts";
 import { unitText } from "../src/systemd.ts";
@@ -17,6 +17,8 @@ const STOPPED = "monadd stopped, until you sign in to this computer again or a m
 
 let account: MadeUpAccount;
 const unit = () => join(account.home, ".config", "systemd", "user", "monadd.service");
+/** Whether the link is there by which systemd starts it at a sign-in, also one that leads nowhere. */
+const isEnabled = () => lstatSync(join(dirname(unit()), "default.target.wants", "monadd.service"), { throwIfNoEntry: false }) !== undefined;
 const monad = (args: string[], more?: Record<string, string>) => account.monad(args, more);
 const asked = () => account.get("calls")?.trimEnd().split("\n") ?? [];
 const runs = () => pidAlive(Number(account.get("pid") ?? 2 ** 30));
@@ -54,7 +56,7 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with system
       `Environment="MONAD_APP_MIXED=1"`,
       `Environment="MONAD_HOME=${join(account.home, ".monad")}"`,
     ]);
-    expect(account.get("enabled")).toBe("");
+    expect(isEnabled()).toBe(true);
     expect(account.log()).toContain(`listening on http://127.0.0.1:${port}`);
     expect((await monad(["daemon", "status"])).out).toMatch(/^starts by itself: yes, while you are signed in to this computer\nmonadd 0\.1\.0 /);
     account.set("linger");
@@ -64,7 +66,7 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with system
   test("leaves it stopped when somebody stops it, and the next command has systemd start it again", async () => {
     await monad(["daemon", "install"]);
     expect((await monad(["daemon", "stop"])).out).toBe(STOPPED);
-    expect([runs(), account.get("enabled")]).toEqual([false, ""]);
+    expect([runs(), isEnabled()]).toEqual([false, true]);
     expect((await monad(["daemon", "status"])).out).toBe("starts by itself: from the next sign-in on\nmonadd is not running\n");
     expect((await monad(["daemon", "stop"])).out).toBe("monadd is not running\n");
     expect((await monad(["daemon", "start"], { MONAD_APP_MIXED: "1" })).out).toBe(
@@ -112,14 +114,36 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with system
     await monad(["daemon", "install"]);
     const pid = account.served()?.pid as number;
     expect((await monad(["daemon", "uninstall"])).out).toBe("monadd stopped, and does not start by itself any more. monad daemon start starts it.\n");
-    expect([existsSync(unit()), existsSync(dirname(unit())), account.get("enabled"), account.get("unit"), pidAlive(pid)]).toEqual([false, true, undefined, undefined, false]);
+    expect([existsSync(unit()), existsSync(dirname(unit())), isEnabled(), account.get("unit"), pidAlive(pid)]).toEqual([false, true, false, undefined, false]);
     expect((await monad(["daemon", "uninstall"])).out).toBe("monadd does not start by itself\n");
     expect((await monad(["daemon", "status"])).out).toBe("starts by itself: no (monad daemon install)\nmonadd is not running\n");
     // Also where only the file is gone.
     await monad(["daemon", "install"]);
     rmSync(unit());
     expect((await monad(["daemon", "uninstall"])).out).toStartWith("monadd stopped, and does not start by itself any more.");
-    expect([account.get("enabled"), account.get("unit"), runs()]).toEqual([undefined, undefined, false]);
+    expect([isEnabled(), account.get("unit"), runs()]).toEqual([false, undefined, false]);
+  });
+
+  test("takes it back also where systemd does not answer, and says what systemd does not know yet", async () => {
+    await monad(["daemon", "install"]);
+    account.set("no-bus");
+    const { code, err, out } = await monad(["daemon", "uninstall"]);
+    expect({ code, err, out }).toEqual({
+      code: 0,
+      err: "",
+      out: "monadd stopped, and does not start by itself any more. monad daemon start starts it.\nsystemd did not answer here (Failed to connect to bus: No medium found), so it can still know the service, until it starts again for your account. In a terminal where it answers this ends that at once: systemctl --user daemon-reload\n",
+    });
+    expect([existsSync(unit()), isEnabled(), runs()]).toEqual([false, false, false]);
+  });
+
+  test("a link of somebody else's with that name stays", async () => {
+    await monad(["daemon", "install"]);
+    account.set("no-bus");
+    const link = join(dirname(unit()), "default.target.wants", "monadd.service");
+    rmSync(link);
+    symlinkSync("/usr/lib/systemd/user/monadd.service", link);
+    expect((await monad(["daemon", "uninstall"])).code).toBe(0);
+    expect([existsSync(unit()), isEnabled()]).toEqual([false, true]);
   });
 
   test("leaves a service alone that somebody else made with that name", async () => {
@@ -151,7 +175,7 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with system
     account.set("refuses");
     const first = await monad(["daemon", "install"]);
     expect(first).toMatchObject({ code: 1, err: "monad: systemd did not take monadd (Failed to start monadd.service: made up). monadd runs now, and does not start by itself.\n" });
-    expect([existsSync(unit()), account.get("enabled"), pidAlive(account.served()?.pid as number)]).toEqual([false, undefined, true]);
+    expect([existsSync(unit()), isEnabled(), pidAlive(account.served()?.pid as number)]).toEqual([false, false, true]);
     rmSync(join(account.system, "refuses"));
     await monad(["daemon", "install"]);
     const before = readFileSync(unit(), "utf8");

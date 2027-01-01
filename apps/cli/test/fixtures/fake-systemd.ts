@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 /**
  * A stand-in for systemctl and loginctl, run as `<bun> fake-systemd.ts --state <dir> systemctl|loginctl <their args>` (MONAD_SYSTEMD_PROGRAMS
@@ -89,6 +89,9 @@ if (has("offline") || has("no-bus")) {
 const [command, name] = args.slice(1);
 const home = process.env.HOME as string;
 const file = join(home, ".config", "systemd", "user", "monadd.service");
+/** What says that it starts at a sign-in is a link, which stays where nobody takes it away. */
+const wanted = join(dirname(file), "default.target.wants", "monadd.service");
+const isEnabled = lstatSync(wanted, { throwIfNoEntry: false }) !== undefined;
 const pid = Number(read("pid") ?? 0);
 const runs = pid > 0 && alive(pid);
 switch (command) {
@@ -104,17 +107,20 @@ switch (command) {
     break;
   case "show": {
     const from = read("elsewhere") ?? (has("unit") ? file : "");
-    console.log(`LoadState=${from ? "loaded" : "not-found"}\nFragmentPath=${from}\nUnitFileState=${has("enabled") ? "enabled" : from ? "disabled" : ""}\nActiveState=${runs ? "active" : "inactive"}\nMainPID=${runs ? pid : 0}`);
+    console.log(`LoadState=${from ? "loaded" : "not-found"}\nFragmentPath=${from}\nUnitFileState=${isEnabled ? "enabled" : from ? "disabled" : ""}\nActiveState=${runs ? "active" : "inactive"}\nMainPID=${runs ? pid : 0}`);
     break;
   }
   case "enable":
     if (name !== file || !existsSync(file)) {
       end(1, `Failed to enable unit: Unit file ${name} does not exist.`);
     }
-    writeFileSync(at("enabled"), "");
+    if (!isEnabled) {
+      mkdirSync(dirname(wanted), { recursive: true });
+      symlinkSync(file, wanted);
+    }
     break;
   case "disable":
-    rmSync(at("enabled"), { force: true });
+    rmSync(wanted, { force: true });
     break;
   case "start": {
     if (has("refuses") || !has("unit")) {
