@@ -104,8 +104,8 @@ public enum PairingWords {
         case .unreachable: "No answer from \(host). Is it awake, and is Tailscale on here and there? \(goesOn)"
         case .notAtHome(let miss, let hasTailnet): notAtHome(miss, hasTailnet, in: state, host)
         case .noMonadd:
-            "\(host) is on, but monadd does not answer there. \(goesOn) If you ended \"monad device pair\" there, run it again and scan the new "
-                + "code."
+            "\(host) is on, but monadd does not answer there. \(goesOn)"
+                + (isSent(state) ? "" : " If you ended \"monad device pair\" there, run it again and scan the new code.")
         case .notThrough: "That did not get through, because the connection is too slow. \(goesOn)"
         case .stranger: "Something else answers at \(host). \(goesOn)"
         case .tooManyRequests: "\(host) got too many requests from this phone. It is asked again in a minute."
@@ -133,12 +133,7 @@ public enum PairingWords {
     /// A person who has no Tailscale is not told to switch it on. iOS does not say what the person answered, so its no is only said after a look.
     private static func notAtHome(_ miss: HomeMiss, _ hasTailnet: Bool, in state: PairingFlow.State, _ host: String) -> String {
         var inTheWay = "A guest network or the computer's firewall can be in the way"
-        // Once the approval went out, a code that is gone there can mean that the computer has this phone. A new one would leave a second entry in its list.
-        if case .finishing = state {
-            inTheWay += "."
-        } else {
-            inTheWay += ", and the computer's screen names addresses that are not in the code. If the code is gone there, make a new one."
-        }
+        inTheWay += isSent(state) ? "." : ", and the computer's screen names addresses that are not in the code. If the code is gone there, make a new one."
         let either = "Join the network that the computer is in, or switch Tailscale on here and there."
         return switch (miss, hasTailnet) {
         case (.silent, false): "No answer from \(host). This phone has to be in the same network as the computer. \(inTheWay) \(goesOn)"
@@ -152,6 +147,11 @@ public enum PairingWords {
         case (.noNetwork, true): "No answer came through Tailscale, and this phone is in no home network now. \(either) \(goesOn)"
         case (.broke, _): "\(host) was here a moment ago, and then no answer came from it. \(goesOn)"
         }
+    }
+
+    /// Once the approval went out, a code that is gone there can mean that the computer has this phone. A new one would leave a second entry in its list.
+    private static func isSent(_ state: PairingFlow.State) -> Bool {
+        if case .finishing = state { true } else { false }
     }
 
     private static func notSaved(_ state: PairingFlow.State, _ host: String) -> String {
