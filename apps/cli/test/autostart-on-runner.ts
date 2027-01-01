@@ -96,7 +96,10 @@ const powershell = async (script: string): Promise<string> => {
 };
 
 async function onWindows(): Promise<void> {
-  const sid = (await run(["whoami", "/user", "/fo", "csv", "/nh"])).out.match(/S-1-[\d-]+/)?.[0] as string;
+  // Git brings a whoami of its own, which comes first in some shells and knows nothing of this.
+  const { out: account } = await run([join(process.env.SystemRoot ?? "C:\\Windows", "System32", "whoami.exe"), "/user", "/fo", "csv", "/nh"]);
+  const sid = account.match(/S-1-[\d-]+/)?.[0] as string;
+  check("this account has a number", sid !== undefined, true);
   const name = `monadd-${sid}`;
   const schtasks = async (...args: string[]) => await run(["schtasks", ...args]);
   const xml = async () => (await schtasks("/query", "/tn", name, "/xml")).out;
