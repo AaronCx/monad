@@ -520,7 +520,7 @@ try {
       // The part with a server is loaded only for its own words: a relay by itself needs none of it.
       process.exit(
         /^(?:install|status|allow|uninstall|help)$/.test(rest[0] ?? "") || rest.includes("--help") || rest.includes("-h")
-          ? await (await import("./relay-install.ts")).cmdRelayServer(rest)
+          ? await (await import("./relay-command.ts")).cmdRelayServer(rest)
           : await cmdRelay(rest),
       );
       break;

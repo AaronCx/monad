@@ -8,7 +8,8 @@ import { type DaemonInfo, relayName, type RelayStanding } from "@aaroncx/protoco
 import { bootDaemon, ownPort, type TestDaemon } from "../../daemon/test/helpers.ts";
 import { daemonPairingControl, type PairingControl } from "../src/app-control.ts";
 import { askRelay, isPublic, placeText } from "../src/relay-ask.ts";
-import { installRelay, parseRelayServerFlags, uninstallRelay } from "../src/relay-install.ts";
+import { parseRelayServerFlags } from "../src/relay-command.ts";
+import { installRelay, uninstallRelay } from "../src/relay-install.ts";
 import type { RelayDeps } from "../src/relay-reach.ts";
 import { createRelay } from "../src/relay.ts";
 import { serverScript } from "../src/relay-server.ts";
