@@ -1,0 +1,273 @@
+import { resolve } from "node:path";
+import { type OpencodeReceiver, opencodeProviderName } from "@aaroncx/backends";
+import { aiOf, COMPANY_MARK, isPicked, modelProvider, type NextAi, type Projects, type Receiver, type RunOptions, type SessionStore } from "@aaroncx/engine";
+import { type BackendState, type NextControlResponse, type NextEntry, type NextOffer, parseBackendId, type SessionRecord } from "@aaroncx/protocol";
+import { type Computer, type Harnesses, inOwnLoop, type ListedHarness } from "./harnesses.ts";
+
+/**
+ * What stands behind the list of the AIs that go on where another one reached its limit (SessionStore.next): which chats it is for, who
+ * gets a chat on each of them as the computer is set up now, and whether one could go on with it at this moment. And the list as the
+ * computer and a phone read it.
+ */
+
+/** What the engine asks before another AI goes on with a chat. `ai` is what that one runs on, as an entry of the list has it. */
+export interface NextAis {
+  /** Whether the list is for this chat at all. */
+  allows(record: SessionRecord): boolean;
+  /** The mark and the sentence as they are now, to hold against those that the person agreed to. Undefined where nobody would get it. */
+  receiverOf(ai: RunOptions): Receiver | undefined;
+  /** What goes into "..., so qwen3:8b goes on" of one that is passed over: "is not signed in". Undefined where it can go on. */
+  whyNotNow(ai: RunOptions, message: { hasPicture: boolean }): Promise<string | undefined>;
+  /** The text without the keys of monad's own models. */
+  clean(text: string): string;
+}
+
+export interface NextListOptions {
+  store: SessionStore;
+  projects: Pick<Projects, "writable">;
+  /** Asked each time: monadd has its harnesses only after the manager, which needs this. */
+  harnesses: () => Pick<Harnesses, "look" | "lookBefore" | "seen">;
+  /** Who gets a chat on a model of monad's own loop, or in Claude Code on one (harnesses.ts). */
+  receiverOf: (backend: string) => Receiver | undefined;
+  /** The same for the models of opencode (OpencodeLooks.receivers). */
+  opencode: () => OpencodeReceiver[] | undefined;
+  /** Where the requests of Claude Code go, if not to Anthropic's own address (otherAddress of the backends). */
+  otherAddress: () => string | undefined;
+  /** keysOut of the backends. */
+  clean: (text: string) => string;
+  computer: () => Computer;
+  /** The file with the list, for the command line of this computer. */
+  dbPath: string;
+}
+
+/** Who gets a chat with a program of a company's own. Nobody can see from outside whether an account there has a plan or a key. */
+const onPlan = (company: string, plan: string): Receiver => ({
+  mark: COMPANY_MARK,
+  ask: `${company} gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. It counts toward your ${plan} plan. With an API key, or with paid extra usage, you pay by use.`,
+});
+const ON_PLAN = new Map([
+  ["claude-acp", onPlan("Anthropic", "Claude")],
+  ["codex-acp", onPlan("OpenAI", "ChatGPT")],
+]);
+const OPENCODE = "opencode-acp";
+
+/** How a vendor's program stands, in a few words. */
+const VENDOR_WORDS: Record<BackendState, string | undefined> = {
+  ready: undefined,
+  not_signed_in: "is not signed in",
+  not_installed: "is not set up here",
+  unreachable: "does not start",
+  unknown: "does not answer",
+};
+/** The same of a model of monad's own, or of Claude Code on one. Where nobody knows how its server stands, it is tried. */
+const OWN_WORDS: Record<BackendState, string | undefined> = {
+  ready: undefined,
+  not_signed_in: "is not signed in",
+  not_installed: "cannot be used now",
+  unreachable: "does not answer",
+  unknown: undefined,
+};
+
+/** Why one cannot go on, and where the list of harnesses has a longer sentence for it, that. */
+interface Obstacle {
+  why: string;
+  hint?: string;
+}
+
+/** What is known at one moment, read once for everything that is said of it. */
+interface Known {
+  /** Empty for whoever asks only who gets a chat. */
+  harnesses: ListedHarness[];
+  list: NextAi[];
+  /** The models of opencode by their names. Undefined before the first look at it has ended. */
+  opencode: Map<string, OpencodeReceiver> | undefined;
+  /** Somebody else answers in Claude's place. Nobody knows who that is, so nobody can agree to it. */
+  isClaudeElsewhere: boolean;
+}
+
+/**
+ * What counts as used of monad's own models (HarnessesOptions.used): what the chats run on, and who is on the list. So each of these
+ * keeps its entry, with the reason, while its server is away.
+ */
+export function inUse(store: SessionStore): ReturnType<SessionStore["providersInUse"]> {
+  const { backends, providers } = store.providersInUse();
+  const onList = store.next.list().map(({ backend }) => inOwnLoop(backend));
+  return { backends: [...new Set([...backends, ...onList.filter((backend) => backend.startsWith("native:"))])], providers };
+}
+
+export class NextList implements NextAis {
+  /** The engine hands it on alone, so it needs nothing of this object. */
+  readonly clean: NextAis["clean"];
+
+  constructor(private readonly options: NextListOptions) {
+    this.clean = options.clean;
+  }
+
+  /**
+   * A chat of a person in a folder that the computer registered, in a copy of one, or in none. Not in a folder that was only picked on a
+   * phone, no review and no fix, nothing that belongs to a pull request, and no part of another session: a stranger's words can be in
+   * those, or somebody waits there for what this very AI says.
+   */
+  allows(record: SessionRecord): boolean {
+    const { store, projects } = this.options;
+    const isOwn = record.mode === "interactive" && record.pr === undefined && record.parentId === undefined;
+    return isOwn && !isPicked(store.writing.origin(record.id)?.kind) && projects.writable(record).writable;
+  }
+
+  /**
+   * Of opencode it is known once a look at it has ended, and until then this is what the person agreed to. So ask `whyNotNow` too, which
+   * looks first and then holds the mark against that of the list.
+   */
+  receiverOf(ai: RunOptions): Receiver | undefined {
+    return this.receiver(ai, this.known([]));
+  }
+
+  async whyNotNow(ai: RunOptions, { hasPicture }: { hasPicture: boolean }): Promise<string | undefined> {
+    const { computer } = this.options;
+    const harnesses = this.options.harnesses();
+    if (!(await harnesses.lookBefore(ai.backend))) {
+      return "does not answer";
+    }
+    const known = this.known(harnesses.seen(computer()));
+    const obstacle = this.obstacle(ai, known);
+    return obstacle || !hasPicture || this.seesPictures(ai, known) ? obstacle?.why : "cannot see the picture";
+  }
+
+  // ------------------------------------------------------------ the list, to read
+
+  /** The list and who can be on it. With `look` after a new look at everything: somebody can have signed in just now. */
+  async read({ look }: { look: boolean }): Promise<NextControlResponse> {
+    const { computer, dbPath } = this.options;
+    const harnesses = this.options.harnesses();
+    if (look) {
+      await harnesses.look(computer());
+    }
+    const known = this.known(harnesses.seen(computer()));
+    return { entries: known.list.map((agreed) => this.entry(agreed, known)), offers: this.offers(known), database: resolve(dbPath) };
+  }
+
+  /** These of the list stay, in this order. False where one is not on it or is named twice, and then nothing changed. */
+  keep(ids: string[]): boolean {
+    return this.options.store.next.keep(ids);
+  }
+
+  /** One of the list, or that could be, and how it stands. */
+  private entry(ai: RunOptions & { name: string; ask: string }, known: Known): NextEntry {
+    const { backend, model, effort, name, ask } = ai;
+    const obstacle = this.obstacle(ai, known);
+    const { paid = false, here = false }: { paid?: boolean; here?: boolean } = (backend === OPENCODE ? known.opencode?.get(model ?? "") : saidOf(backend, known)?.provider) ?? {};
+    return {
+      id: aiOf(backend, model),
+      backend,
+      ...(model === undefined ? {} : { model }),
+      ...(effort === undefined ? {} : { effort }),
+      name,
+      ask,
+      paid,
+      here,
+      ready: obstacle === undefined,
+      ...(obstacle && { hint: obstacle.hint ?? `${name} ${obstacle.why}.` }),
+    };
+  }
+
+  /** Everybody who can be put on the list now, in the order of the list of harnesses. */
+  private offers(known: Known): NextOffer[] {
+    const all = known.harnesses.flatMap(({ id: backend, name, models, provider }): Array<RunOptions & { name: string }> => {
+      if (backend === OPENCODE) {
+        return [...(known.opencode?.keys() ?? [])].map((model) => ({ backend, model, name }));
+      }
+      // An entry of monad's own loop without a model only says what is wrong.
+      return ON_PLAN.has(backend) || (models && provider) ? [{ backend, name }] : [];
+    });
+    return all.flatMap((ai) => {
+      const receiver = this.receiver(ai, known);
+      const agreed = agreedTo(ai, known);
+      const listed = agreed !== undefined && agreed.mark === receiver?.mark && agreed.ask === receiver.ask;
+      return receiver ? [{ ...this.entry({ ...ai, ask: receiver.ask }, known), mark: receiver.mark, listed }] : [];
+    });
+  }
+
+  // ------------------------------------------------------------ one of them
+
+  private known(harnesses: ListedHarness[]): Known {
+    const { store, opencode, otherAddress } = this.options;
+    const models = opencode();
+    return {
+      harnesses,
+      list: store.next.list(),
+      opencode: models && new Map(models.map((model) => [model.id, model])),
+      isClaudeElsewhere: otherAddress() !== undefined,
+    };
+  }
+
+  private receiver(ai: RunOptions, known: Known): Receiver | undefined {
+    const { backend, model } = ai;
+    if (backend === OPENCODE) {
+      const found = known.opencode ? known.opencode.get(model ?? "") : agreedTo(ai, known);
+      return found && { mark: found.mark, ask: found.ask };
+    }
+    if (backend === "claude-acp" && known.isClaudeElsewhere) {
+      return undefined;
+    }
+    return ON_PLAN.get(backend) ?? this.options.receiverOf(backend);
+  }
+
+  private obstacle(ai: RunOptions, known: Known): Obstacle | undefined {
+    const { backend } = ai;
+    if (backend === "claude-acp" && known.isClaudeElsewhere) {
+      return { why: "talks to another address than Anthropic's" };
+    }
+    const stands = backend === OPENCODE || ON_PLAN.has(backend) ? ofVendor(ai, known) : ofOwn(backend, known);
+    const agreed = agreedTo(ai, known);
+    return stands ?? (agreed === undefined || agreed.mark === this.receiver(ai, known)?.mark ? undefined : { why: "is set up in another way than you agreed to" });
+  }
+
+  /** Where nobody knows it, the model would get a sentence in the picture's place, which is no answer to a message with one. */
+  private seesPictures({ backend, model }: RunOptions, known: Known): boolean {
+    return (backend === OPENCODE ? known.opencode?.get(model ?? "") : inList(backend, known))?.seesPictures === true;
+  }
+}
+
+const inList = (backend: string, { harnesses }: Known) => harnesses.find(({ id }) => id === backend);
+
+/**
+ * What the list of harnesses says of a model of monad's own, or of Claude Code on one. Of such a model that is away only monad's loop has
+ * an entry, and where that has none either, its provider can have one, which says why.
+ */
+function saidOf(backend: string, known: Known): ListedHarness | undefined {
+  const spec = parseBackendId(backend);
+  return inList(backend, known) ?? inList(inOwnLoop(backend), known) ?? (spec && "provider" in spec ? inList(`native:${spec.provider}`, known) : undefined);
+}
+
+/** What the list has for this one, with this very model. */
+const agreedTo = ({ backend, model }: RunOptions, { list }: Known) => list.find((each) => each.backend === backend && each.model === model);
+
+/** What is in the way of a vendor's program. */
+function ofVendor({ backend, model = "" }: RunOptions, known: Known): Obstacle | undefined {
+  const { state, hint } = inList(backend, known) ?? { state: "not_installed" as const };
+  // Claude Code can have an answer although it did not say whether it is signed in, and a session begins with it all the same.
+  const why = backend === "claude-acp" && state === "unknown" ? undefined : VENDOR_WORDS[state];
+  if (why !== undefined) {
+    return { why, ...(hint === undefined ? {} : { hint }) };
+  }
+  if (backend !== OPENCODE || known.opencode?.has(model)) {
+    return undefined;
+  }
+  const provider = modelProvider(model);
+  const isSignedIn = [...(known.opencode?.keys() ?? [])].some((id) => modelProvider(id) === provider);
+  return { why: isSignedIn ? "does not have the model that you chose" : `is not signed in with ${opencodeProviderName(provider)}` };
+}
+
+/** What is in the way of a model of monad's own loop, or of Claude Code on one. */
+function ofOwn(backend: string, known: Known): Obstacle | undefined {
+  const said = saidOf(backend, known) ?? inList("native", known); // The last one is of settings that nobody can read.
+  if (!said) {
+    return { why: "is not there any more" };
+  }
+  if (said.state === "ready" && said.id !== backend) {
+    return { why: "does not run in Claude Code now" };
+  }
+  const { state, hint } = said;
+  const why = OWN_WORDS[state] ?? (state === "unknown" && hint !== undefined ? "is not ready yet" : undefined);
+  return why === undefined ? undefined : { why, ...(hint === undefined ? {} : { hint }) };
+}

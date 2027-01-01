@@ -354,6 +354,11 @@ export class Harnesses {
     return this.listed(this.native((server) => server.now()), computer);
   }
 
+  /** The same, and no look begins for whoever asks next: for somebody who has just looked. */
+  seen(computer: Computer): ListedHarness[] {
+    return this.listed(this.native((server) => server.seen), computer, (kept) => kept.seen);
+  }
+
   /**
    * The list for the computer's own person, after a new look at everything: Codex and opencode are always in it, with the reason, and
    * without their models and what a list of them says.
@@ -418,6 +423,31 @@ export class Harnesses {
   }
 
   /**
+   * Waits for a look that begins now at what a session on this backend needs, whatever that is, and says whether it ended in time. It is
+   * for one that is to go on with a chat: whoever is not there shall not be tried, and no list waits for this, so a server may take
+   * longer. A company is not asked, since only a request with a key could do that.
+   */
+  async lookBefore(backend: string): Promise<boolean> {
+    if (backend === "claude-acp") {
+      return await atMost(GATED_LOOK_FOR_MS, this.claude.anew());
+    }
+    if (isGatedKind(backend)) {
+      await this.lookFor(backend); // What it says of one that hangs is in the list then.
+      return true;
+    }
+    const name = providerName(backend);
+    const looks: Promise<unknown>[] = [];
+    const native = this.native((server, { id }) => {
+      if (id === name) {
+        looks.push(server.anew());
+      }
+      return server.seen;
+    });
+    const knockedAt = this.serversOf(native).get(native.providers?.find(({ id }) => id === name)?.baseURL ?? "");
+    return await atMost(SERVER_LOOK_BEFORE_MS, Promise.all([...looks, knockedAt?.anew()]));
+  }
+
+  /**
    * What Claude Code is told of this local model, after a look at its server that begins now. Throws where it cannot run on it, with why:
    * between the list and a start, or between two messages, a server can be off or have loaded its model with less.
    */
@@ -472,11 +502,12 @@ export class Harnesses {
     await Promise.all([this.claude.idle(), ...GATED_KINDS.map((kind) => this.gated[kind].idle())]);
   }
 
-  private listed(native: NativeSetup, computer: Computer): ListedHarness[] {
-    const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, kept.now() ?? UNKNOWN]));
+  /** `of` gives what is known of one, and can begin a look for whoever asks next. */
+  private listed(native: NativeSetup, computer: Computer, of: <T>(kept: Kept<T>) => T | undefined = (kept) => kept.now()): ListedHarness[] {
+    const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, of(kept) ?? UNKNOWN]));
     const here = GATED_KINDS.filter((kind) => this.options.gated[kind].isHere);
-    const gated = Object.fromEntries(here.map((kind) => [kind, this.gated[kind].now() ?? GATED[kind].unknown]));
-    return harnessList(this.claude.now() ?? UNKNOWN, native, computer, (server) => lookAt(server, seen), gated);
+    const gated = Object.fromEntries(here.map((kind) => [kind, of(this.gated[kind]) ?? GATED[kind].unknown]));
+    return harnessList(of(this.claude) ?? UNKNOWN, native, computer, (server) => lookAt(server, seen), gated);
   }
 
   /** What there is for monad's own loop, with what `seen` gives of each server that is asked. Any other is forgotten. */
@@ -531,6 +562,8 @@ const CATCH_UP_MS = 500;
 /** For a port where nobody was the last time. A server that was started there a moment ago answers in less. */
 const STRANGER_MS = 100;
 const LOOK_FOR_MS = 2000;
+/** More than a look at a server takes until it gives up (lookAtServer), so that one that hangs is known as that. */
+const SERVER_LOOK_BEFORE_MS = 6000;
 /** A start of a session takes some seconds too, and a look at Codex or opencode three at most, but where it hangs. */
 const GATED_LOOK_FOR_MS = 20_000;
 /** Whether it was done by then. */
