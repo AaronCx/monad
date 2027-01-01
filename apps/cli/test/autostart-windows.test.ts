@@ -221,6 +221,33 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with Window
     expect((await monad(["daemon", "status"])).out).toStartWith("starts by itself: yes\n");
   });
 
+  describe("after a restart, when monadd.json is left over and another program has its number", () => {
+    let other: ReturnType<typeof Bun.spawn>;
+    beforeEach(async () => {
+      await monad(["daemon", "install"]);
+      await account.crash();
+      await waitFor(() => !pidAlive(first()), "the end of what Windows started");
+      other = Bun.spawn(["/bin/sleep", "600"]);
+      writeFileSync(join(account.home, ".monad", "monadd.json"), JSON.stringify({ ...account.served(), pid: other.pid }));
+    });
+    afterEach(async () => {
+      other.kill();
+      await other.exited;
+    });
+
+    test("that program is not taken for the monadd that Windows starts", async () => {
+      expect(await monad(["daemon", "start"])).toMatchObject({ code: 0, err: "" });
+      expect([pidAlive(first()), account.served()?.pid === other.pid, pidAlive(other.pid)]).toEqual([true, false, true]);
+    });
+
+    test("nor where Windows starts nothing, so the command starts one", async () => {
+      account.set("signed-out");
+      const { code, err, out } = await monad(["daemon", "start"]);
+      expect({ code, err, out }).toEqual({ code: 0, err: "", out: `monadd started (pid ${account.served()?.pid}, port ${account.served()?.port})\n` });
+      expect([account.served()?.pid === other.pid, pidAlive(other.pid)]).toEqual([false, true]);
+    });
+  });
+
   test("starts a monadd in a folder with any name", async () => {
     await account.remove();
     account = new MadeUpAccount("MONAD_WINDOWS_PROGRAMS", "fake-windows.ts", `my "best" & 'other' <programs> 100% $HOME ü 中 😀`);

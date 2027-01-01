@@ -167,20 +167,33 @@ async function names(): Promise<string[]> {
   return [...new Set([saved()?.task, sid && taskName(sid)])].filter((name): name is string => Boolean(name));
 }
 
+/** What the last monadd wrote of itself, where it is still there. */
+function lastInfo(): string | undefined {
+  try {
+    return readFileSync(daemonInfoPath(), "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Has Windows run the task, and says whether a monadd came up. Windows says yes also where it starts nothing, as when nobody is
  * signed in at the screen, or when the program of the last time is not quite gone. So it is asked more than once: of a task that
- * runs it starts no second one.
+ * runs it starts no second one. `before` is lastInfo() of before: after a restart the file can be left over, and its number be that of
+ * another program.
  */
-async function runTask(name: string): Promise<boolean> {
+async function runTask(name: string, before: string | undefined): Promise<boolean> {
   for (let tries = 0; tries < START_TRIES; tries += 1) {
     if (!(await run("schtasks", "/run", "/tn", name)).ok) {
       return false;
     }
     for (const start = performance.now(); performance.now() - start < START_TRY_MS; await Bun.sleep(100)) {
+      const info = lastInfo();
       try {
-        process.kill(JSON.parse(readFileSync(daemonInfoPath(), "utf8")).pid, 0);
-        return true;
+        if (info !== undefined && info !== before) {
+          process.kill(JSON.parse(info).pid, 0);
+          return true;
+        }
       } catch {} // Not yet.
     }
   }
@@ -270,8 +283,9 @@ export const windowsTask: Starter = {
     return listed.ok ? listed : { ok: false, says: `${made.says}, and the list of what starts at a sign-in: ${listed.says}` };
   },
   async start() {
+    const before = lastInfo(); // First of all: a monadd that comes up from now on is as good, whoever started it.
     const task = await switchOn();
-    return task !== undefined && (await runTask(task));
+    return task !== undefined && (await runTask(task, before));
   },
   async allow() {
     await switchOn();
