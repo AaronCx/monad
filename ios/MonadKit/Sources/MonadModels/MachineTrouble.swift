@@ -30,7 +30,7 @@ public struct MachineTrouble: Equatable, Sendable {
             symbol = "moon.zzz"
             canOpenSettings = way.isRefused
             // Nobody else can tell this phone then that the router gave it a new address, or that it took its last phone off and closed the door.
-            canPairAgain = way.isHomeOnly && way.isSilent
+            canPairAgain = !way.hasTailnet && way.isSilent
             // Nothing is wrong with it.
             if way.isAwayFromHome { (title, line, symbol) = ("\(name) can be reached only at home", "Can be reached only at home", "house") }
         case .busy: (title, text, line) = ("\(name) did not answer in time", Words.isItBusy, "Did not answer in time")

@@ -209,6 +209,8 @@ import Testing
                 #expect(words == (failure.isOutOfReach ? "Studio cannot be reached. \(text)" : Words.of(failure, Self.name)), "\(failure)")
                 // Beside "Try again", where the sentence speaks of it.
                 #expect(trouble.canOpenSettings == (failure.isOutOfReach && way.isRefused) && trouble.canTryAgain == before.canTryAgain, "\(failure)")
+                // Silence at home says nothing there: in Tailscale the computer can still say itself that it took this phone off its list.
+                #expect(trouble.canPairAgain == before.canPairAgain, "\(failure)")
             }
         }
     }
@@ -227,7 +229,7 @@ import Testing
                     [trouble.title, trouble.line, trouble.symbol]
                         == (isHouse ? ["Studio can be reached only at home", "Can be reached only at home", "house"] : [before.title, before.line, before.symbol]),
                     "\(failure), \(way)")
-                let isLost = isOut && way.hasHome && !way.hasRelay && way.isSilent
+                let isLost = isOut && way.isSilent
                 #expect(trouble.canPairAgain == (before.canPairAgain || isLost) && trouble.canTryAgain == before.canTryAgain, "\(failure), \(way)")
                 #expect(trouble.canOpenSettings == (isOut && way.isRefused), "\(failure), \(way)")
                 if isOut { #expect(!trouble.text.contains("Tailscale on"), "\(way)") } else { #expect(trouble.text == before.text, "\(failure), \(way)") }
