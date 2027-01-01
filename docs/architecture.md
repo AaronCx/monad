@@ -467,7 +467,7 @@ Replay reads the status and its events in one SQLite snapshot.
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open, a minute longer when one ended without
-a device, and while a device is paired, and has thirty-two standard routes under `/app/v1` (the two requests of a pairing,
+a device, while a device is paired, and a minute longer when the computer removed the last one, and has thirty-two standard routes under `/app/v1` (the two requests of a pairing,
 a nonce, the machine, the machine stream, remove itself, since milestone 3a the sessions, their marks, a session's log
 in pages or as a stream, and the search, since milestone 3b the registered folders and those of an area, a start, a
 message, the queue, the model and effort, another provider, who says yes, cancel and close, since milestone 4 the open questions and

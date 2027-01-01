@@ -56,7 +56,8 @@ A stream has a sign of life every 15 seconds.
 
 ### When it is open
 
-`"home": true` in `app.json` switches it on. It is open only while the app listener is (a phone is paired, or pairs), and shut with it. Switching it off cuts what came through it at once,
+`"home": true` in `app.json` switches it on. It is open only while the app listener is (a phone is paired, or pairs), and shut with it. Behind the last phone that the computer removed both stay for one more minute
+(record 0014, "The door"): a phone that is paired only here would otherwise never hear that it was removed. In that minute `monad device list` says that the door is open, because it is, and one that was shut does not open. Switching it off cuts what came through it at once,
 and leaves the connections over Tailscale alone. A port that is taken is logged once and tried again every 30 seconds, and the rest goes on.
 An `app.json` that cannot be read now changes nothing here and is read again as often: without the machine's id in it nobody gets in anyway.
 
@@ -122,7 +123,7 @@ On Bun 1.3.14, macOS:
 - `apps/daemon/test/direct-door.test.ts`: the listener by itself, with a server behind it that counts. The certificate, the addresses as a table, strangers of seven kinds and none of them behind the door, TLS 1.2, silence, long heads, a
   flood, a database that cannot answer, 32 MiB both ways, a slow reader, an answer behind which the server closes, many connections with one id, each end, quiet connections, a door that closes, and the times that hold where nobody names others.
 - `apps/daemon/test/app-home.test.ts`: both ways into one app door with the test phone. A request, a yes, the streams and the failures counted once over both; the filters; every route and none of the master's; when the door is open and where it
-  listens; what a phone is told when the network changes; what a port that is taken leaves behind; and what a revocation and switching off cut.
+  listens; what a phone is told when the network changes; what a port that is taken leaves behind; what a revocation and switching off cut; and the minute behind the last phone, in which nothing opens that was shut.
 - `apps/daemon/test/app-door.test.ts` switches it at a real monadd, and `apps/cli/test/device-home.test.ts` runs the commands against one.
 - **On Windows an agent kept the port.** Bun marks a listener there as something that programs inherit (1.3.14, measured on 2026-12-30 for `node:net`, `node:tls`, `node:http` and `Bun.serve`). An agent
   that had started while the door was open held port 7333 when it was switched off: who connected then heard nothing, and to open it again failed with a port in use, until that agent ended.
@@ -206,7 +207,8 @@ monadd keeps one line to the relay (`apps/daemon/src/app/relay-line.ts`) while t
   request to the same process waited for 13 seconds, a relay that cut each connection took every port that the system had for that, and one that sent empty lines without end stopped the process for as long as it went on.
 - **One that left while something still waited for it is cut here at once.** Bun 1.3.14 says that it ended and sends no more to it, but it never says that the connection is over, and its time limit does not come any more
   (measured on macOS and Linux). Without the cut each large answer that a phone broke off took one of the 64 places until monadd started again, more than 50 of 70 on each of the two. The relay joins its connections in the same way.
-- An `app.json` that cannot be read leaves the line as it is. When the last phone goes, it ends behind that phone's last answer.
+- An `app.json` that cannot be read leaves the line as it is. When the last phone removes itself, it ends behind that phone's last answer. When the computer removed it, it ends a minute later, as the door does, so that a phone that is
+  away hears it too. A pairing that is open by then keeps the app listener and not the line.
 
 **Switching it on.** `"relay": "<host>:<port>"` in `app.json`, absent by default. The host is a name, an IPv4 address or an IPv6 address in brackets, and the port has to be named. `PUT /v1/app/ways` on the master listener takes
 `{"relay":"relay.example.net:7334"}` or `{"relay":null}`, one way at a time, and waits up to five seconds for the first try, so that its answer can say how it went. `relay` in the answer has the address, the computer's
