@@ -58,6 +58,8 @@ const ON_PLAN = new Map([
   ["codex-acp", onPlan("OpenAI", "ChatGPT")],
 ]);
 const OPENCODE = "opencode-acp";
+/** Whether it is a program of a vendor's, and no model of monad's own. */
+const isVendor = (backend: string) => backend === OPENCODE || ON_PLAN.has(backend);
 
 /** How a vendor's program stands, in a few words. */
 const VENDOR_WORDS: Record<BackendState, string | undefined> = {
@@ -67,13 +69,13 @@ const VENDOR_WORDS: Record<BackendState, string | undefined> = {
   unreachable: "does not start",
   unknown: "does not answer",
 };
-/** The same of a model of monad's own, or of Claude Code on one. Where nobody knows how its server stands, it is tried. */
+/** The same of a model of monad's own, or of Claude Code on one. */
 const OWN_WORDS: Record<BackendState, string | undefined> = {
   ready: undefined,
   not_signed_in: "is not signed in",
   not_installed: "cannot be used now",
   unreachable: "does not answer",
-  unknown: undefined,
+  unknown: "has not answered yet",
 };
 
 /** Why one cannot go on, and where the list of harnesses has a longer sentence for it, that. */
@@ -86,6 +88,8 @@ interface Obstacle {
 interface Known {
   /** Empty for whoever asks only who gets a chat. */
   harnesses: ListedHarness[];
+  /** The backends of which a look that was for them alone heard nothing (Harnesses.lookBefore). */
+  silent: string[];
   /** Whether the server of a model has it (Harnesses.hasModel). */
   hasModel: (backend: string) => boolean | undefined;
   list: NextAi[];
@@ -130,30 +134,30 @@ export class NextList implements NextAis {
    * the list.
    */
   receiverOf(ai: RunOptions): Receiver | undefined {
-    return this.receiver(ai, this.known([]));
+    return this.receiver(ai, this.known([], []));
   }
 
   async whyNotNow(ai: RunOptions, { hasPicture }: { hasPicture: boolean }): Promise<string | undefined> {
     const { computer } = this.options;
     const harnesses = this.options.harnesses();
-    if (!(await harnesses.lookBefore(ai.backend))) {
-      return "does not answer";
-    }
-    const known = this.known(harnesses.seen(computer()));
+    const silent = await this.silent([ai.backend]);
+    const known = this.known(harnesses.seen(computer()), silent);
     const obstacle = this.obstacle(ai, known);
     return obstacle || !hasPicture || this.seesPictures(ai, known) ? obstacle?.why : "cannot see the picture";
   }
 
   // ------------------------------------------------------------ the list, to read
 
-  /** The list and who can be on it. With `look` after a new look at everything: somebody can have signed in just now. */
+  /**
+   * The list and who can be on it. With `look` after a new look at everything: somebody can have signed in just now. That one waits for
+   * every server, and for those of the list it is the look that they get before a chat goes there.
+   */
   async read({ look }: { look: boolean }): Promise<NextControlResponse> {
-    const { computer, dbPath } = this.options;
+    const { store, computer, dbPath } = this.options;
     const harnesses = this.options.harnesses();
-    if (look) {
-      await harnesses.look(computer());
-    }
-    const known = this.known(harnesses.seen(computer()));
+    const own = store.next.list().flatMap(({ backend }) => (isVendor(backend) ? [] : [backend]));
+    const [silent] = look ? await Promise.all([this.silent(own), harnesses.look(computer(), { isPatient: true })]) : [[]];
+    const known = this.known(harnesses.seen(computer()), silent);
     return { entries: known.list.map((agreed) => this.entry(agreed, this.obstacle(agreed, known))), offers: this.offers(known), database: resolve(dbPath) };
   }
 
@@ -200,11 +204,19 @@ export class NextList implements NextAis {
 
   // ------------------------------------------------------------ one of them
 
-  private known(harnesses: ListedHarness[]): Known {
+  /** Those of these of which a look that begins now hears nothing. */
+  private async silent(backends: string[]): Promise<string[]> {
+    const harnesses = this.options.harnesses();
+    const heard = await Promise.all(backends.map((backend) => harnesses.lookBefore(backend)));
+    return backends.filter((_, at) => !heard[at]);
+  }
+
+  private known(harnesses: ListedHarness[], silent: string[]): Known {
     const { store, opencode, otherAddress } = this.options;
     const models = opencode();
     return {
       harnesses,
+      silent,
       hasModel: (backend) => this.options.harnesses().hasModel(backend),
       list: store.next.list(),
       opencode: models && new Map(models.map((model) => [model.id, model])),
@@ -239,7 +251,10 @@ export class NextList implements NextAis {
     if (backend === "claude-acp" && known.isClaudeElsewhere) {
       return { why: "talks to another address than Anthropic's" };
     }
-    return backend === OPENCODE || ON_PLAN.has(backend) ? ofVendor(ai, known) : ofOwn(backend, known);
+    if (known.silent.includes(backend)) {
+      return { why: "does not answer" };
+    }
+    return isVendor(backend) ? ofVendor(ai, known) : ofOwn(backend, known);
   }
 
   /** Where nobody knows it, the model would get a sentence in the picture's place, which is no answer to a message with one. */
@@ -288,6 +303,6 @@ function ofOwn(backend: string, known: Known): Obstacle | undefined {
     return { why: "does not run in Claude Code now" };
   }
   const { state, hint } = said;
-  const why = OWN_WORDS[state] ?? (state === "unknown" && hint !== undefined ? "is not ready yet" : undefined);
+  const why = state === "unknown" && hint !== undefined ? "is not ready yet" : OWN_WORDS[state];
   return why === undefined ? undefined : { why, ...(hint === undefined ? {} : { hint }) };
 }

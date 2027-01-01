@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { GatedLook, HarnessLook, OpencodeReceiver } from "@aaroncx/backends";
 import { keysOut, nativeSetup, type ServerLook } from "@aaroncx/backends/native";
 import { COMPANY_MARK, type NextAi, OLLAMA_MARK, Projects, type RunOptions, SessionStore } from "@aaroncx/engine";
-import { NextControlResponseSchema, type SessionRecord } from "@aaroncx/protocol";
+import { NextControlResponseSchema, type NextEntry, type SessionRecord } from "@aaroncx/protocol";
 import type { AppDoor } from "../src/app/door.ts";
 import { createAppControlRoute } from "../src/app/master.ts";
 import { Harnesses, providerNow, receiverOf } from "../src/harnesses.ts";
@@ -33,6 +33,7 @@ let root: string;
 let store: SessionStore;
 let next: NextList;
 let harnesses: Harnesses;
+let env: Record<string, string>;
 let now: {
   claude: HarnessLook;
   codex: GatedLook;
@@ -40,6 +41,8 @@ let now: {
   opencode: GatedLook;
   receivers: OpencodeReceiver[] | undefined;
   server: ServerLook;
+  /** The LM Studio, where a test has one. */
+  studio: ServerLook;
   isListening: boolean;
   otherAddress: string | undefined;
 };
@@ -56,6 +59,7 @@ beforeEach(() => {
     opencode: { state: "ready" },
     receivers: [CHATGPT, ROUTED],
     server: { is: "ollama", models: [{ name: "qwen3:8b", fits: "yes", context: 65_536, seesPictures: false }] },
+    studio: { is: "off" },
     isListening: true,
     otherAddress: undefined,
   };
@@ -64,7 +68,7 @@ beforeEach(() => {
     looks.push(name);
     return seen();
   };
-  const env = { MONAD_HOME: root, MONAD_OLLAMA_PORT: "1", OPENAI_API_KEY: "sk-0123456789-openai" };
+  env = { MONAD_HOME: root, MONAD_OLLAMA_PORT: "1", OPENAI_API_KEY: "sk-0123456789-openai" };
   harnesses = new Harnesses({
     lookAtClaude: look("claude", () => now.claude),
     gated: {
@@ -74,7 +78,7 @@ beforeEach(() => {
     native: (found) => nativeSetup(env, [], found),
     isListening: async () => await look("knock", () => now.isListening)(),
     // Each look gives a new answer. The very same one means that it heard nothing (lookAtServer).
-    lookAtServer: () => async () => ({ ...(await look("server", () => now.server)()) }),
+    lookAtServer: (_baseURL, only) => async () => ({ ...(await look("server", () => (only ? now.studio : now.server))()) }),
     used: () => inUse(store),
   });
   next = new NextList({
@@ -332,7 +336,6 @@ describe("why one does not go on", () => {
     pc({ paid: true });
     expect([next.receiverOf(mine)?.ask, next.receiverOf(mine)?.mark === before?.mark, await whyNot(mine)]).toEqual([expect.stringContaining("You pay by use."), false, changed]);
     // What the engine holds against what each chat agreed to is about who gets it, so there it is the same one as before.
-    const env = { MONAD_HOME: root };
     expect(receiverOf(mine.backend, env, BOX)?.mark).toBe(before?.mark);
     agree(mine);
     expect(await whyNot(mine)).toBeUndefined();
@@ -403,6 +406,30 @@ describe("the list for the computer", () => {
     expect((await next.read({ look: false })).offers.find(({ id }) => id === "codex-acp")?.ready).toBe(true);
     expect(looks).toEqual([]);
     expect((await next.read({ look: true })).offers.find(({ id }) => id === "codex-acp")).toMatchObject({ ready: false, hint: "Codex is not signed in." });
+  });
+
+  test("no server is ready that nobody has heard from, and the one at the computer waits for each", async () => {
+    env.MONAD_LM_STUDIO_PORT = "1";
+    const studio: RunOptions = { backend: "native:lm-studio/qwen3:8b" };
+    agree({ ...studio, name: "qwen3:8b" });
+    const stands = (list: { entries: NextEntry[] }) => list.entries.map(({ ready, hint }) => [ready, hint]);
+    expect(stands(await next.read({ look: false }))).toEqual([[false, "qwen3:8b has not answered yet."]]);
+    // Longer than any other list waits for a port where nobody was before.
+    const says = (ms: number, server: ServerLook) => Object.assign(now, { studio: Bun.sleep(ms).then(() => server) });
+    says(700, { is: "silent" });
+    expect(stands(await next.read({ look: true }))).toEqual([[false, "lm-studio takes the connection but does not answer. It may be busy with another chat."]]);
+    store.next.set([]);
+    says(700, { is: "lm-studio", models: [{ name: "qwen3:8b", fits: "yes", context: 65_536 }] });
+    expect((await next.read({ look: true })).offers.some(({ backend, ready }) => backend === studio.backend && ready)).toBe(true);
+  });
+
+  test("one on another computer is knocked at, as before a chat goes there", async () => {
+    providers({ providers: { pc: { baseURL: "https://pc.example.test/v1", apiKey: "sk-0123456789-of-the-pc" } }, models: { "pc/mine": {} } });
+    agree({ backend: "native:pc/mine", name: "mine" });
+    const first = async () => (await next.read({ look: true })).entries[0];
+    expect((await first())?.ready).toBe(true);
+    now.isListening = false;
+    expect(await first()).toMatchObject({ ready: false, hint: "mine does not answer." });
   });
 
   test("who is paid by use is said as it was agreed to, also of one that is away", async () => {

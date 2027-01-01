@@ -378,9 +378,9 @@ export class Harnesses {
 
   /**
    * The list for the computer's own person, after a new look at everything: Codex and opencode are always in it, with the reason, and
-   * without their models and what a list of them says.
+   * without their models and what a list of them says. `isPatient` waits for a port where nobody was the last time as for any other server.
    */
-  async look(computer: Computer): Promise<HarnessEntry[]> {
+  async look(computer: Computer, { isPatient = false }: { isPatient?: boolean } = {}): Promise<HarnessEntry[]> {
     // Somebody can have signed in just now, or wants to know why no session starts.
     const gated = GATED_KINDS.map(async (kind): Promise<HarnessEntry> => {
       const { models: _models, hint, ...seen } = await this.tryIt(kind);
@@ -392,7 +392,7 @@ export class Harnesses {
       (isStranger(place, server.seen) ? strangers : asked).push(server.fresh());
       return server.seen;
     });
-    await Promise.all([...asked, ...[...this.serversOf(native).values()].map((kept) => kept.fresh()), atMost(CATCH_UP_MS, Promise.all(strangers))]);
+    await Promise.all([...asked, ...[...this.serversOf(native).values()].map((kept) => kept.fresh()), atMost(isPatient ? SERVER_LOOK_BEFORE_MS : CATCH_UP_MS, Promise.all(strangers))]);
     const [claude, ...rest] = this.listed(this.native((server) => server.seen), computer).filter(({ id }) => !isGatedKind(id)) as [ListedHarness, ...ListedHarness[]];
     return [claude, ...(await Promise.all(gated)), ...rest];
   }
