@@ -45,7 +45,10 @@ export interface StoryOptions {
   ais: readonly StoryAi[];
   /** The reader knows everything up to this event. 0 is for one that knows nothing of the chat. */
   behind: number;
-  /** The session's folder, which goes out of the names of files, and the person's home folder, which becomes `~` everywhere. */
+  /**
+   * The session's folder, which goes out of the names of files, and the person's home folder, which becomes `~` wherever a path begins
+   * with it. The name of the account can still be elsewhere, as in the owner that `ls -l` prints.
+   */
   folder: string;
   home: string;
   /** How many characters the whole text has at most. */
@@ -221,6 +224,15 @@ function hasName(text: string, name: string): boolean {
   return false;
 }
 
+/** What a whole path can stand behind without a blank: the address of a file, and an option of a command as in `-I/usr/include`. */
+const BEFORE_PATH = /(?:file:\/\/(?:localhost)?|[\s"'`(,=]-[A-Za-z]+)$/;
+const BEFORE_PATH_MAX = 20;
+
+/** Whether a path begins at this place. The blank stands for the beginning of the text. */
+const beginsPath = (text: string, at: number): boolean =>
+  !isWithin(text.charAt(at - 1)) ||
+  BEFORE_PATH.test((at < BEFORE_PATH_MAX ? " " : "") + text.slice(Math.max(0, at - BEFORE_PATH_MAX), at));
+
 /** A text with `to` for a folder wherever it is one: not the beginning of a longer name, and not behind other folders. */
 function withoutFolder(text: string, folder: string, to: string): string {
   if (folder.length < 2) {
@@ -233,7 +245,8 @@ function withoutFolder(text: string, folder: string, to: string): string {
     const after = text.charAt(end);
     // With a dot behind it, `.` would be the folder above.
     const isName = goesOn(after) || (after === "." && (to === "." || goesOn(text.charAt(end + 1))));
-    if (at < from || isName || isWithin(text.charAt(at - 1))) {
+    // Without the session's folder, the rest of an address would begin with a host, and that of an option would be a part of its name.
+    if (at < from || isName || (to === "~" ? !beginsPath(text, at) : isWithin(text.charAt(at - 1)))) {
       continue;
     }
     // A name below the session's folder needs no more than itself. One like `-rf` would be read as something else.

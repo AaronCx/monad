@@ -781,6 +781,31 @@ describe("what a line says", () => {
     expect(line("/a/b", { folder: "/", home: "" })).toBe("/a/b");
   });
 
+  test("the home folder becomes ~ also in the address of a file and right behind an option", () => {
+    // So an editor sends a file with a message.
+    const uri = `file://${FOLDER}/notes.md`;
+    const blocks = [
+      { type: "resource_link", uri, name: "notes.md" },
+      { type: "text", text: `see ${uri}, (file://localhost${HOME}/b) and file://${HOME}` },
+    ];
+    expect(linesOf(log(["prompt", { sessionId: SESSION, prompt: blocks }]))).toEqual([
+      {
+        who: "person",
+        wrote: "see file://~/app/notes.md, (file://localhost~/b) and file://~",
+        sent: 'The person pointed to "file://~/app/notes.md" here. What it held is not in this record.',
+      },
+    ]);
+    const did = (title: string, kind: string) => linesOf(log(update("tool_call", { toolCallId: "1", kind, title })))[0]?.did;
+    // A path from the session's folder on would be a host there.
+    expect(did(`Read ${uri}`, "read")).toBe("Read file://~/app/notes.md");
+    expect(did(`-L${HOME}/lib cc -I${HOME}/include "-isystem${FOLDER}/x" -o a --x=${HOME}/b`, "execute")).toBe(
+      '-L~/lib cc -I~/include "-isystem~/app/x" -o a --x=~/b',
+    );
+    // Behind another folder it is another one, also where that has such letters in its name.
+    const others = `/a-b${HOME}/x my-I${HOME}/x ${"c".repeat(30)}-I${HOME}/x https://example.com${HOME}/x`;
+    expect(did(others, "execute")).toBe(others);
+  });
+
   test("a command, arguments, an output and words keep the session's folder: a shorter path could be one of another folder", () => {
     const did = (line: string, input: object = {}) => {
       const rawInput = { command: line, ...input };
