@@ -1499,6 +1499,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     public func writeAnew(_ row: Int64) {
         guard isFieldEmpty, lost(row) == .chooseFirst, let old = items.first(where: { $0.id == row })?.row.prompt else { return }
         putBack(old)
+        // Nothing leaves the outbox by that, and one without words changes no draft, so nothing else would write it to the disk.
+        keep()
     }
 
     /// First the queue and then the log: a message goes back into the queue in the same step in which the log says that nobody got it. So one that

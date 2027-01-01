@@ -191,10 +191,10 @@ import Testing
         func count(_ request: String) async -> Int { await host.requests.count { $0 == request.replacing("SESSION", with: session) } }
         func ended() async throws { try await eventually("over") { [.turnEnded, .error].contains(await host.log(of: session).last?.kind) } }
 
-        /// Sends "go", which ends in this way before the agent has it.
-        func lose(_ how: FakeMachine.Unreached = .failed("The agent ended."), in phone: Phone? = nil) async throws {
+        /// Sends these words, which end in this way before the agent has them.
+        func lose(_ how: FakeMachine.Unreached = .failed("The agent ended."), _ words: String = "go", in phone: Phone? = nil) async throws {
             await host.endNext(how)
-            await (phone ?? self.phone).send("go")
+            await (phone ?? self.phone).send(words)
             try await ended()
         }
         func offersIt() async throws { try await eventually("it can be sent again") { phone.lost == .again } }
@@ -375,6 +375,22 @@ import Testing
         // It is an old one now.
         talk.writeAnew(row)
         #expect(talk.isFieldEmpty)
+        await stage.end()
+    }
+
+    /// Without words nothing else in the field changes by it, and iOS can end the app at any moment.
+    @Test(arguments: ["go", ""]) func whatComesBackIsKept(words: String) async throws {
+        let stage = try await Stage(takesPhotos: true, takesFiles: true), talk = stage.phone.talk, store = stage.phone.app.machines[0].store
+        func kept() async throws -> Set<String> { try await store.outbox(for: stage.session).flatMap(ConversationModel.photos(in:)) ?? [] }
+        await talk.tray.add(files: [.text("build.log", "error: it broke")])
+        let sha256 = try #require(talk.tray.items.first?.sha256)
+        try await eventually("it is kept while it is chosen") { try await kept() == [sha256] }
+        try await stage.lose(.tooLong("This chat is longer than its model takes."), words)
+        try await eventually("it is too long") { stage.phone.lost == .chooseFirst }
+        try await eventually("nothing of it is kept any more") { try await kept().isEmpty }
+        talk.writeAnew(stage.phone.last)
+        #expect(talk.draft == words && talk.tray.attachments.map(\.sha256) == [sha256])
+        try await eventually("it is kept again") { try await kept() == [sha256] }
         await stage.end()
     }
 
