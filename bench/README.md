@@ -54,6 +54,12 @@ bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <file> \
   --harness monad-native@<baseline> --harness monad-native@<change>
 bun bench/compare.ts <run> --baseline <baseline> --change <change>
 
+# An experiment with a change that goes on after a cut answer: the new build alone, by the second rule of the journal.
+bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <file> --harness monad-native@<change> --trials 2
+bun bench/compare-cut.ts <run>                 # the look after round 2: stop or go on
+bun bench/run.ts --endpoint http://127.0.0.1:8081/v1 --model <file> --harness monad-native@<change> --trials 3
+bun bench/compare-cut.ts <run> <second run>    # rounds 3 to 5 are its trials 1 to 3
+
 # The weekly holdout: 64 tasks, 3 trials.
 bun bench/run.ts --suite holdout --trials 3 --endpoint http://127.0.0.1:8081/v1 --model <file> \
   --harness monad-native@<commit>
@@ -79,6 +85,18 @@ thinking budget. A seed is refused, because trials would repeat each other. The 
 `bun bench/run.ts` without arguments lists the options. Leave a harness out with
 `--exclude codex="the server has no /v1/responses"`, and the report will say why. Commit the `results/` files
 together with `REPORT.md`.
+
+### After a cut answer
+
+Start both runs in a worktree of the change's own commit. The switch for going on is `continuesAnswers` in `harbor_monad/agent.py`, which comes
+from where the runner is and not from the build. Without it the new build ends at every cut answer, as the old one does. A run in which at least
+five trials had such an answer and no turn went on gets no verdict, and by the rule no other run of this build is begun in its place.
+
+`compare-cut.ts` reads how many answers of a trial were cut, and what was used up to the first, from monad's
+summaries in `.jobs/`. So it runs where the trials ran, and their folders stay until the verdict is written down.
+Make no trial of the change's build before the second run is begun, not even a try-out with `--limit`: with one, there
+is no verdict. One that is begun later changes nothing and is named. For the comparison with the model server's log give it
+`--server-log <file>`; the head of the script says what is in it. It exits with 3 when the run goes on after the look.
 
 ### A server that comes and goes
 
@@ -252,6 +270,7 @@ the model server answered with an error, and lists the repairs.
 | `proxy.ts` | Counts tokens and makes requests equal |
 | `collect.ts` | From Harbor's result to a row |
 | `report.ts`, `compare.ts`, `lib/stats.ts` | The report, the keep rule and the numbers behind both |
+| `compare-cut.ts` | The second rule, for a change that goes on after a cut answer |
 | `lib/job.ts` | One trial to one Harbor job configuration, and the order of trials |
 | `smoke.ts` | Proves the path through Harbor with a stub, without a model |
 
