@@ -1455,6 +1455,38 @@ describe("the way back to the first AI", () => {
     }
   });
 
+  test("asks once more, as it writes, whether whoever wants it may: a phone ends no review that somebody begins meanwhile", async () => {
+    for (const isJoined of [false, true]) {
+      const s = monad({ list: [CLAUDE] });
+      const id = await s.session(CODEX);
+      const turn = await s.ask(id, "Mend it.");
+      (await s.nextTurn(() => turn.end(atLimit()))).end();
+      await s.isOver(id);
+      s.manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" });
+      const ends = gate();
+      s.vendors["claude-acp"] = { closing: ends.wait };
+      const judge = () => {
+        if (s.store.get(id)?.mode === "review") {
+          throw new Error("a phone cannot write here");
+        }
+      };
+      const back = codeOf(s.manager.goBack(id, { kind: "device", deviceId: "phone", name: "Phone" }, judge));
+      await ends.reached;
+      await s.manager.setMode(id, "review");
+      const before = s.log(id);
+      // Somebody at the computer wants it as well, and there it can end a review.
+      const joined = isJoined ? codeOf(s.manager.goBack(id)) : undefined;
+      ends.go();
+      expect([await back, await joined]).toEqual(["Error: a phone cannot write here", isJoined ? true : undefined]);
+      if (isJoined) {
+        expect([s.has(id), s.store.get(id)?.mode]).toEqual(["codex-acp", "interactive"]);
+      } else {
+        expect([s.log(id), s.has(id), s.store.get(id)?.mode, s.manager.standsIn(s.store.get(id) as SessionRecord)?.now.name]).toEqual([before, "claude-acp", "review", "Claude"]);
+        expect(await codeOf(s.manager.goBack(id, undefined, judge))).toBe("Error: a phone cannot write here");
+      }
+    }
+  });
+
   test("keeps a mode that the first one has", async () => {
     const s = monad();
     const id = await s.session();

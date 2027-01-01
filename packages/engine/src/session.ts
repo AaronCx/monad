@@ -3184,26 +3184,32 @@ export class SessionManager {
    * So does a review or a fix that somebody began with that one, where the first one cannot do it: every session in which another AI took
    * over was one to talk with (mayGoOn), and nothing else leads back to that at the computer.
    *
+   * `judge` throws where whoever wants it may not write here, as a phone in a review. It is asked once more in the step that writes, since
+   * that one's program can take seconds to end: somebody can begin a review meanwhile, and a phone must not end that.
+   *
    * Safe to repeat: false where nobody stands in, and then nothing was changed. Whoever wants it while it runs already waits for that and
-   * has the same answer. Throws SessionWriteError: `turn_running` while an answer or a switch of the mode runs, here or in another monadd,
-   * and `session_closed`.
+   * has the same answer, and where it was refused tries it anew: the other one's `judge` is not this one's. Throws SessionWriteError:
+   * `turn_running` while an answer or a switch of the mode runs, here or in another monadd, and `session_closed`.
    */
-  async goBack(id: SessionId, by: Answerer = { kind: "computer" }): Promise<boolean> {
+  async goBack(id: SessionId, by: Answerer = { kind: "computer" }, judge: () => void = () => {}): Promise<boolean> {
     this.endAbandoned(id);
-    if (this.mayGoBack(id) === undefined) {
+    if (this.mayGoBack(id, judge) === undefined) {
       return false;
     }
     if (this.shuttingDown) {
       throw new Error(SHUTTING_DOWN);
     }
     const session = this.ensureLive(id);
-    session.goesBack ??= this.giveBack(session, by).finally(() => {
+    if (session.goesBack) {
+      return await session.goesBack.catch(() => this.goBack(id, by, judge));
+    }
+    session.goesBack = this.giveBack(session, by, judge).finally(() => {
       session.goesBack = undefined;
     });
     return await session.goesBack;
   }
 
-  private async giveBack(session: LiveSession, by: Answerer): Promise<boolean> {
+  private async giveBack(session: LiveSession, by: Answerer, judge: () => void): Promise<boolean> {
     const { id } = session;
     if (!session.promptLock.tryAcquire("reopen")) {
       throw stillWorks(id);
@@ -3212,11 +3218,11 @@ export class SessionManager {
       await session.backendStarting?.catch(() => undefined); // Whoever waits for that start takes its backend into the session first.
       await this.dropBackend(session);
       this.mustBeOpen(session, "the session was closed meanwhile");
-      if (this.mayGoBack(id) !== undefined) {
+      if (this.mayGoBack(id, judge) !== undefined) {
         this.endPermissions(id, "handover", by); // Before the line, as at a takeover.
       }
       for (;;) {
-        const change = this.mayGoBack(id);
+        const change = this.mayGoBack(id, judge);
         if (change === undefined) {
           return false; // Another monadd did it meanwhile.
         }
@@ -3254,9 +3260,9 @@ export class SessionManager {
 
   /**
    * What goBack changes as things are: who the session goes from and to, and the mode that `ends` because the first one does not have it.
-   * Undefined where nobody stands in. Throws where it cannot be.
+   * Undefined where nobody stands in. Throws where it cannot be, or where `judge` does.
    */
-  private mayGoBack(id: SessionId): { was: RunOptions; first: HandoverAi; now: HandoverAi; ends?: SessionMode } | undefined {
+  private mayGoBack(id: SessionId, judge: () => void): { was: RunOptions; first: HandoverAi; now: HandoverAi; ends?: SessionMode } | undefined {
     const record = this.mustGet(id);
     const standsIn = this.standsIn(record);
     if (standsIn === undefined) {
@@ -3265,6 +3271,7 @@ export class SessionManager {
     if (record.status === "closed" || this.closing.has(id)) {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
     }
+    judge();
     if (this.live.get(id)?.switching || this.takenOver(id)) {
       throw stillWorks(id);
     }
