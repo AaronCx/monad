@@ -143,14 +143,17 @@ Phones cannot reach monad here until monad device expose or monad device expose 
 
     second.server.set({ "curl-fails": undefined });
     const { code, text } = await install();
-    expect({ code, note: note(), told }).toEqual({ code: 0, note: { server: other, address: `127.0.0.1:${next}`, named: true }, told: [first.address, `127.0.0.1:${next}`] });
+    expect({ code, note: note(), told }).toEqual({ code: 0, note: { server: other, address: `127.0.0.1:${next}`, named: true, before: first }, told: [first.address, `127.0.0.1:${next}`] });
     const [plan = "", end = ""] = text.split("Go on? [y/N] ");
     expect(plan).toContain(`\nWhat monad put on ${TARGET} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. Once your phones know the new one: monad relay uninstall ${TARGET}\n`);
     expect(end).toContain(`\nWhat monad put on ${TARGET} is still there, and a relay there is open to everybody. Once your phones have heard of this one, take it off: monad relay uninstall ${TARGET}\n`);
 
+    // For as long as there is something to take off, the one without a word could be the wrong one.
+    const which = await say(uninstallRelay, []).then(() => undefined, (reason: Error) => reason);
+    expect(which?.message).toBe(`monad relay uninstall needs the server, because there are two: ${other}, where this computer's relay is now, and ${TARGET}, where it was before`);
     // As it says: monadd stays with the new one, and nothing has to be said of that.
     const off = await say(uninstallRelay, ["y"], { server: TARGET });
-    expect({ code: off.code, monadd: off.text.includes("monadd"), files: server.files(), told: told.length, note: note().server }).toEqual({ code: 0, monadd: false, files: [], told: 2, note: other });
+    expect({ code: off.code, monadd: off.text.includes("monadd"), files: server.files(), told: told.length, note: note() }).toEqual({ code: 0, monadd: false, files: [], told: 2, note: { server: other, address: `127.0.0.1:${next}`, named: true } });
   });
 
   test("a relay that moved to a port that is closed: uninstall ends the line that monadd still has to the port before", async () => {
@@ -273,7 +276,23 @@ What the server itself says: monad relay status ${TARGET}
 
   test("a note that somebody changed is not followed", async () => {
     const { home, say } = await installed();
-    for (const text of ["{", "null", '{"server":"-oProxyCommand=x","address":"127.0.0.1:1"}', `{"server":"${TARGET}","address":"x"}`]) {
+    const good = { server: TARGET, address: "127.0.0.1:1" };
+    const changed = [
+      { before: { server: "-oProxyCommand=x", address: "127.0.0.1:2" } },
+      { before: { server: TARGET } },
+      { before: null },
+      { ordered: { host: "127.0.0.1", ports: ["1;id"] } },
+      { ordered: null },
+    ];
+    for (const text of [
+      "{",
+      "null",
+      '{"server":"-oProxyCommand=x","address":"127.0.0.1:1"}',
+      `{"server":"${TARGET}","address":"x"}`,
+      // One from before says nothing where none is the present one, and each part that is there is looked at.
+      JSON.stringify({ before: good }),
+      ...changed.map((part) => JSON.stringify({ ...good, ...part })),
+    ]) {
       writeFileSync(join(home, "relay.json"), text);
       const error = await say(uninstallRelay, []).then(() => undefined, (reason: Error) => reason);
       expect({ text, said: error?.message }).toEqual({ text, said: `${join(home, "relay.json")} is not what monad relay install wrote. Remove that file, and name the server in the command` });

@@ -1,12 +1,15 @@
-import { RELAY_PORT, type RelayPlace, type RelayStanding, relayPlace, type WaysResponse } from "@aaroncx/protocol";
+import { monadStateDir } from "@aaroncx/engine";
+import { type DeviceSummary, RELAY_PORT, type RelayPlace, type RelayStanding, relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import type { PairingControl, Refusal } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
+import { endsLineTo } from "./relay-note.ts";
+import { displayText, localTime } from "./render.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
 /**
  * `monad device expose --relay` and `unexpose --relay` (decision record 0023, "The relay"): whether monadd keeps a line to a
- * relay, through which paired phones come from anywhere. The relay itself is `monad relay` (relay.ts), on another machine or on
- * this one.
+ * relay, through which paired phones come from anywhere, and what is said while it keeps one to the relay from before too ("When the relay
+ * moves"). The relay itself is `monad relay` (relay.ts), on another machine or on this one.
  */
 
 /** How a relay stands that the person named. */
@@ -27,8 +30,110 @@ function standing({ address, name, state, error }: RelayStanding): string {
   }
 }
 
-/** The line for `monad device list`, while somebody named a relay. */
-export const relayLine = ({ relay }: WaysResponse): string[] => (relay ? [standing(relay)] : []);
+/** The same of the relay from before. That one is to go, so that it does not answer is no failure, and no reason is named. */
+function oldStanding({ address, state }: RelayStanding): string {
+  switch (state) {
+    case "nobody_paired":
+      return `It calls the old relay too then, at ${address}.`;
+    case "trying":
+      return `monadd calls the old relay at ${address} too, and has no answer yet.`;
+    case "connected":
+    case "here":
+      return `The line to the old relay at ${address} stands too.`;
+    case "refused":
+    case "unreachable":
+      return `The old relay at ${address} does not answer. monadd goes on calling it, for phones that know only that one.`;
+  }
+}
+
+/** A line for each relay that somebody named, the present one first. */
+export const relayLines = ({ relay, relayBefore }: WaysResponse): string[] => [...(relay ? [standing(relay)] : []), ...(relayBefore ? [oldStanding(relayBefore)] : [])];
+
+// ---------------------------------------------------------------- while the relay moves
+
+const names = (devices: readonly DeviceSummary[]): string => {
+  const all = devices.map(({ name }) => displayText(name));
+  return [...all.slice(0, -2), all.slice(-2).join(" and ")].join(", ");
+};
+const have = (devices: readonly DeviceSummary[]): string => (devices.length === 1 ? "has" : "have");
+
+/** The phones whose last answer did not have the relay at `address` in front, as far as monadd knows. An app that keeps one relay knows another one then, or none. */
+const unaware = (devices: readonly DeviceSummary[], address: string): DeviceSummary[] => devices.filter(({ relays }) => !relays?.some((relay) => relay.address === address && relay.heard));
+
+const STRANDED = "Away from home and without Tailscale, such a phone does not find this computer until it was at home or in Tailscale once.";
+
+/** Whom it hits that of the two relays only the one at `stays` is called from now on. Nothing where every phone knows that one. */
+export function whoLoses({ relay }: WaysResponse, devices: readonly DeviceSummary[], stays: string): string[] {
+  const lost = unaware(devices, stays);
+  if (lost.length === 0) {
+    return [];
+  }
+  const why = stays === relay?.address ? `${names(lost)} ${have(lost)} not heard of the relay at ${stays} yet.` : `The relay that ${names(lost)} ${have(lost)} heard of last is another one than that at ${stays}.`;
+  return [`${why} ${STRANDED}`];
+}
+
+/** Which phones have heard of the present relay, and how the line to the old one ends. Nothing while monadd calls only one. */
+export function whoHeard({ relay, relayBefore }: WaysResponse, devices: readonly DeviceSummary[], ends: (address: string) => string): string[] {
+  if (!relay || !relayBefore) {
+    return [];
+  }
+  const through = ({ relays }: DeviceSummary, address: string): string | undefined => relays?.find((one) => one.address === address)?.cameAt;
+  const lines = devices.map((device) => {
+    const [came, cameBefore] = [through(device, relay.address), through(device, relayBefore.address)];
+    return unaware([device], relay.address).length > 0
+      ? `${displayText(device.name)} has not heard of the new relay yet${cameBefore === undefined ? "" : `. It last came through the old one, on ${localTime(cameBefore)}`}.`
+      : `${displayText(device.name)} has heard of the new relay${came === undefined ? "" : `, and last came through it on ${localTime(came)}`}.`;
+  });
+  const end = `this ends the line to the old one: ${ends(relayBefore.address)}`;
+  // Until then monadd names the old one first, and an app that keeps one relay keeps that.
+  const when = relay.state === "connected" || relay.state === "here" ? "" : "the line to it stands and ";
+  return [
+    ...lines,
+    unaware(devices, relay.address).length > 0
+      ? `A phone hears of it as soon as ${when}it reaches this computer, on any way. Once each of them has, ${end}`
+      : `${devices.length === 0 ? "No phone is paired that could need the old one" : "Every phone has heard of the new one"}, so ${end}`,
+  ];
+}
+
+/** What becomes of the relays that monadd calls now when it is told of another one. */
+export interface RelayMove {
+  /** The one that it goes on calling beside it, and the one that it called beside that until now. */
+  keeps?: string;
+  drops?: string;
+  /** What to tell it for that (PairingControl.setRelay). */
+  before?: string | null;
+  /** The running monadd can call only one. */
+  isOlder: boolean;
+}
+
+/** `isSame` says of an address whether it is that of the same relay, at another port or by another name: that one has no place beside itself. */
+export function relayMove({ relay, relayBefore }: WaysResponse, devices: readonly DeviceSummary[], address: string, isSame: (other: string) => boolean = () => false): RelayMove {
+  const others = [relay?.address, relayBefore?.address].filter((other) => other !== undefined && other !== address && !isSame(other));
+  const isOlder = relay !== undefined && devices.some(({ relays }) => relays === undefined);
+  // Without a phone nobody knows the one from before, and monadd does not keep it then.
+  const [keeps, drops] = devices.length === 0 ? [] : others;
+  return { keeps, drops, isOlder, ...(isOlder || devices.length === 0 || relay === undefined ? {} : { before: keeps ?? null }) };
+}
+
+export const ONE_ONLY =
+  "The running monadd can call one relay only, and a phone that is out would not find this computer any more: it is older than this monad. Run monad daemon stop, then try again.";
+
+/** What the person reads of it before the yes. */
+export function moveText({ keeps, drops }: RelayMove, devices: readonly DeviceSummary[]): string[] {
+  if (keeps === undefined) {
+    return [];
+  }
+  const late = unaware(devices, keeps);
+  return [
+    `monadd calls the relay at ${keeps} now, and goes on calling it beside this one until you end that, because a phone that is out may know only that one. A phone that comes through either of them hears of both, this one first.`,
+    "For as long as that lasts, whoever runs the old relay goes on seeing when a phone and this computer talk, how much, and the network addresses of both.",
+    ...(drops === undefined
+      ? []
+      : [
+          `It calls the one from before that too, at ${drops}, and will not any more. ${late.length === 0 ? "Every phone has heard of a later one." : `${names(late)} ${have(late)} not heard of a later one yet. ${STRANDED}`}`,
+        ]),
+  ];
+}
 
 /** A monadd that knows the door for the home network and no relay calls the request invalid. */
 export const whyNot = ({ code, error }: Refusal): string =>
@@ -41,7 +146,7 @@ function command({ address, name }: RelayStanding): string {
 }
 
 export async function exposeRelay(
-  { control, terminal, yes, address }: { control: PairingControl; terminal: Terminal; yes: boolean; address: string },
+  { control, terminal, yes, address, home = monadStateDir() }: { control: PairingControl; terminal: Terminal; yes: boolean; address: string; home?: string },
 ): Promise<number> {
   const say = (text: string): void => terminal.write(`${text}\n`);
   const now = await control.ways();
@@ -49,12 +154,20 @@ export async function exposeRelay(
     say(whyNot(now));
     return 1;
   }
-  if (now.ways.relay?.address !== address) {
+  const isNew = now.ways.relay?.address !== address;
+  const devices = now.ways.relay && isNew ? await control.devices() : [];
+  const move = relayMove(now.ways, devices, address);
+  if (isNew) {
+    if (move.isOlder) {
+      say(ONE_ONLY);
+      return 1;
+    }
     say(`This has monadd call the relay at ${address} and wait there for the phones that you paired. They reach this computer through it from anywhere, without Tailscale, if the app on them is one that knows relays. It opens no port here.`);
     say(
       "Whoever runs that relay, and whoever listens on the way to it, can see that this computer and a phone talk, when, how much, and the network addresses of both. Never what: the relay cannot read, change or answer anything, and only phones that you paired get in.",
     );
     say("If you lose a phone, monad device revoke on each computer shuts it out. To take it out of Tailscale does not close this way to it. To stop the relay does, for every phone that comes only through it.");
+    moveText(move, devices).forEach(say);
     if (!yes) {
       if (!terminal.interactive) {
         say("expose --relay asks before it calls anybody: run it in a terminal, or pass --yes.");
@@ -66,7 +179,7 @@ export async function exposeRelay(
       }
     }
   }
-  const named = await control.setRelay(address);
+  const named = await control.setRelay(address, move.before);
   if (!named.ok) {
     say(whyNot(named));
     return 1;
@@ -87,23 +200,59 @@ export async function exposeRelay(
       `That is a small server, or a computer at home if your router leads its port ${relayPlace(address)?.port} there. Some providers give a home no public address of its own, and then it has to be a server.`,
     );
   }
-  say(standing(relay));
+  relayLines(named.ways).forEach(say);
   say(
     relay.state === "nobody_paired"
       ? "Next: monad device pair. No phone pairs through a relay, so for that monad device expose --home or monad device expose has to be on."
       : "monad device list says how it stands. A paired phone hears of it the next time that it reaches this computer. An app that knows no relays yet leaves it out.",
   );
-  say("monad device unexpose --relay switches it off.");
+  if (named.ways.relayBefore) {
+    whoHeard(named.ways, await control.devices(), (old) => endsLineTo(home, old)).forEach(say);
+  }
+  say(`monad device unexpose --relay ${named.ways.relayBefore ? "ends both lines" : "switches it off"}.`);
   return 0;
 }
 
-export async function unexposeRelay({ control, terminal }: { control: PairingControl; terminal: Terminal }): Promise<number> {
-  const ended = await control.setRelay(null);
-  if (!ended.ok) {
-    terminal.write(`${whyNot(ended)}\n`);
+/** Has monadd call only the relay at `stays` of the two that it calls now, and says so, or why not. */
+export async function callOnly({ control, terminal }: { control: PairingControl; terminal: Terminal }, stays: string): Promise<boolean> {
+  const ended = await control.setRelay(stays, null);
+  terminal.write(ended.ok ? `monadd calls only the relay at ${stays} now.\n` : `${whyNot(ended)}\n`);
+  return ended.ok;
+}
+
+/** Ends the line to the relay at `address`, or to every one. */
+export async function unexposeRelay({ control, terminal, address }: { control: PairingControl; terminal: Terminal; address?: string }): Promise<number> {
+  const say = (text: string): void => terminal.write(`${text}\n`);
+  const now = await control.ways();
+  if (!now.ok) {
+    say(whyNot(now));
     return 1;
   }
-  terminal.write("monadd calls no relay any more, and what came through one was cut. A relay that you run goes on until you stop it.\n");
+  const calls = [now.ways.relay?.address, now.ways.relayBefore?.address].filter((each) => each !== undefined);
+  if (address !== undefined && !calls.includes(address)) {
+    say(`monadd calls no relay at ${address}.${calls.length === 0 ? "" : ` It calls ${calls.join(" and ")}.`} Nothing was changed.`);
+    return 1;
+  }
+  const stays = address === undefined ? undefined : calls.find((each) => each !== address);
+  if (stays !== undefined) {
+    const lost = whoLoses(now.ways, await control.devices(), stays);
+    if (!(await callOnly({ control, terminal }, stays))) {
+      return 1;
+    }
+    say(`What came through the one at ${address} was cut. If you run that one, it goes on until you stop it.`);
+    lost.forEach(say);
+    return 0;
+  }
+  const ended = await control.setRelay(null);
+  if (!ended.ok) {
+    say(whyNot(ended));
+    return 1;
+  }
+  say(
+    calls.length > 1
+      ? `monadd calls no relay any more, neither ${calls.join(" nor ")}, and what came through them was cut. A relay that you run goes on until you stop it.`
+      : "monadd calls no relay any more, and what came through one was cut. A relay that you run goes on until you stop it.",
+  );
   terminal.write(noWayLeft());
   return 0;
 }

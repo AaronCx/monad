@@ -44,8 +44,11 @@ export interface PairingControl {
   /** Whether the door for the home network may be open, which relay monadd calls, and how both stand (decision record 0023). */
   ways(): Promise<Answer<{ ways: WaysResponse }>>;
   setHome(home: boolean): Promise<Answer<{ ways: WaysResponse }>>;
-  /** Which relay monadd calls, "<host>:<port>", or null for none. */
-  setRelay(relay: string | null): Promise<Answer<{ ways: WaysResponse }>>;
+  /**
+   * Which relay monadd calls, "<host>:<port>", or null for none. `before` is the one that it calls beside it, and null none. Without it that
+   * is the one that it called until now.
+   */
+  setRelay(relay: string | null, before?: string | null): Promise<Answer<{ ways: WaysResponse }>>;
 }
 
 /** One request to the control API: its status, and its answer when that is JSON. */
@@ -140,6 +143,6 @@ export function daemonPairingControl(handle: DaemonHandle): PairingControl {
     },
     ways: () => ways("GET"),
     setHome: (home) => ways("PUT", { home }),
-    setRelay: (relay) => ways("PUT", { relay }),
+    setRelay: (relay, before) => ways("PUT", before === undefined ? { relay } : { relay, before }),
   };
 }

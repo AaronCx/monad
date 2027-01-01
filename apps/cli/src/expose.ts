@@ -1,4 +1,5 @@
-import { appConfigPath, readAppConfig, saveAppAddress, writeAppConfig } from "@aaroncx/engine";
+import { dirname } from "node:path";
+import { appConfigPath, readAppConfig, readRelayBefore, relayBeforePath, saveAppAddress, writeAppConfig } from "@aaroncx/engine";
 import { APP_DEFAULT_PORT, type AppConfig, RELAY_PORT, relayPlace, TailnetAddressSchema } from "@aaroncx/protocol";
 import { pidAlive, readDaemonInfo } from "./daemon.ts";
 import {
@@ -292,7 +293,8 @@ export async function unexposeDoor(deps: DoorDeps): Promise<number> {
     say("The door for the home network is still open. monad device unexpose --home closes it.");
   }
   if (relay !== undefined) {
-    say(`monadd still calls the relay at ${relay}. monad device unexpose --relay ends that.`);
+    const before = readRelayBefore(relay, relayBeforePath({ MONAD_HOME: dirname(deps.configPath) }));
+    say(`monadd still calls the relay${before === undefined ? ` at ${relay}` : `s at ${relay} and ${before}`}. monad device unexpose --relay ends that.`);
   }
   if (code === 0 && (home || relay !== undefined)) {
     say(

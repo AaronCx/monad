@@ -154,7 +154,7 @@ class Order {
       if (isToGoOn) {
         return await this.goTo(ordered.host, { ordered });
       }
-      writeNote(home, { saved: readNote(home).saved });
+      writeNote(home, { ...readNote(home), ordered: undefined });
       this.say("");
     }
     this.say("So that your phones reach this computer from anywhere, the two need a place to meet: a small server in the internet, which monad makes a relay.");
@@ -352,16 +352,17 @@ ${scriptFacts(script)}${
     const again = this.byAddress(host, [port]);
     const server = saved?.server;
     this.say(`A relay answers at port ${port}. Now monadd calls it.`);
-    const code = await haveItCalled(this.deps, {
+    return await haveItCalled(this.deps, {
       address,
       answers,
       before: this.before,
+      keep: () => writeNote(this.deps.home, { saved: { ...(server === undefined ? {} : { server }), address, named: true } }),
       words: {
         runs: [`The relay runs, and this computer reaches it at ${address}.`],
         refused: `A relay of monad's answers at ${address}, but it does not let this computer in. Either that is another one than yours, or the start script of that server was made without the name of this computer: ${name}.`,
         again: `To try again, run: ${again}`,
         byName: this.byAddress("<name>", [port]),
-        left: left && endingOf(left).after,
+        left: left ? [endingOf(left).after] : [],
         next:
           server === undefined
             ? [
@@ -372,10 +373,6 @@ ${scriptFacts(script)}${
             : [`For another computer of yours that uses this relay too, run there: ${again}`, `All other commands go to that server by ssh, such as monad relay status ${server}.`],
       },
     });
-    if (code === 0) {
-      writeNote(this.deps.home, { saved: { ...(server === undefined ? {} : { server }), address, named: true } });
-    }
-    return code;
   }
 
   /** What to look at where nobody answered, the most likely first. */

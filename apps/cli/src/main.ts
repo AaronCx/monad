@@ -102,7 +102,7 @@ function usage(): string {
     "                                   have monadd call a relay of yours, through which",
     "                                   paired phones come from anywhere, without",
     "                                   Tailscale (asks first)",
-    "  device unexpose [--home | --relay]",
+    "  device unexpose [--home | --relay [<host:port>]]",
     "                                   undo one of them",
     "  relay install [me@server]        make a rented server (Debian or Ubuntu) your relay,",
     "                                   through which paired phones come from anywhere, with",
