@@ -110,7 +110,7 @@ Claude reports no limit while paid extra usage is on in your Claude account and 
 
 Type AGREE to go on.
 > 
-The list is: opencode, Codex. To switch it off: monad next off
+The list is: opencode (opencode-acp=openrouter/z/glm), Codex (codex-acp). To switch it off: monad next off
 `);
     // What is written down is what the person read.
     const agreedAt = expect.any(String);
@@ -134,7 +134,7 @@ The list is: opencode, Codex. To switch it off: monad next off
     await run(["set", "codex", "claude", QWEN.backend], monadd, { answers: ["AGREE"] });
     monadd.calls.splice(0);
     // Also where nobody is at a terminal.
-    expect((await run(["set", QWEN.backend, "codex"], monadd, { interactive: false })).out).toBe("The list is: qwen3:8b, Codex. To switch it off: monad next off\n");
+    expect((await run(["set", QWEN.backend, "codex"], monadd, { interactive: false })).out).toBe("The list is: qwen3:8b (native:ollama/qwen3:8b), Codex (codex-acp). To switch it off: monad next off\n");
     expect(monadd.calls).toEqual(["keep native:ollama codex-acp"]);
     // One that is away is not lost by that, and nobody can be told of it what they would agree to.
     const away = standIn([CODEX, CLAUDE]);
@@ -144,8 +144,14 @@ The list is: opencode, Codex. To switch it off: monad next off
     expect(await failure(["set", "codex", "codex"], away)).toBe("codex-acp is there twice");
     expect(await failure(["set", "claude", "opencode-acp=openai/gpt-x"], away)).toContain('opencode has no model "openai/gpt-x" here');
     const other = await run(["set", LLAMA.backend], monadd, { answers: ["AGREE"] });
-    expect(other.out).toContain("\nNot on the list any more: qwen3:8b, Codex.\nType AGREE to go on.\n");
+    expect(other.out).toContain("\nNot on the list any more: qwen3:8b (native:ollama/qwen3:8b), Codex (codex-acp).\nType AGREE to go on.\n");
     expect(monadd.list_.map(({ backend }) => backend)).toEqual([LLAMA.backend]);
+    // Two can have one name, and the one that comes is not to read like the one that goes.
+    const models = standIn();
+    await run(["set", "opencode=openai/gpt-x"], models, { answers: ["AGREE"] });
+    const swapped = await run(["set", "opencode=openrouter/z/glm"], models, { answers: ["AGREE"] });
+    expect(swapped.out).toContain("\nNot on the list any more: opencode (opencode-acp=openai/gpt-x).\n");
+    expect(swapped.out).toEndWith("The list is: opencode (opencode-acp=openrouter/z/glm). To switch it off: monad next off\n");
     // It is on the list, and leads to another server by now.
     const moved = standIn([{ ...QWEN, mark: "another" }]);
     moved.list_.push({ ...QWEN, agreedAt: "" });
@@ -271,7 +277,7 @@ test("against a real monadd: the word, what it has then, another order by a requ
   expect(before.offers.find(({ id }) => id === "claude-acp")).toMatchObject({ name: "Claude", ready: true, listed: false, mark: "company" });
 
   const { code, out } = await run(["set", "claude"], control, { answers: ["AGREE"] });
-  expect([code, out.split("\n").at(-2)]).toEqual([0, "The list is: Claude. To switch it off: monad next off"]);
+  expect([code, out.split("\n").at(-2)]).toEqual([0, "The list is: Claude (claude-acp). To switch it off: monad next off"]);
   expect(out).toContain("Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. It counts toward your Claude plan. With an API key, or with paid extra usage, you pay by use.");
   // Another program has the file open, which is how the command writes there too.
   const store = new SessionStore({ dbPath: database });
@@ -286,7 +292,7 @@ test("against a real monadd: the word, what it has then, another order by a requ
   };
   expect(await monad("next", "--help")).toEqual({ code: 0, out: `${nextUsage()}\n` });
   expect((await monad("next")).out).toContain("  1. Claude (claude-acp)\n     Ready.\n");
-  expect(await monad("next", "set", "claude")).toEqual({ code: 0, out: "The list is: Claude. To switch it off: monad next off\n" });
+  expect(await monad("next", "set", "claude")).toEqual({ code: 0, out: "The list is: Claude (claude-acp). To switch it off: monad next off\n" });
   expect((await monad("next", "off")).code).toBe(0);
   expect(store.next.list()).toEqual([]);
   expect(await monad("next", "set", "claude")).toEqual({ code: 1, out: "monad next set needs a terminal: a person reads what it means and types a word.\n" });

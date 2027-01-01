@@ -86,14 +86,14 @@ function runsOn(id: string): RunOptions {
 const idOf = ({ backend, model }: RunOptions): string => displayText(model === undefined ? backend : `${backend}=${model}`);
 const isSame = (one: RunOptions, other: RunOptions) => one.backend === other.backend && one.model === other.model;
 /** With the id, since two of opencode's have one name, and so have a local model and Claude Code on it. */
-const titleOf = (ai: NextEntry): string => `${displayText(ai.name)} (${idOf(ai)})${ai.paid ? ", paid by use" : ""}`;
-const namesOf = (ais: readonly NextEntry[]): string => ais.map(({ name }) => displayText(name)).join(", ");
+const nameOf = (ai: NextEntry): string => `${displayText(ai.name)} (${idOf(ai)})`;
+const namesOf = (ais: readonly NextEntry[]): string => ais.map(nameOf).join(", ");
 
 /** One after the other with a number, each with these lines below it. */
 function writeNumbered<T extends NextEntry>(ais: readonly T[], lines: (ai: T) => string[], terminal: Terminal): void {
   for (const [at, ai] of ais.entries()) {
     const below = lines(ai).filter((line) => line !== "");
-    terminal.write(`${String(at + 1).padStart(3)}. ${titleOf(ai)}\n${below.map((line) => `     ${displayText(line)}\n`).join("")}`);
+    terminal.write(`${String(at + 1).padStart(3)}. ${nameOf(ai)}${ai.paid ? ", paid by use" : ""}\n${below.map((line) => `     ${displayText(line)}\n`).join("")}`);
   }
 }
 /** Empty for one that is ready. */
