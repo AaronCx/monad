@@ -128,7 +128,8 @@ is looked for, and **Settings** has no such line.
 while it is at home. It needs no new pairing. For the first of the two the phone needs Tailscale as well, in the same
 Tailscale network. If the router gives the computer another address while the phone is away, the phone looks for its
 name in `.local` in a network where it has found it before. When that does not help either, tap **Pair again**, or
-give the computer a fixed address in the router.
+give the computer a fixed address in the router. A new router often has a new range of addresses, and that is another
+network to the phone: it says "can be reached only at home" there too. Then add the computer once more in **Settings**.
 
 In a house with two routers the line says "Through Tailscale" for as long as Tailscale works. Switch Tailscale off
 once to see whether the way at home works.

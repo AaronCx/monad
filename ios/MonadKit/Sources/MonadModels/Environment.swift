@@ -124,8 +124,10 @@ public enum Words {
         } else if way.isRefused {
             "\(notAllowed) Allow that in Settings: there is no other way to this computer."
         } else if way.isAwayFromHome {
+            // A router with other addresses is another network to this phone, also at home.
             "This phone finds it only in the computer's own network. Are both there, and is the computer awake? "
-                + "To reach it from elsewhere, it needs Tailscale or a relay. This phone has to be at home once more after that, to hear of it."
+                + "If so, it may have another address since: add it once more in Settings. To reach it from elsewhere, it needs Tailscale or a relay. "
+                + "This phone has to be at home once more after that, to hear of it."
         } else {
             "It did not answer in this network, and this phone finds it only at home. Is this its network, is it awake, does monadd run there, "
                 + "and does its firewall let monadd take connections? If it has another address since, pair again."

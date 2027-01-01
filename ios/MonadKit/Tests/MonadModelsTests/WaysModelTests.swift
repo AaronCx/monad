@@ -1066,8 +1066,10 @@ import Testing
 
     /// Nobody is told to switch on a Tailscale that the computer does not have. A new pairing helps only where the computer could have another address since.
     @Test(arguments: [
+        // A router with other addresses is another network to the phone.
         (false, .elsewhere, "This phone finds it only in the computer's own network. Are both there, and is the computer awake? "
-            + "To reach it from elsewhere, it needs Tailscale or a relay. This phone has to be at home once more after that, to hear of it."),
+            + "If so, it may have another address since: add it once more in Settings. To reach it from elsewhere, it needs Tailscale or a relay. "
+            + "This phone has to be at home once more after that, to hear of it."),
         (false, .silent, "It did not answer in this network, and this phone finds it only at home. Is this its network, is it awake, does monadd run there, "
             + "and does its firewall let monadd take connections? If it has another address since, pair again."),
         (false, .notAllowed, "\(notAllowed) Allow that in Settings: there is no other way to this computer."),
