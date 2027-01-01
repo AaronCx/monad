@@ -52,6 +52,8 @@ let resolver: ReturnType<typeof createMixedResolver>;
 let requests: ModelRequest[];
 let closing: (() => Promise<void>) | undefined;
 let handle: ReturnType<typeof createControlHandler>;
+/** How many turns ran as each began. */
+let began: number[];
 let reply: (request: ModelRequest, signal?: AbortSignal | null) => Response | Promise<Response>;
 
 function result(text: string, finishReason = "stop", usage: unknown = { prompt_tokens: 5, completion_tokens: 7, total_tokens: 12 }) {
@@ -97,7 +99,7 @@ function configure(gateway = GATEWAY, useHostedKey = true): void {
 
 function open() {
   resolver = createMixedResolver({ MONAD_HOME: dir }, fetchFixture);
-  return new MixedSessions(store, resolver, { projects });
+  return new MixedSessions(store, resolver, { projects, onTurn: () => began.push(sessions.turns) });
 }
 
 beforeEach(() => {
@@ -108,6 +110,7 @@ beforeEach(() => {
   manager = new SessionManager({ store: primaryStore, createBackend: () => { throw new Error("unexpected primary backend"); } });
   store = new SessionStore({ dbPath: join(dir, "mixed.db"), mixed: true });
   requests = [];
+  began = [];
   closing = undefined;
   reply = () => result(DRAFT);
   sessions = open();
@@ -769,6 +772,7 @@ test("cancellation retains the write claim until the first call settles and canc
     expect(() => another.cancel(id)).toThrow("another runner");
     // `monad daemon install` asks this before it stops monadd.
     expect((await control("GET", "/v1/status")).body.mixedTurns).toBe(1);
+    expect(began).toEqual([1]); // Said once it counts, so the computer does not fall asleep under it.
     expect((await control("POST", `/v1/mixed/${id}/cancel`)).status).toBe(200);
     expect(abort?.aborted).toBe(true);
     expect((await turn(id, review)).status).toBe(409);

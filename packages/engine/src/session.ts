@@ -3710,6 +3710,11 @@ export class SessionManager {
     return this.live.get(id)?.promptLock.inTurn === true;
   }
 
+  /** The sessions of which this process runs a turn. */
+  turns(): SessionId[] {
+    return [...this.live.values()].filter(({ promptLock }) => promptLock.inTurn).map(({ id }) => id);
+  }
+
   /**
    * The number in the log of the prompt whose turn runs, undefined while none does. For a turn of another monadd, also
    * one that is gone, it is the last prompt of the log.

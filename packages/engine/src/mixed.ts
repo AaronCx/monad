@@ -132,6 +132,8 @@ interface MixedSessionOptions {
   pid?: number;
   isProcessAlive?: (pid: number) => boolean;
   now?: () => number;
+  /** A turn began, which `turns` counts by then. */
+  onTurn?: () => void;
 }
 
 function processAlive(pid: number): boolean {
@@ -538,6 +540,7 @@ export class MixedSessions {
     });
     localClaims.set(id, started.seq);
     this.active.set(id, { seq: started.seq, device, abort, done });
+    this.options.onTurn?.();
     return { seq: started.seq, done };
   }
 
