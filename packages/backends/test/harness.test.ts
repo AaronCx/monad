@@ -34,7 +34,7 @@ const asked = () =>
 /** Claude's row, started as `bun fake-agent.ts <flags>`. */
 const fake = (...flags: string[]): AcpHarness => ({
   ...CLAUDE,
-  command: () => [process.execPath, FIXTURE, `--log=${logFile()}`, ...flags],
+  command: () => ({ argv: [process.execPath, FIXTURE, `--log=${logFile()}`, ...flags] }),
 });
 const look = (harness: AcpHarness, options: { signal?: AbortSignal; limitMs?: number } = {}) =>
   lookAtHarness(harness, { cwd: dir, signal: new AbortController().signal, ...options });
@@ -119,8 +119,8 @@ test("a program that is not installed: the reason, with its paths, is for this c
 test("a program that does not start, or ends before it answered", async () => {
   const nowhere = join(dir, "no-such-program");
   for (const [harness, command] of [
-    [{ ...CLAUDE, command: () => [nowhere] }, nowhere],
-    [{ ...CLAUDE, command: () => [process.execPath, "--version"] }, `${process.execPath} --version`],
+    [{ ...CLAUDE, command: () => ({ argv: [nowhere] }) }, nowhere],
+    [{ ...CLAUDE, command: () => ({ argv: [process.execPath, "--version"] }) }, `${process.execPath} --version`],
     [fake("--auth-status=exits"), `${process.execPath} ${FIXTURE} --log=${logFile()} --auth-status=exits`],
   ] as Array<[AcpHarness, string]>) {
     expect(await look(harness)).toEqual({

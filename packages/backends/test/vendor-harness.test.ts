@@ -67,10 +67,10 @@ test.skipIf(VENDOR === undefined).each([
   60_000,
 );
 
-function start(more: Record<string, string> = {}, cwd = "cwd"): Promise<AcpClientBackend> {
+async function start(more: Record<string, string> = {}, cwd = "cwd"): Promise<AcpClientBackend> {
   return AcpClientBackend.start({
     harness: row,
-    command: row.command(process.env),
+    command: (await row.command(process.env)).argv,
     cwd: join(root, cwd),
     env: { ...env, PATH: process.env.PATH, ANTHROPIC_API_KEY: "test-key-for-a-loopback-api", ...more },
     stderr: "ignore",

@@ -176,7 +176,7 @@ test("a phone learns what is wrong, and only the computer learns where", async (
   }
 });
 
-test.skipIf(VENDOR === undefined || findNode(process.env).node === null)("who gets a message with the pinned Claude Code goes by the person's settings as they are now", async () => {
+test.skipIf(VENDOR === undefined || (await findNode(process.env)).node === null)("who gets a message with the pinned Claude Code goes by the person's settings as they are now", async () => {
   // Signed in with a key that is none: the question who is signed in sends nothing.
   const settings = (env: Record<string, string> = {}) => {
     mkdirSync(join(home, ".claude"), { recursive: true });

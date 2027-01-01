@@ -52,23 +52,23 @@ export const CODEX_HARNESS: AcpHarness = {
   // Every model in the list of the pinned Codex does.
   seesPictures: true,
   version: CODEX_VERSION,
-  command: (env) => {
+  command: async (env, signal) => {
     const { codex } = resolveCodexPair(env);
-    requireNode(env);
-    return [codex];
+    await requireNode(env, undefined, signal);
+    return { argv: [codex] }; // No node runs this one, so none has a folder for its PATH.
   },
   options: { model: "model", effort: "reasoning_effort" },
   planPool: "codex",
   signInState: askSignIn,
 };
 
-/** The node that the adapter runs under. Throws, and says what to do, where there is none. */
-export function requireNode(env: Env, nodeDir?: string): string {
-  const { node, searched } = findNode(env, nodeDir);
+/** The node that the adapter runs under, and what goes on the PATH with it (CommandLine.nodeFolder). Throws, and says what to do, where there is none. */
+export async function requireNode(env: Env, nodeDir?: string, signal?: AbortSignal): Promise<{ node: string; nodeFolder?: string }> {
+  const { node, folder, searched, advice } = await findNode(env, nodeDir, undefined, signal);
   if (node === null) {
-    throw new Error(`codex-acp needs node >= 22 and none was found ${searched}; install node`);
+    throw new Error(`codex-acp needs node >= 22 and none was found ${searched}; ${advice}`);
   }
-  return node;
+  return { node, nodeFolder: folder };
 }
 
 /**

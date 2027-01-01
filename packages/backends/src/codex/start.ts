@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join, parse } from "node:path";
 import { BackendSetupError, containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
-import { defaultChildEnv, isCompiled, vendorGitEnv } from "../claude.ts";
+import { defaultChildEnv, isCompiled, vendorGitEnv, withNodeFolder } from "../claude.ts";
 import { GateError } from "./gate.ts";
 import { requireNode } from "./harness.ts";
 import { codexHome, machineFolder } from "./home.ts";
@@ -211,10 +211,11 @@ async function movedCommands(folder: string, own: string, env: Env, signal: Abor
 }
 
 /** The programs that a person sets up once. */
-function programsOf({ pair, nodeDir }: CodexStartOptions, env: Env): Required<CodexStartOptions>["pair"] & { node: string } {
+async function programsOf({ pair, nodeDir, signal }: CodexStartOptions, env: Env): Promise<Required<CodexStartOptions>["pair"] & { node: string; nodeFolder?: string }> {
   try {
-    return { ...(pair ?? resolveCodexPair(env)), node: requireNode(env, nodeDir) };
+    return { ...(pair ?? resolveCodexPair(env)), ...(await requireNode(env, nodeDir, signal)) };
   } catch (error) {
+    signal?.throwIfAborted();
     throw new BackendSetupError((error as Error).message, "Codex is not set up for monad. On the computer run: monad harness");
   }
 }
@@ -235,8 +236,8 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
       "This folder holds monad's own files or lies among them, and a command in it could change what makes Codex ask. So monad does not start Codex here. Pick another folder.",
     );
   }
-  const { adapter, codex, node } = programsOf(options, env);
-  const base = defaultChildEnv({ nodeDir: options.nodeDir }, process.platform, env);
+  const { adapter, codex, node, nodeFolder } = await programsOf(options, env);
+  const base = withNodeFolder(defaultChildEnv({ nodeDir: options.nodeDir }, process.platform, env), nodeFolder);
   const git = await vendorGitEnv(options.trust ?? "untrusted", cwd, base, options.strangersConfig ?? true, signal);
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-start-")));
   const dispose = () => takeAway(folder);

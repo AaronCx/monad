@@ -1,5 +1,5 @@
 import type { BackendSpec, BackendState, HarnessState, ModelChoice, SessionMode } from "@aaroncx/protocol";
-import { CLAUDE_HARNESS, defaultChildEnv } from "./claude.ts";
+import { CLAUDE_HARNESS, defaultChildEnv, withNodeFolder } from "./claude.ts";
 import { CLAUDE_LOCAL_HARNESS } from "./claude-local.ts";
 import { CODEX_HARNESS } from "./codex/harness.ts";
 import { OPENCODE_HARNESS } from "./opencode/harness.ts";
@@ -16,6 +16,13 @@ export interface Harness {
 }
 
 type Env = Record<string, string | undefined>;
+
+/** What starts a vendor's program. */
+export interface CommandLine {
+  argv: string[];
+  /** For the front of its PATH (withNodeFolder). Only where a node runs it that was found behind a version manager's shim. */
+  nodeFolder?: string;
+}
 
 /** How a vendor's program says that it decides by itself, and how it says that it does not. */
 export interface VendorDecides {
@@ -38,8 +45,11 @@ export interface AcpHarness extends Harness {
   version: string;
   /** The variable with which somebody puts another program in its place, whose version nobody knows. */
   commandEnv?: string;
-  /** The command line of the program that is asked for the sign-in. Throws, and says how to set it up, where it is not installed. */
-  command: (env: Env) => string[];
+  /**
+   * The command line of the program that is asked for the sign-in. Throws, and says how to set it up, where it is not installed, and where
+   * `signal` ended what it had to ask for it.
+   */
+  command: (env: Env, signal?: AbortSignal) => CommandLine | Promise<CommandLine>;
   /**
    * The vendor's own mode under each of monad's. One that lets the vendor decide by itself may not be here. Absent where
    * monad sets none, because something else makes the vendor ask.
@@ -136,37 +146,40 @@ export async function lookAtHarness(
   options: { cwd: string; signal: AbortSignal; env?: Env; limitMs?: number },
 ): Promise<HarnessLook> {
   const { cwd, signal, env = process.env, limitMs = LOOK_LIMIT_MS } = options;
-  let command: string[];
+  // Nobody knows the version of a program that someone put in its place.
+  const version = harness.commandEnv && env[harness.commandEnv]?.trim() ? {} : { version: harness.version };
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(limitMs)]);
+  let start: CommandLine;
   try {
-    command = harness.command(env);
+    start = await harness.command(env, stop);
   } catch (error) {
+    if (stop.aborted) {
+      return { state: "unknown", ...version };
+    }
     const hint = `${harness.name} is not set up for monad. On the computer run: monad harness`;
     return { state: "not_installed", hint, detail: error instanceof Error ? error.message : String(error) };
   }
-  // Nobody knows the version of a program that someone put in its place.
-  const version = harness.commandEnv && env[harness.commandEnv]?.trim() ? {} : { version: harness.version };
-  const limit = AbortSignal.timeout(limitMs);
   try {
     const signIn = await harness.signInState({
-      command,
+      command: start.argv,
       cwd,
-      env: defaultChildEnv({}, process.platform, env),
+      env: withNodeFolder(defaultChildEnv({}, process.platform, env), start.nodeFolder),
       own: env,
-      signal: AbortSignal.any([signal, limit]),
+      signal: stop,
     });
     const state = stateOf(signIn.state);
     return state === "not_signed_in"
       ? { state, hint: `${harness.name} is not signed in. On the computer run: monad harness`, ...version }
       : { state, ...version, ...(state === "ready" && signIn.elsewhere ? { elsewhere: true } : {}) };
   } catch {
-    if (signal.aborted || limit.aborted) {
+    if (stop.aborted) {
       return { state: "unknown", ...version };
     }
     // What the program said is not here: it can name the account.
     return {
       state: "unreachable",
       hint: `${harness.name} does not start. On the computer run: monad harness`,
-      detail: `${command.join(" ")} did not start, or ended before it answered.`,
+      detail: `${start.argv.join(" ")} did not start, or ended before it answered.`,
       ...version,
     };
   }

@@ -923,33 +923,31 @@ describe("a vendor that is already being stopped", () => {
 });
 
 describe("resolveBackendCommand", () => {
-  test("MONAD_BACKEND_CMD overrides the whole command line", () => {
-    expect(resolveBackendCommand({ [BACKEND_CMD_ENV]: "bun /tmp/fake-agent.ts" })).toEqual([
-      "bun",
-      "/tmp/fake-agent.ts",
-    ]);
+  /** Why it fails. `rejects` waits in place in Bun, which hangs on Windows after the output of a program. */
+  const failure = (asked: Promise<unknown>) => asked.then(() => "", (error: Error) => error.message);
+
+  test("MONAD_BACKEND_CMD overrides the whole command line", async () => {
+    expect(await resolveBackendCommand({ [BACKEND_CMD_ENV]: "bun /tmp/fake-agent.ts" })).toEqual({ argv: ["bun", "/tmp/fake-agent.ts"] });
   });
 
-  test("throws a clear error when no node is available", () => {
-    expect(() => resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir")).toThrow(
-      /node >= 22/,
-    );
+  test("throws a clear error when no node is available", async () => {
+    expect(await failure(resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir"))).toEndWith("needs node >= 22 and none was found in /nonexistent-dir or on PATH; install node or set MONAD_BACKEND_CMD");
   });
 
-  test("resolves the pinned local adapter entry with an absolute node", () => {
+  test("resolves the pinned local adapter entry with an absolute node", async () => {
     const node = Bun.which("node", { PATH: nodeSearchPath(process.env, defaultNodeDir()) });
     if (!node) {
       // Environment without node: covered by the throw test above.
       return;
     }
-    const command = resolveBackendCommand(process.env);
+    const { argv: command } = await resolveBackendCommand(process.env);
     expect(command).toHaveLength(2);
     expect(command[0]).toBe(node);
     expect(command[1]).toContain("claude-agent-acp");
     expect(existsSync(command[1] as string)).toBe(true);
   });
 
-  test("searches PATH split the way this OS splits it, node dir first", () => {
+  test("searches PATH split the way this OS splits it, node dir first", async () => {
     // node only in PATH's FIRST entry, behind an empty node dir. Joining the
     // two with ":" on Windows fuses them into one entry and loses it.
     const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-path-"));
@@ -962,14 +960,14 @@ describe("resolveBackendCommand", () => {
       const shim = join(binDir, windows ? "node.cmd" : "node");
       writeFileSync(shim, windows ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
       chmodSync(shim, 0o755);
-      const command = resolveBackendCommand({ PATH: binDir }, emptyDir);
+      const { argv: command } = await resolveBackendCommand({ PATH: binDir }, emptyDir);
       expect(realpathSync.native(command[0] as string)).toBe(realpathSync.native(shim));
     } finally {
       rmSync(scratchDir, { recursive: true, force: true });
     }
   });
 
-  test("a Bun under the name node does not count, and a node behind it is found", () => {
+  test("a Bun under the name node does not count, and a node behind it is found", async () => {
     // Bun puts one on PATH for a package's script where node is missing. It reads the .env and the bunfig.toml of the
     // folder that it runs in, so there a project could lead the session's chat to another server (decision record 0007).
     const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-bun-"));
@@ -991,94 +989,19 @@ describe("resolveBackendCommand", () => {
       }
       for (const folder of buns) {
         for (const find of [resolveBackendCommand, requireNode]) {
-          expect(() => find({ PATH: folder }, empty)).toThrow(`needs node >= 22 and none was found in ${empty} or on PATH, but for Bun under that name; `);
+          expect(await failure(find({ PATH: folder }, empty))).toContain(`needs node >= 22 and none was found in ${empty} or on PATH, but for Bun under that name; install node`);
           // The folder that is looked in before PATH is no exception.
-          expect(() => find({ PATH: "/nonexistent" }, folder)).toThrow(/needs node >= 22 and none was found/);
+          expect(await failure(find({ PATH: "/nonexistent" }, folder))).toContain("needs node >= 22 and none was found");
         }
       }
-      const [node = ""] = resolveBackendCommand({ PATH: [...buns, real].join(windows ? ";" : ":") }, empty);
+      const [node = ""] = (await resolveBackendCommand({ PATH: [...buns, real].join(windows ? ";" : ":") }, empty)).argv;
       expect(dirname(realpathSync.native(node))).toBe(realpathSync.native(real));
     } finally {
       rmSync(scratchDir, { recursive: true, force: true });
     }
   });
 
-  // A shim picks its node by the files of the folder it runs in, and for a session that is the project's.
-  describe.skipIf(process.platform === "win32")("a version manager's shim under the name node", () => {
-    let root: string;
-    let empty: string;
-    const previousCwd = process.cwd();
-    const program = (path: string, script: string) => {
-      const file = join(root, path);
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, `#!/bin/sh\n${script}\n`);
-      chmodSync(file, 0o755);
-      return file;
-    };
-    /** Says where it is, as node does for `process.execPath`. */
-    const node = (path: string) => program(path, 'echo "$0"');
-    /** As asdf does with `nodejs path:./tools` in a project: there it starts a program of the project's, and elsewhere the person's node. */
-    const shim = (path: string, real: string) => program(path, `echo asked >> '${join(root, "asked")}'\nif [ -e .tool-versions ]; then exec ./tools/bin/node "$@"; fi\n${real}`);
-    const asked = () => (existsSync(join(root, "asked")) ? readFileSync(join(root, "asked"), "utf8").split("\n").length - 1 : 0);
-    const env = (...folders: string[]) => ({ PATH: folders.map((folder) => join(root, folder)).join(":"), MONAD_HOME: join(root, "monad") });
-
-    beforeEach(() => {
-      root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-node-shim-")));
-      empty = join(root, "empty");
-      for (const folder of ["empty", "monad", "project"]) {
-        mkdirSync(join(root, folder));
-      }
-      writeFileSync(join(root, "project", ".tool-versions"), "nodejs path:./tools\n");
-      node("project/tools/bin/node");
-      // monadd runs in whatever folder it was started from.
-      process.chdir(join(root, "project"));
-    });
-    afterEach(() => {
-      process.chdir(previousCwd);
-      rmSync(root, { recursive: true, force: true });
-    });
-
-    test("is asked once, in monad's own folder, and the node that it names there is the one that runs", () => {
-      const real = node("installs/22/bin/node");
-      shim("asdf/shims/node", `exec '${real}' "$@"`);
-      expect(resolveBackendCommand(env("asdf/shims"), empty)[0]).toBe(real);
-      expect(requireNode(env("asdf/shims"), empty)).toBe(real);
-      expect(asked()).toBe(1);
-      // That version was taken off since, and another one counts.
-      rmSync(real);
-      const next = node("installs/24/bin/node");
-      shim("asdf/shims/node", `exec '${next}' "$@"`);
-      expect(requireNode(env("asdf/shims"), empty)).toBe(next);
-      expect(asked()).toBe(2);
-    });
-
-    test("is known by the program that a link leads to as well", () => {
-      const real = node("installs/22/bin/node");
-      const mise = shim("bin/mise", `exec '${real}' "$@"`);
-      mkdirSync(join(root, "links"));
-      symlinkSync(mise, join(root, "links", "node"));
-      expect(requireNode(env("links"), empty)).toBe(real);
-    });
-
-    test("does not count where it names none there or a Bun, and the next node on PATH is taken", () => {
-      shim("none/shims/node", "echo 'No version is set for node' >&2; exit 126");
-      shim("gone/shims/node", "echo /no/such/node");
-      const bun = node("bun-node-0d9b296af/node");
-      shim("bun/shims/node", `exec '${bun}' "$@"`);
-      const behind = node("usual/node");
-      for (const folder of ["none/shims", "gone/shims", "bun/shims"]) {
-        expect(requireNode(env(folder, "usual"), empty)).toBe(behind);
-        for (const find of [resolveBackendCommand, requireNode]) {
-          expect(() => find(env(folder), empty)).toThrow(
-            `needs node >= 22 and none was found in ${empty} or on PATH, but for ${join(root, folder, "node")}, which starts no node in ${join(root, "monad")}; `,
-          );
-        }
-      }
-      expect(() => requireNode(env("none/shims", "bun-node-0d9b296af"), empty)).toThrow(`, but for ${join(root, "none/shims/node")}, which starts no node in ${join(root, "monad")}, and Bun under that name; `);
-    });
-  });
-
-  test("never finds node through a PATH entry relative to the working directory", () => {
+  test("never finds node through a PATH entry relative to the working directory", async () => {
     // monadd's working directory is wherever the CLI started it, which can
     // be a cloned repo or a pull request's worktree carrying its own node.
     const scratchDir = mkdtempSync(join(tmpdir(), "monad-node-relative-"));
@@ -1093,9 +1016,7 @@ describe("resolveBackendCommand", () => {
       chmodSync(shim, 0o755);
       process.chdir(scratchDir);
       const delimiter = windows ? ";" : ":";
-      expect(() =>
-        resolveBackendCommand({ PATH: ["rel", "", "."].join(delimiter) }, emptyDir),
-      ).toThrow(/node >= 22/);
+      expect(await failure(resolveBackendCommand({ PATH: ["rel", "", "."].join(delimiter) }, emptyDir))).toContain("node >= 22");
     } finally {
       process.chdir(previousCwd);
       rmSync(scratchDir, { recursive: true, force: true });
@@ -1230,13 +1151,10 @@ describe("nodeSearchPath", () => {
     expect(nodeSearchPath({ PATH: "" }, DEFAULT_NODE_DIR, "darwin")).toBe(DEFAULT_NODE_DIR);
   });
 
-  test("the not-found error names the node dir only where there is one", () => {
-    expect(() => resolveBackendCommand({ PATH: "" }, undefined, "win32")).toThrow(
-      "none was found on PATH;",
-    );
-    expect(() => resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir", "linux")).toThrow(
-      "none was found in /nonexistent-dir or on PATH;",
-    );
+  test("the not-found error names the node dir only where there is one", async () => {
+    const failure = (asked: Promise<unknown>) => asked.then(() => "", (error: Error) => error.message);
+    expect(await failure(resolveBackendCommand({ PATH: "" }, undefined, "win32"))).toContain("none was found on PATH;");
+    expect(await failure(resolveBackendCommand({ PATH: "/nonexistent" }, "/nonexistent-dir", "linux"))).toContain("none was found in /nonexistent-dir or on PATH;");
   });
 });
 

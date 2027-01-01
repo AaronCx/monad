@@ -49,6 +49,7 @@ afterEach(async () => {
 });
 
 const vendorTest = test.skipIf(VENDOR === undefined);
+const NODE = (await findNode(process.env)).node;
 
 // Every test with the real vendor is skipped where it is not found, as after a version that only moves its program.
 test.skipIf(process.platform === "win32")("the pinned vendor is there, on every system but Windows", () => {
@@ -1189,7 +1190,6 @@ describe("what a project brings", () => {
     ["started from the phone in a copy, fix", () => inCopy("fix")],
   ];
   const mark = (name: string) => `/usr/bin/touch '${join(place.marks, name)}'`;
-  const NODE = findNode(process.env).node;
   const WORDS = "WHAT THE USER SAYS";
   /** Another company in Anthropic's place, here the one whose requests have the form that the fake server reads. */
   const switchedTo = (url: string) => ({ CLAUDE_CODE_USE_FOUNDRY: "1", ANTHROPIC_FOUNDRY_BASE_URL: url, ANTHROPIC_FOUNDRY_API_KEY: "fake" });
@@ -1310,7 +1310,7 @@ describe("what a project brings", () => {
     place.put("monad/monad.db", "");
     const [shims, shim] = [join(place.root, "asdf", "shims"), join(place.root, "asdf", "shims", "node")];
     Bun.spawnSync(["chmod", "+x", shim, join(place.cwd, "tools/bin/node")]);
-    const { node } = findNode({ PATH: shims, MONAD_HOME: join(place.root, "monad") }, join(place.root, "nothing-here"));
+    const { node } = await findNode({ PATH: shims, MONAD_HOME: join(place.root, "monad") }, join(place.root, "nothing-here"));
     const turn = { prompt: WORDS, env: { ANTHROPIC_BASE_URL: undefined } };
     await vendorTurn(place, PHONE, { ...turn, under: node as string });
     expect([whoGot(own, elsewhere), place.made()]).toEqual([[true, false], []]);

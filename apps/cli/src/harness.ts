@@ -163,7 +163,7 @@ async function loginCodex(terminal: Terminal, options: CodexLoginOptions): Promi
     terminal.write(`${why}\n`);
     return 1;
   }
-  requireCodex(options.env);
+  await requireCodex(options.env);
   if (hasCodexSignIn(options.env)) {
     terminal.write("You are signed out of Codex for monad now, until this sign-in is finished.\n\n");
   }

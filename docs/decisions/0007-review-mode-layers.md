@@ -506,13 +506,25 @@ name of the file that a link leads to, and of its folder: somebody's own copy of
 A version manager's shim under the name `node` is the other way in: it picks what it starts by the files of the folder it runs in, and
 asdf takes `nodejs path:./tools` in a `.tool-versions` for a program of the project's. MEASURED on the same day with a stand-in that does
 that, since asdf is not on the development Mac: run through it, the adapter took its environment from that program, and the chat went to the
-project's server. RULE findNode: a shim is asked once, in monad's own folder, which node it starts there (`process.execPath`), and the adapter runs
-under that one in every session. Where it names none there, or a Bun, it does not count either. It is known by the rule with which the
+project's server. RULE findNode: a shim is asked in monad's own folder which node it starts there (`process.execPath`), and the adapter runs
+under that one. Where it names none there, or a Bun, it does not count either. It is known by the rule with which the
 checks of a pull request refuse one (record 0009): a folder named `shims`, or a program of mise, asdf, proto or volta behind the link. A script
 of somebody's own in node's place that goes by the files of a folder is not noticed.
 
+RULE nodeBehind: it is asked for each start and each look, since another default version has to count from the next one on, as it does with the
+shim itself. It has ten seconds, in which nothing else in monadd waits. What it says last counts, more than 64 KB of it are not an answer, and
+whatever it started ends with it. One that took too long is not asked again for a minute. One that answered at once that it has no version is,
+because a person who just set one would read the old answer otherwise.
+
+A shim also puts the folder of its version on the PATH of what it starts. RULE withNodeFolder: where the node was found behind a shim, monad does
+that, for Claude Code and for Codex's adapter, so that a person's own MCP servers that start with `npx` find the one of that version. Where no
+shim was in between the PATH is as it always was (record 0005).
+
 What it costs:
 
+- A version manager without a default version is refused ("set a default version of node in your version manager"), also in a project that sets
+  one, where it worked before. And a project that sets another version than the default one does not get it: the adapter, and the `node` and
+  `npx` that Claude Code finds by their names, are the default one's everywhere.
 - The project's skills, agents, commands and MCP servers, and whatever else its settings files say, are
   missing, also for the owner of the project at the computer. So are `CLAUDE.local.md`, the `CLAUDE.md`
   of folders above and below, and the rules with `paths:`. An `AGENTS.md` counts only where `CLAUDE.md`

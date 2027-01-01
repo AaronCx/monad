@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { delimiter, dirname, isAbsolute, join, posix, sep, win32 } from "node:path";
+import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import { isBunForNode, realPath, versionManagerShim } from "@aaroncx/checks";
@@ -8,7 +8,8 @@ import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engi
 import { isPathInside, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
-import type { AcpHarness } from "./harness.ts";
+import type { AcpHarness, CommandLine } from "./harness.ts";
+import { nodeBehind } from "./shim.ts";
 import { setUpCommand, vendorFolder } from "./vendor-folder.ts";
 
 /**
@@ -891,25 +892,27 @@ export function resolveClaudeAgentBin(
  * absolutely resolved node >= 22 running the pinned local adapter entry.
  * Running `<abs node> <abs entry>` sidesteps the shebang's env lookup, so a
  * launchd-started daemon works even with a bare PATH. `nodeDir` defaults to
- * defaultNodeDir(platform).
+ * defaultNodeDir(platform). `signal` ends the question to a version manager's
+ * shim, and then this throws.
  */
-export function resolveBackendCommand(
+export async function resolveBackendCommand(
   env: Record<string, string | undefined> = process.env,
   nodeDir?: string,
   platform: NodeJS.Platform = process.platform,
-): string[] {
+  signal?: AbortSignal,
+): Promise<CommandLine> {
   const override = env[BACKEND_CMD_ENV]?.trim();
   if (override) {
-    return override.split(/\s+/);
+    return { argv: override.split(/\s+/) };
   }
-  const { node, searched } = findNode(env, nodeDir, platform);
-  if (!node) {
+  const { node, folder, searched, advice } = await findNode(env, nodeDir, platform, signal);
+  if (node === null) {
     throw new Error(
       `claude-agent-acp needs node >= 22 and none was found ${searched}; ` +
-        `install node or set ${BACKEND_CMD_ENV}`,
+        `${advice} or set ${BACKEND_CMD_ENV}`,
     );
   }
-  return [node, resolveClaudeAgentBin(env)];
+  return { argv: [node, resolveClaudeAgentBin(env)], nodeFolder: folder };
 }
 
 /**
@@ -919,16 +922,21 @@ export function resolveBackendCommand(
  * - A Bun under that name does not count. It would read the project's `.env`, with another address for the chat in it, and run what
  *   the project's `bunfig.toml` names before anybody is asked. Node reads neither.
  * - A version manager's shim is not what runs, but the node that it starts outside of every project (nodeBehind). In a project it picks
- *   one by the project's files, and with asdf that can be a program of the project's.
+ *   one by the project's files, and with asdf that can be a program of the project's. The `folder` of such a node belongs in front of
+ *   the PATH of whatever is started with it (withNodeFolder).
+ *
+ * Where there is none, `advice` is what the person can do.
  */
-export function findNode(
+export async function findNode(
   env: Record<string, string | undefined>,
   nodeDir?: string,
   platform: NodeJS.Platform = process.platform,
-): { node: string | null; searched: string } {
+  signal?: AbortSignal,
+): Promise<{ node: string | null; folder?: string; searched: string; advice: string }> {
   const dir = nodeDir ?? defaultNodeDir(platform);
   const searched = dir === undefined ? "on PATH" : `in ${dir} or on PATH`;
   const passedOver = new Set<string>();
+  let advice = "install node";
   for (const PATH of nodeSearchPath(env, dir, platform).split(platform === "win32" ? win32.delimiter : posix.delimiter)) {
     const file = Bun.which("node", { PATH });
     if (file === null) {
@@ -939,49 +947,30 @@ export function findNode(
       passedOver.add("Bun under that name");
       continue;
     }
-    const node = versionManagerShim(file, real) ? nodeBehind(file, env) : file;
-    if (node !== undefined) {
-      return { node, searched };
+    if (!versionManagerShim(file, real)) {
+      return { node: file, searched, advice };
     }
-    passedOver.add(`${file}, which starts no node in ${monadStateDir(env)}`);
+    const node = await nodeBehind(file, env, { signal });
+    if (node !== undefined) {
+      return { node, folder: dirname(node), searched, advice };
+    }
+    passedOver.add(`${file}, which starts no node in ${monadStateDir(env)} within ten seconds`);
+    advice = "set a default version of node in your version manager"; // One that only a project sets does not count.
   }
-  return { node: null, searched: [searched, ...(passedOver.size > 0 ? [`but for ${[...passedOver].join(", and ")}`] : [])].join(", ") };
+  return { node: null, searched: [searched, ...(passedOver.size > 0 ? [`but for ${[...passedOver].join(", and ")}`] : [])].join(", "), advice };
 }
 
-/** What nodeBehind found, by the shim. */
-const behindShims = new Map<string, string>();
-/** One takes some tenths of a second, and nothing else runs in monadd meanwhile. */
-const SHIM_LIMIT_MS = 10_000;
-
 /**
- * The node that a version manager's shim starts in monad's own folder, which is the person's choice for every folder that says nothing
- * else. Asked once, and again where that version is gone. Undefined where it starts none there, or a Bun.
+ * `env` with this folder in front of its PATH. A version manager's shim does that for the node that it starts, so that whatever runs below
+ * it finds the `node` and the `npx` of that version, such as a person's own MCP servers in Claude Code. Where monad starts that node itself
+ * (findNode) nobody else would do it. Without a folder nothing changes.
  */
-function nodeBehind(shim: string, env: Record<string, string | undefined>): string | undefined {
-  const known = behindShims.get(shim);
-  if (known !== undefined && existsSync(known)) {
-    return known;
+export function withNodeFolder(env: Record<string, string | undefined>, folder: string | undefined, platform: NodeJS.Platform = process.platform): Record<string, string | undefined> {
+  if (folder === undefined) {
+    return env;
   }
-  let node: string;
-  try {
-    const asked = Bun.spawnSync([shim, "-p", "process.execPath"], {
-      cwd: monadStateDir(env),
-      env,
-      stdin: "ignore",
-      stderr: "ignore",
-      timeout: SHIM_LIMIT_MS,
-      killSignal: "SIGKILL",
-      windowsHide: true,
-    });
-    node = asked.stdout.toString().trim();
-  } catch {
-    return undefined; // It cannot be started, or monad has no folder yet.
-  }
-  if (!isAbsolute(node) || !existsSync(node) || isBunForNode(realPath(node) ?? node)) {
-    return undefined;
-  }
-  behindShims.set(shim, node);
-  return node;
+  const name = (platform === "win32" ? Object.keys(env).find((key) => key.toUpperCase() === "PATH") : undefined) ?? "PATH";
+  return { ...env, [name]: [folder, env[name]].filter(Boolean).join(platform === "win32" ? win32.delimiter : posix.delimiter) };
 }
 
 /**
@@ -1385,7 +1374,7 @@ export const CLAUDE_HARNESS: AcpHarness = {
   seesPictures: true,
   version: CLAUDE_CODE_VERSION,
   commandEnv: BACKEND_CMD_ENV,
-  command: resolveBackendCommand,
+  command: (env, signal) => resolveBackendCommand(env, undefined, undefined, signal),
   /**
    * Decision record 0007: review runs in plan mode (the vendor's own read-only
    * discipline under monad's review policy); fix and interactive run in
@@ -1436,7 +1425,7 @@ const startsFresh = (hooks: BackendHooks, error?: unknown): string => {
  */
 export function createClaudeBackend(options: ClaudeBackendOptions = {}): BackendFactory {
   return async (record, hooks: BackendHooks, signal) => {
-    const command = options.command ?? resolveBackendCommand(process.env, options.nodeDir);
+    const { argv: command, nodeFolder } = options.command ? { argv: options.command } : await resolveBackendCommand(process.env, options.nodeDir, undefined, signal);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
     const traits: VendorSessionTraits = {
@@ -1452,7 +1441,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
         notice: true,
       });
     }
-    const env = options.env ?? defaultChildEnv(options);
+    const env = withNodeFolder(options.env ?? defaultChildEnv(options), nodeFolder);
     const changed = await options.change?.(record, hooks, env, signal);
     const { harness, hooks: heard } = changed ?? { harness: CLAUDE_HARNESS, hooks };
     const rules = refusingRules(traits, record.cwd, env);

@@ -94,7 +94,7 @@ function claude(answer: string | Error): Promise<HarnessLook> {
       if (answer instanceof Error) {
         throw answer;
       }
-      return ["claude"];
+      return { argv: ["claude"] };
     },
     signInState: () => (answer === "ends" ? Promise.reject(new Error("closed")) : Promise.resolve({ state: answer as string })),
   };
