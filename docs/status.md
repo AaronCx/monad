@@ -62,7 +62,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app's side is the next row |
 | Claude Code on a local model, in the app | `feat/phone-local-models` | its own pull request: such a chat keeps its model, and agrees once more when the computer wants that. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
-| Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app does not read the new code yet, and no iPhone has tried it |
+| Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app's side is the next row |
+| Pairing without Tailscale, in the app | `feat/phone-pair-at-home` | its own pull request: see below. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
 | Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
 | Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried in a simulator, also with a real `monadd` and a made-up model, not on an iPhone |
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
@@ -169,8 +170,35 @@ Built 2026-12-30 on `feat/pair-at-home`, on top of the door for the home network
 - **The other commands say what comes next now:** `expose` that a paired phone needs no new pairing, `expose --relay` that nobody pairs through a relay, and `unexpose` which ways are still on, also without Tailscale.
 - A phone that paired at home has no Tailscale login, and none is compared for it later. The others are checked as before.
 - **Nobody pairs through a relay, now also not behind another request.** Its door reads only the first of a connection, and whoever named a known phone there first could ask for a pairing next.
-- `pairing-examples.json` is for the app's tests, also with links that only a Debug build may take. The app comes next: it reads the code with the camera only, and asks the addresses in it.
+- `pairing-examples.json` is for the app's tests, also with links that only a Debug build may take. The app's side is the next section.
 - Not tried: an iPhone, a real network at home, and a firewall.
+
+## Pairing without Tailscale, in the app
+
+Built 2026-12-31 on `feat/phone-pair-at-home`, on top of the way home, the photos and the way through a relay. The app reads the code of a computer without Tailscale and pairs with it in the network that both are in. `ios/README.md`,
+"Pair a computer", says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 2,537 pass, 0 fail: 1,062 of the engine (`MonadKit`), 1,475 of what the screens know and do (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and of the code in the place of a camera is in the release |
+| the UI tests and the pictures of it | in a simulator of the iPhone Duo with iOS 27.1, folded: the three new screen tests passed, and three older ones of a pairing. The new pictures were looked at in light, not in dark. The other screen tests were only compiled |
+| `make realtest`, an iPhone | not tried: the made-up computer of that test has Tailscale |
+
+- **Nobody hears of the pairing before he has shown the key of the code.** The phone greets all addresses at home at once, and Tailscale a second later where the code has a name there. The first one with the key is asked, and the connection that
+  takes the question compares the key once more. A pairing never goes through a relay.
+- **The screen names whoever answered by what was proved.** At home that is an address. What a code calls its computer stands below it, as a name that was not checked. Only Tailscale's certificate shows that a name is true.
+- **Such a code is for the camera only.** A pasted one is not taken, and nothing else can open one in the app. A code is known by the id of its pairing, because the screen and the link to copy have different texts for the same one. Where they
+  differ in more than the addresses at home, one of the two was changed. The code is over then, unless this phone had already confirmed it.
+- **The phone keeps where the pairing found the computer**, and hears at home when the computer gets Tailscale or a relay. No new pairing is needed for either. A list of ways that leaves none is not taken, because the phone could never hear a better one.
+- **Words for everything that can be in the way:** nobody there, no permission of iOS, no network, and somebody who was there a moment ago. Nobody is told to switch on a Tailscale that he does not have.
+
+Limits that remain:
+
+- The simulator has no camera, and it does not ask about the local network. So no one has seen when iOS asks during a pairing, what a no does to it and whether it goes on by itself after a yes. Guest networks, a firewall, two routers and the phone's
+  own hotspot were not tried either, nor whether a camera reads the longest code from a terminal.
+- A phone in no private network greets nobody at home, so a VPN into the house is not enough for a pairing.
+- When the router gives the computer another address while the phone is away, the name in `.local` or a new pairing helps.
 
 ## Pictures in a message
 
@@ -308,7 +336,7 @@ Limits that remain:
 
 - No iPhone has used it. Not known: what a person sees when iOS asks about the local network, how long the first knock takes after a long sleep, which error comes
   first when the phone leaves the house, and a firewall.
-- Pairing needs Tailscale still.
+- Pairing needed Tailscale still. "Pairing without Tailscale, in the app" above ended that.
 - In a house with two routers the phone takes the way at home only when nobody can be reached through Tailscale: it cannot see that both are in one house.
 - A conversation that comes through on neither way takes the other open ones along while the phone tries both in turn. Each of them goes on from its last event.
 
@@ -371,7 +399,7 @@ Limits that remain:
 
 - No iPhone has used it. A simulator has the network of its Mac, so it is not known whether an iPhone says as reliably that no connection was made, how long Tailscale takes to wake up there, and how mobile data does. A real
   server and a router were not tried either.
-- Pairing needs Tailscale still, and a phone hears of a relay only when it reaches the computer in another way first.
+- Nobody pairs through a relay, and a phone hears of one only when it reaches the computer in another way first.
 - A phone that is signed in to Tailscale with another account than at the pairing is refused there and does not try the relay by itself.
 - After a longer stop of `monadd` the phone can stay on the relay until its next reason to look, also when Tailscale works.
 
