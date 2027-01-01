@@ -173,6 +173,34 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with Window
     await staysStopped();
   });
 
+  test("where Windows does not switch its task on again, that is said, and what helps", async () => {
+    await monad(["daemon", "install"]);
+    await monad(["daemon", "stop"]);
+    account.set("locked");
+    const says = `monad: Windows did not switch on its task for monadd (ERROR: Access is denied.), so monadd does not start by itself. In a terminal that runs as administrator this does it: schtasks /change /tn ${TASK} /enable. Or monad daemon install has monadd start when you sign in.\n`;
+    const started = await monad(["daemon", "start"]);
+    expect(started).toMatchObject({ code: 0, err: says, out: `monadd started (pid ${account.served()?.pid}, port ${account.served()?.port})\n` });
+    expect((await monad(["daemon", "status"])).out).toStartWith("starts by itself: no, Windows has its task switched off (monad daemon install)\n");
+    // Each start tries it again, also one that finds a monadd at work.
+    expect(await monad(["daemon", "start"])).toMatchObject({ code: 0, err: says, out: expect.stringContaining("monadd already running") });
+    // The task cannot be replaced either, so what is left is the list of what starts at a sign-in.
+    account.set("refuses");
+    expect(await monad(["daemon", "install"])).toMatchObject({ code: 0, err: "" });
+    const before = account.served()?.pid;
+    await account.crash();
+    await passes("sign-in");
+    await another(before);
+    expect((await monad(["daemon", "status"])).out).toStartWith("starts by itself: when you sign in, and perhaps not after a crash\n");
+
+    // And once an administrator did that.
+    rmSync(join(account.system, "locked"));
+    rmSync(join(account.system, "refuses"));
+    await monad(["daemon", "install"]);
+    await monad(["daemon", "stop"]);
+    expect(await monad(["daemon", "start"])).toMatchObject({ code: 0, err: "" });
+    expect((await monad(["daemon", "status"])).out).toStartWith("starts by itself: yes\n");
+  });
+
   test("a monadd that somebody started and the one of the task do not fight", async () => {
     account.set("signed-out");
     // As over ssh: Windows says that it started the task, and did not.

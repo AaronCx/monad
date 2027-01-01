@@ -67,6 +67,7 @@ prints nothing there in return, unless its output goes into a file or a pipe.
 **A stop holds longer than on a Mac.** After five minutes the task would bring monadd back. So `monad daemon stop` switches it off, also for the next sign-in, and
 `monad daemon start` or another command that needs monadd switches it on. What counts is that it stands in `by-itself.json`, which the first program goes by, whatever started it: an account that
 made its task in an administrator's terminal may not be able to change it later, and Windows can have a task that it was too slow to speak of. So a stop is the same without a task.
+Where Windows does not let it switch the task on again, the command says so, and what helps.
 
 **Where Windows takes no task,** or `schtasks` does not answer for 15 seconds, `install` looks whether one is there all the same. One of monad's that starts this program is as good.
 Otherwise monadd goes into the account's list of what starts at a sign-in (the value `monadd` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`). Nothing brings it

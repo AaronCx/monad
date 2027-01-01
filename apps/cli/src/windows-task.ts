@@ -193,14 +193,23 @@ async function turn(task: Task, to: "/enable" | "/disable"): Promise<Said> {
   return isSo ? { ok: true, out: "", says: "" } : await run("schtasks", "/change", "/tn", task.name, to);
 }
 
-/** From now on monadd starts by itself again, whoever stopped it. Gives the task that does it, where one can. */
+/** From now on monadd starts by itself again, whoever stopped it, or it says why not. Gives the task that does it, where one can. */
 async function switchOn(): Promise<string | undefined> {
   const now = saved();
   if (now?.off) {
     write({ ...now, off: undefined });
   }
   const task = await ownTask(now);
-  return task !== undefined && (await turn(task, "/enable")).ok ? task.name : undefined;
+  if (task === undefined) {
+    return undefined;
+  }
+  const { ok, says } = await turn(task, "/enable");
+  if (!ok) {
+    console.error(
+      `monad: Windows did not switch on its task for monadd (${says}), so monadd does not start by itself. In a terminal that runs as administrator this does it: schtasks /change /tn ${task.name} /enable. Or monad daemon install has monadd start when you sign in.`,
+    );
+  }
+  return ok ? task.name : undefined;
 }
 
 async function createTask({ task = "", program }: ByItself): Promise<Said> {
@@ -341,7 +350,10 @@ export const windowsTask: Starter = {
     if (hasTask && now === undefined) {
       return "no, Windows shows no task of monad's (monad daemon install)";
     }
-    return job.off || now?.isOn === false ? "not before monad daemon start, or another monad command that needs it" : undefined;
+    if (job.off) {
+      return "not before monad daemon start, or another monad command that needs it";
+    }
+    return now?.isOn === false ? "no, Windows has its task switched off (monad daemon install)" : undefined;
   },
   async state() {
     const job = saved();

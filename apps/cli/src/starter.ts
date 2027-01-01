@@ -33,7 +33,7 @@ export interface Starter {
   load(): Promise<Taken>;
   /** Has the system start monadd. False where it does not. */
   start(): Promise<boolean>;
-  /** Has the system start it again by itself after it was stopped, where a stop takes that away. */
+  /** Has the system start it again by itself after it was stopped, where a stop takes that away. start() does that too. Both say where the system does not let them. */
   allow?(): Promise<void>;
   /** Has the system not start it again, until start(). Ends its monadd where the system does that. Says whether there was anything to do. */
   unload(): Promise<boolean>;
