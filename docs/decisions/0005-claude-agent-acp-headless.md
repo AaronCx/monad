@@ -279,7 +279,8 @@ moment the program began, so no other one that got the number is ended. Commands
 Code (`&`, `nohup`) are not touched, and neither are those of a Claude Code that needed the SIGKILL.
 The look is a `ps` on macOS (5 to 10 ms) and `/proc` on Linux. On Windows there is none, and a close
 waits for the adapter alone, as before. Where a look fails once the adapter is gone, monad still waits
-for Claude Code, by its number alone, but sends it no signal, and after 5 s its log says so.
+for Claude Code, by its number alone, but sends it no signal, and after 5 s its log says so. A `ps` gets
+one second: monadd waits for it on the spot, so one that hangs would hold up every session and phone.
 
 MEASURED on `windows-latest`: a write to the vendor's stdin is pending at first, and rejects with
 EPIPE when the vendor goes away. The stdin adapter dropped those promises, so monadd died of an

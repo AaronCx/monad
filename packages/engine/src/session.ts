@@ -603,9 +603,9 @@ const MAX_VENDOR_MODE_RESTORES_PER_TURN = 2;
  * How long shutdown waits, by default, for a backend still starting once it
  * has aborted that start (SessionManagerOptions.shutdownStartWaitMs). Longer
  * than the 9 s packages/backends takes at most to end a vendor and the
- * program that it started (AcpClientBackend.close), so a start that stops on
- * the abort has time to finish stopping, and shorter than the 30 s
- * `monad daemon stop` waits for monadd to exit.
+ * program that it started, unless `ps` hangs (AcpClientBackend.close), so a
+ * start that stops on the abort has time to finish stopping, and shorter
+ * than the 30 s `monad daemon stop` waits for monadd to exit.
  */
 const SHUTDOWN_START_WAIT_MS = 10_000;
 

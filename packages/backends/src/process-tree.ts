@@ -50,10 +50,20 @@ function inProc(pid: number): Running[] {
   }
 }
 
+/**
+ * How long a `ps` may take. It takes some milliseconds, but one that hangs would hold up all of monadd, every session and every phone:
+ * monadd waits for it on the spot, since a vendor's process must not end between the look and what comes after it.
+ */
+const PS_LIMIT_MS = 1_000;
+
 /** Of macOS, where a program says it. */
 function inPs(pids?: number[]): Running[] {
   const which = pids === undefined ? ["-x"] : ["-p", pids.join(",")];
-  const { stdout } = Bun.spawnSync(["/bin/ps", ...which, "-o", "pid=,ppid=,lstart="], { env: { LC_ALL: "C", TZ: "UTC" } });
+  const { stdout } = Bun.spawnSync(["/bin/ps", ...which, "-o", "pid=,ppid=,lstart="], {
+    env: { LC_ALL: "C", TZ: "UTC" },
+    timeout: PS_LIMIT_MS,
+    killSignal: "SIGKILL",
+  });
   return stdout.toString().split("\n").flatMap((row) => {
     const [, pid, parent, began] = /^\s*(\d+)\s+(\d+)\s+(.*\S)\s*$/.exec(row) ?? [];
     return began === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), began }];
@@ -62,8 +72,9 @@ function inPs(pids?: number[]): Running[] {
 
 /**
  * The processes of this account, or those with these numbers and monadd. Undefined where the system does not say, which is not the same
- * as none: a sandbox around monadd can forbid `ps`, a Linux can have no /proc, or no process or file is free for the look. On Windows
- * monad does not ask: there is no `ps`, and a PowerShell in its place would be started before each message and at each close.
+ * as none: a sandbox around monadd can forbid `ps`, a Linux can have no /proc, no process or file can be free for the look, and a `ps`
+ * can hang. On Windows monad does not ask: there is no `ps`, and a PowerShell in its place would be started before each message and at
+ * each close.
  */
 function processes(pids?: number[]): Running[] | undefined {
   const asked = pids && [process.pid, ...pids];

@@ -149,12 +149,28 @@ posix("the program that the adapter started", () => {
 
 /** On a Mac each of these can be made to happen. From a Linux nobody can take its /proc away for a test. */
 describe.skipIf(process.platform !== "darwin")("a computer that does not say which programs run", () => {
-  const noPs = () => {
-    const started = spyOn(Bun, "spawnSync").mockImplementation(() => {
-      throw new Error("EAGAIN: no process is free");
-    });
-    cleanups.push(() => started.mockRestore());
+  const { spawnSync } = Bun;
+  /** What becomes of each `ps` from here on, until the function that this gives is called. */
+  function insteadOfPs(instead: (options: object) => unknown): () => void {
+    const started = spyOn(Bun, "spawnSync").mockImplementation(((_: string[], options: object) => instead(options)) as never);
+    const back = () => started.mockRestore();
+    cleanups.push(back);
+    return back;
+  }
+  const cannotStart = () => {
+    throw new Error("EAGAIN: no process is free");
   };
+
+  test("holds monadd up for a second at most where its `ps` hangs, and the program is gone once the session is closed", async () => {
+    const { dir, pids, monadd, logged } = setUp("--program=300");
+    const manager = monadd();
+    const { id } = await manager.create({ cwd: dir, trust: "trusted" });
+    await say(manager, id);
+    const back = insteadOfPs((options) => spawnSync(["/bin/sleep", "15"], options));
+    const took = await timed(() => manager.close(id));
+    back();
+    expect([pids("program").filter(isRunning), took < 5_000, logged()]).toEqual([[], true, ""]);
+  });
 
   test("stops no message and no close: a Linux without /proc", async () => {
     const { dir, pids, monadd, logged } = setUp("--program=300");
@@ -172,7 +188,7 @@ describe.skipIf(process.platform !== "darwin")("a computer that does not say whi
     const [parent, child] = await family();
     const known = childrenOf(parent);
     const { logged } = setUp();
-    noPs();
+    insteadOfPs(cannotStart);
     const end = endPrograms(known, false, "a program");
     expect(await Promise.race([end, Bun.sleep(300).then(() => "it waits")])).toBe("it waits");
     process.kill(child, "SIGKILL");
@@ -183,7 +199,7 @@ describe.skipIf(process.platform !== "darwin")("a computer that does not say whi
     const [parent, child] = await family();
     const known = childrenOf(parent);
     const { logged } = setUp();
-    noPs();
+    insteadOfPs(cannotStart);
     const took = await timed(() => endPrograms(known, false, "a program"));
     expect([isRunning(child), took > 4_900, took < 7_000]).toEqual([true, true, true]);
     expect(logged()).toBe(`monadd: a program (${child}) did not end, and monad does not end it: the system does not say whether that number is still its own`);

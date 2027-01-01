@@ -861,7 +861,9 @@ export class AcpClientBackend implements SessionBackend {
    * Closes the connection and reaps the child (SIGKILL after a grace period),
    * and then the program that it started (endPrograms): whoever goes on in
    * the folder after this is alone in it. Together that is nine seconds at
-   * most. On Windows it waits for the child alone.
+   * most, and ten where the system's `ps` hangs, one second more for each
+   * other session that closes at the same time then (PS_LIMIT_MS). On
+   * Windows it waits for the child alone.
    * Every caller waits for all of it, not only the first:
    * the daemon's shutdown can find a session close still in progress, and
    * monadd exits right after it, taking the pending SIGKILL along.
