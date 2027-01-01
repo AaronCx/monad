@@ -701,15 +701,18 @@ import Testing
 
     /// It waited there and was taken back, so this phone does not keep it any more. `signs`: no finger brings it back either.
     @Test(arguments: [false, true]) func aFileThatIsNowhere(signs: Bool) async throws {
-        let first = try await open(signs: signs, phone: { $0.waitsOut = { _ in } }), store = first.machine.store, sha256 = try Self.hash(Self.logWords)
-        try await first.tap("first").value
+        let first = try await open(), store = first.machine.store, sha256 = try Self.hash(Self.logWords)
+        await first.send("first")
         try await first.got("first")
         await first.choose(files: Self.log)
-        try await first.tap("look").value
+        await first.send("look")
         #expect(first.states == [.queued])
         await first.talk.takeBack(try first.talk.firstBelow().id)
         try await eventually("it is in the field") { try await store.outbox(for: first.session).flatMap(ConversationModel.photos(in:))?.count == 1 }
+        // Only from here on, or the messages before it would need somebody who looks at them in time.
+        await first.host.set(signsMessages: signs, of: first.session)
         let stage = try await first.endAndStart(phone: { $0.waitsOut = { _ in } }), talk = stage.talk
+        #expect(talk.isSigned == signs)
         await stage.host.forget(photo: sha256)
         // This one is here, and what is said is not of it.
         await stage.choose(Self.one)
