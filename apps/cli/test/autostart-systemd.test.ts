@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pidAlive } from "../src/daemon.ts";
-import { unitText } from "../src/systemd.ts";
+import { isWsl, unitText } from "../src/systemd.ts";
 import { MadeUpAccount } from "./fixtures/made-up-account.ts";
 
 /**
@@ -253,6 +253,16 @@ describe.skipIf(process.platform === "win32")("monad daemon install, with system
       expect((await monad(["setup"], env)).out).toContain(`\nmonadd runs, and starts by itself when you sign in to this computer (pid ${account.served()?.pid}).\n`);
     });
   });
+});
+
+test("a container on a Windows PC is no WSL, although it runs on that kernel", () => {
+  const kernel = "5.15.167.4-microsoft-standard-WSL2";
+  const has = (...files: string[]) => (file: string) => files.includes(file);
+  expect(isWsl({}, kernel, has())).toBe(true);
+  expect([isWsl({}, kernel, has("/.dockerenv")), isWsl({}, kernel, has("/run/.containerenv"))]).toEqual([false, false]);
+  // One that somebody made out of a container has that file too, and WSL says its name.
+  expect(isWsl({ WSL_DISTRO_NAME: "Ubuntu" }, kernel, has("/.dockerenv"))).toBe(true);
+  expect(isWsl({}, "6.8.0-31-generic", has())).toBe(false);
 });
 
 test("the unit says when monadd starts again, and that it ends by itself", () => {

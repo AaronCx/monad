@@ -125,6 +125,14 @@ async function lingers(): Promise<boolean> {
   return ok && fields(out).Linger === "yes"; // It fails for an account that has neither a session nor this.
 }
 
+/**
+ * Whether this is a Linux of WSL's, which can have a systemd. The containers of a Windows PC run on the same kernel and cannot, and what helps
+ * in WSL would end all of them. But they do not have the name that WSL gives to what it starts.
+ */
+export function isWsl(env: Record<string, string | undefined> = process.env, kernel = release(), has: (file: string) => boolean = existsSync): boolean {
+  return Boolean(env.WSL_DISTRO_NAME) || (/microsoft/i.test(kernel) && !["/.dockerenv", "/run/.containerenv"].some(has));
+}
+
 /** For a shell, which puts the name in itself: it is not always in the environment. */
 const ENABLE_AS_ROOT = 'sudo loginctl enable-linger "$(id -un)"';
 const BY_HAND = "Until then monad daemon start starts it by hand, after each restart too.";
@@ -143,7 +151,7 @@ export const systemd: Starter = {
     if (isThere) {
       return `systemd does not answer for your account here (${look.says}). That is so after su or sudo, and over an ssh that opens no session. Sign in to this account directly and try again, or have Linux keep a systemd for it at all times: ${ENABLE_AS_ROOT}. ${BY_HAND}`;
     }
-    return process.env.WSL_DISTRO_NAME || /microsoft/i.test(release())
+    return isWsl()
       ? `systemd is what starts monadd by itself on Linux, and WSL runs without it here. Put the two lines [boot] and systemd=true into /etc/wsl.conf, run wsl --shutdown in Windows, open this Linux again and try again. ${BY_HAND}`
       : "systemd is what starts monadd by itself on Linux, and this one runs without it, as in a container. monad daemon start starts it by hand, after each restart too. Whatever starts programs here instead can run: monadd --foreground";
   },
