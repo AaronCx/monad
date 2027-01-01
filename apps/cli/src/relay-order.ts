@@ -70,7 +70,7 @@ export async function orderRelay(deps: RelayDeps, flags: OrderFlags, bySsh: (ser
   const order = new Order(deps, flags, now.ways.relay?.address);
   const { ordered } = readNote(home);
   if (flags.address !== undefined) {
-    return await order.goTo(flags.address, ordered);
+    return await order.goTo(flags.address, { ordered });
   }
   if (!terminal.interactive) {
     terminal.write(withoutTerminal(flags));
@@ -136,14 +136,14 @@ class Order {
     if (ordered !== undefined) {
       const isToGoOn = await this.typed(`The relay of the server that you ordered, ${ordered.host}, did not answer yet. Go on with it? [Y/n] `, (text) => text === "" || isYes(text));
       if (isToGoOn) {
-        return await this.goTo(ordered.host, ordered);
+        return await this.goTo(ordered.host, { ordered });
       }
       writeNote(home, { saved: readNote(home).saved });
       this.say("");
     }
     this.say("So that your phones reach this computer from anywhere, the two need a place to meet: a small server in the internet, which monad makes a relay.");
     if (this.before !== undefined) {
-      this.say(`They have one already, at ${this.before}. How that stands: monad relay status. This renews it, or takes another server in its place.`);
+      this.say(`They have one already, at ${this.before}. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 another server takes its place.`);
     }
     this.say("");
     this.say("  1  I have a server, and sign in to it with ssh");
@@ -160,20 +160,19 @@ class Order {
       case "2":
         return await this.newServer();
       default:
-        this.say("");
-        this.say(this.whatItMeans().join("\n"));
-        this.say("");
+        this.say(`\n${this.whatItMeans(this.flags.ports).join("\n")}\n`);
         return await this.goTo(await this.address(`The address of the server, as the provider shows it, ${EXAMPLE}: `));
     }
   }
 
   private async newServer(): Promise<number> {
     const { ports, allow } = this.flags;
+    const changes = this.whatChanges({ isCalled: false, left: readNote(this.deps.home).saved });
     const script = pastedScript(ports, [...new Set([await ownName(this.deps), ...allow])]);
     this.say(`
 You open an account at a provider and pay there, for the smallest servers some dollars a month. monad has nothing to do with that and recommends nobody. Its README has a table of what some of them take, with the day on which it was read.
 
-${this.whatItMeans().join("\n")}
+${this.whatItMeans(ports, changes).join("\n")}
 
   1. Open an account at a provider of servers, often called VPS or cloud servers. In the form of the order there has to be a field for a script: it is called "User data", "Startup script" or "Cloud-init", and is often below "Advanced" or "Additional options".
   2. Fill in the form, and do not order yet. Choose Ubuntu, the smallest size, and a place near to you. Leave it an IPv4 address of its own, if it asks.
@@ -192,7 +191,7 @@ ${scriptFacts(script)}${
     for (;;) {
       const address = await this.address(question, "script");
       if (address !== "script") {
-        return await this.goTo(address);
+        return await this.goTo(address, { isNew: true });
       }
       await this.handOver(script);
     }
@@ -239,17 +238,26 @@ ${scriptFacts(script)}${
     });
   }
 
-  /** What it is for the person that his phones come through this server. Without one it is about a server that is still to come. */
-  private whatItMeans(host?: string, { isCalled, left }: Known = { isCalled: false, left: readNote(this.deps.home).saved }): string[] {
+  /** What it is for the person that his phones come through a server, at one of these ports. */
+  private whatItMeans(ports: readonly number[], changes: string[] = []): string[] {
+    return [MONADD_CALLS, ...changes, ...openToAll(`port ${ports.join(" or ")}`)];
+  }
+
+  /** What becomes of the relay that monadd calls now. Only with an address it is known whether that is another one: a new server always is. */
+  private whatChanges({ isCalled, left }: Known, host?: string): string[] {
     const { before } = this;
+    if (before === undefined) {
+      return [];
+    }
+    const ending = left && endingOf(left).now;
+    if (!isCalled) {
+      return callsAnother(before, ending ? [ending] : []);
+    }
     return [
-      MONADD_CALLS,
-      ...(before === undefined || (isCalled && hostIn(before) === host)
-        ? []
-        : isCalled
-          ? [`It is the server that your phones know as ${before}, and they hear of the new name the next time that they reach this computer.`]
-          : callsAnother(before, left ? [endingOf(left).now] : [])),
-      ...openToAll(`port ${this.flags.ports.join(" or ")}`),
+      hostIn(before) === host
+        ? `${host} is the server whose relay monadd calls already.`
+        : `${host} leads to the server that your phones know as ${before}, and they hear of the new name the next time that they reach this computer.`,
+      ending ?? "Nothing is left behind by this, so keep that server.",
     ];
   }
 
@@ -261,8 +269,11 @@ ${scriptFacts(script)}${
 
   // -------------------------------------------------------------- the server is there
 
-  /** Waits until the relay there answers, and has monadd call it. The address is noted first, so that nothing is lost when somebody ends this. */
-  async goTo(host: string, ordered?: Ordered): Promise<number> {
+  /**
+   * Waits until the relay there answers, and has monadd call it. The address is noted first, so that nothing is lost when somebody ends this.
+   * With `isNew` the person was led through the order of that server, and has read what becomes of the one before.
+   */
+  async goTo(host: string, { ordered, isNew = false }: { ordered?: Ordered; isNew?: boolean } = {}): Promise<number> {
     const { home, isPublic, terminal } = this.deps;
     const isOrdered = ordered?.host === host;
     const place = isHost(host) ? await publicPlace(host, isPublic, "Name the public address that the provider shows.") : { why: `"${host}" is no address at which a phone finds a server.` };
@@ -279,11 +290,20 @@ ${scriptFacts(script)}${
     } else if (this.flags.port === undefined && noted !== undefined) {
       ports = [...new Set([noted, ...ports])];
     }
-    // Who typed the address in the conversation has read all of this, and so has who runs the same once more.
-    if (this.flags.address !== undefined && !(isOrdered && terminal.interactive)) {
-      this.say(`This has your phones and this computer meet at the server ${host}${known.saved?.server === undefined ? ", on which monad's start script made a relay" : ""}.`);
-      this.say(`${this.whatItMeans(host, known).join("\n")}\n`);
-      if (!(await agreed(this.deps, this.flags.yes, "install"))) {
+    const changes = this.whatChanges(known, host);
+    if (this.flags.address !== undefined) {
+      // Who runs the same once more has read all of this.
+      if (!(isOrdered && terminal.interactive)) {
+        this.say(`This has your phones and this computer meet at the server ${host}${known.saved?.server === undefined ? ", on which monad's start script made a relay" : ""}.`);
+        this.say(`${this.whatItMeans(ports, changes).join("\n")}\n`);
+        if (!(await agreed(this.deps, this.flags.yes, "install"))) {
+          return 1;
+        }
+      }
+    } else if (!isOrdered && changes.length > 0 && !(isNew && !known.isCalled)) {
+      // In the conversation the address comes last, and only now it is known what is still to say.
+      this.say(changes.join("\n"));
+      if (!known.isCalled && !(await agreed(this.deps, this.flags.yes, "install"))) {
         return 1;
       }
     }

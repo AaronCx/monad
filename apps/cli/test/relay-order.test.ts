@@ -296,17 +296,44 @@ To try again, run: monad relay install --address 127.0.0.1
     expect({ told, note: note() }).toEqual({ told: [], note: undefined });
   });
 
-  test("a relay from before: the person reads what becomes of it, before and after", async () => {
+  test("a relay from before: once the address says that it is another server, the person reads what becomes of it, and is asked", async () => {
     for (const [saved, now, after] of [
       [{ address: "198.51.100.7:443", named: true }, "Your server at 198.51.100.7 is not ended by that: it goes on, and costs what it costs.", "Your server at 198.51.100.7 still runs. Once your phones have heard of this one, delete it at the provider."],
       [{ server: TARGET, address: "198.51.100.7:443" }, `Once your phones know the new one: monad relay uninstall ${TARGET}`, `take it off: monad relay uninstall ${TARGET}`],
     ] as const) {
-      const { order, starts, ports, name, home, note } = atHome(scripted({ address: "198.51.100.7:443", state: "connected" }));
+      const { order, starts, ports, name, home, note, told } = atHome(scripted({ address: "198.51.100.7:443", state: "connected" }));
       await starts(pastedScript(ports, [name]));
       writeFileSync(join(home, "relay.json"), JSON.stringify(saved));
-      const { code, text } = await order(["3", "127.0.0.1"]);
+      const no = await order(["3", "127.0.0.1", ""]);
+      expect({ code: no.code, end: no.text.endsWith(`${GO_ON}\nNothing was changed.\n`), told, note: note() }).toEqual({ code: 1, end: true, told: [], note: saved });
+      const { code, text } = await order(["3", "127.0.0.1", "y"]);
       expect({ code, note: note() }).toEqual({ code: 0, note: { address: `127.0.0.1:${ports[0]}`, named: true } });
-      inOrder(text, "They have one already, at 198.51.100.7:443.", "It calls the relay at 198.51.100.7:443 now, and will not any more.", now, "The address of the server", "Looking for the relay", after);
+      inOrder(text, "They have one already, at 198.51.100.7:443. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 another server takes its place.\n", "The address of the server", "It calls the relay at 198.51.100.7:443 now, and will not any more.", now, GO_ON, "Looking for the relay", after);
+
+      // Who orders a new one reads it before that costs something, and is not asked a second time.
+      const next = atHome(scripted({ address: "198.51.100.7:443", state: "connected" }));
+      writeFileSync(join(next.home, "relay.json"), JSON.stringify(saved));
+      await next.starts(pastedScript(next.ports, [next.name]));
+      const ordered = await next.order(["2", "1", "127.0.0.1"]);
+      expect({ code: ordered.code, asked: ordered.asked }).toEqual({ code: 0, asked: [MENU, MENU, ADDRESS] });
+      inOrder(ordered.text, "It calls the relay at 198.51.100.7:443 now, and will not any more.", now, "  1. Open an account at a provider", "Looking for the relay", after);
+      expect(ordered.text.split("will not any more")).toHaveLength(2);
+    }
+  });
+
+  test("the address of the relay that works already: nothing is said to end, and nothing to be renewed", async () => {
+    const { order, starts, ports, port, name, note, told } = atHome();
+    await starts(pastedScript(ports, [name]));
+    expect((await order(["3", "127.0.0.1"])).code).toBe(0);
+    for (const answers of [["3", "127.0.0.1"], ["2", "3", "127.0.0.1"]]) {
+      const { code, text, asked } = await order(answers);
+      expect({ code, asks: asked.includes(GO_ON), told: told.at(-1), note: note() }).toEqual({ code: 0, asks: false, told: `127.0.0.1:${port}`, note: { address: `127.0.0.1:${port}`, named: true } });
+      expect(text).not.toContain("This renews it");
+      // For whoever said that he orders a new server, this takes back what he read of the one before.
+      const [, behind = ""] = text.split(/The address[^\n]*: \n/);
+      expect(behind).toStartWith("127.0.0.1 is the server whose relay monadd calls already.\nNothing is left behind by this, so keep that server.\nLooking for the relay");
+      expect(behind.replace(/^.*To end the relay, delete.*$/m, "")).not.toMatch(/is not ended|still runs|will not any more/);
+      expect({ answers, early: text.slice(0, text.indexOf("The address")).includes("will not any more") }).toEqual({ answers, early: answers[0] === "2" });
     }
   });
 });
@@ -322,7 +349,7 @@ describe.skipIf(process.platform === "win32")("a name of one's own for the serve
     expect({ code, told, note: note() }).toEqual({ code: 0, told: [`127.0.0.1:${port}`, `${OWN_NAME}:${port}`], note: { address: `${OWN_NAME}:${port}`, named: true } });
     const [plan = "", end = ""] = text.split(GO_ON);
     expect(plan).not.toMatch(GONE);
-    expect(plan).toContain(`\nIt is the server that your phones know as 127.0.0.1:${port}, and they hear of the new name the next time that they reach this computer.\n`);
+    expect(plan).toContain(`\n${OWN_NAME} leads to the server that your phones know as 127.0.0.1:${port}, and they hear of the new name the next time that they reach this computer.\nNothing is left behind by this, so keep that server.\n`);
     // What is said there of the server's end is how to end all of it one day.
     expect(end.replace(/^.*To end the relay, delete.*$/m, "")).not.toMatch(GONE);
   });
