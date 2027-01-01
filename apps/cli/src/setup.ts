@@ -3,10 +3,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   BACKEND_CMD_ENV,
+  CLAUDE_AGENT_ACP,
   CLAUDE_HARNESS,
   claudeAgentSearchRoots,
   claudeFetchSize,
   fetchClaudeAdapter,
+  fetchedClaudeAdapter,
   findNode,
   hasClaudeAdapter,
   lookAtHarness,
@@ -69,6 +71,20 @@ async function whyNoNode(): Promise<string | undefined> {
   return Number(version.match(/^v(\d+)\./)?.[1] ?? 0) >= 22 ? undefined : `Claude Code's adapter needs Node.js 22 or later, and the one at ${node} is ${version || "none"}. ${get}`;
 }
 
+/** What is missing of Claude Code, and what is fetched for it. */
+function whatItFetches(): string {
+  const { fetched, kept } = claudeFetchSize();
+  const from = (about: string) => `from npm's registry into ${vendorFolder()}: ${about} ${fetched} MB, and ${kept} MB on the disk.`;
+  const there = fetchedClaudeAdapter();
+  if (there === undefined) {
+    return `Claude Code, and the adapter through which monad speaks with it, are not here yet. monad fetches both ${from("about")}`;
+  }
+  if (there === CLAUDE_AGENT_ACP.version) {
+    return `Not all of Claude Code, and of the adapter through which monad speaks with it, is here. monad fetches what is missing ${from("at most")}`;
+  }
+  return `The adapter through which monad speaks with Claude Code is here in version ${displayText(there)}, and this monad needs ${CLAUDE_AGENT_ACP.version}. monad fetches that one and its Claude Code ${from("about")} They take the place of what is there.`;
+}
+
 async function claudeCode({ terminal, say, wants, roots, fetchAdapter }: Setup): Promise<Outcome> {
   const isOther = Boolean(process.env[BACKEND_CMD_ENV]?.trim());
   const noNode = isOther ? undefined : await whyNoNode();
@@ -79,10 +95,7 @@ async function claudeCode({ terminal, say, wants, roots, fetchAdapter }: Setup):
     say(noNode);
   }
   if (!isOther && !hasClaudeAdapter(process.env, roots)) {
-    const { fetched, kept } = claudeFetchSize();
-    say(
-      `Claude Code, and the adapter through which monad speaks with it, are not here yet. monad fetches both from npm's registry into ${vendorFolder()}: about ${fetched} MB, and ${kept} MB on the disk. A Claude Code that you have already is not touched.`,
-    );
+    say(`${whatItFetches()} A Claude Code of your own is not touched.`);
     if (!(await wants("Fetch them? [Y/n] "))) {
       return "left";
     }

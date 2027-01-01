@@ -84,6 +84,15 @@ export function hasClaudeAdapter(env: Env = process.env, roots: string[] = claud
   }
 }
 
+/** The version of the adapter that is in the vendor folder, whether it is the one that monadd takes or not, and whether all of it came. */
+export function fetchedClaudeAdapter(env: Env = process.env): string | undefined {
+  try {
+    return manifestIn(join(vendorFolder(env), "node_modules", CLAUDE_AGENT_ACP.name)).version;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether somebody has other programs there too, such as Codex by the line that is printed for it. */
 function isShared(folder: string): boolean {
   try {

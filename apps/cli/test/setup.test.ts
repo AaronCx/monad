@@ -116,10 +116,10 @@ const withoutAdapter = (fetch: () => unknown): SetupOptions => {
   };
 };
 /** Puts it where the real fetch would. Then a fake one takes its place, because no test asks the real one who is signed in. */
-function putAdapter(): void {
+function putAdapter(version: string = CLAUDE_AGENT_ACP.version): void {
   const at = join(state, "vendor", "node_modules", CLAUDE_AGENT_ACP.name);
   mkdirSync(join(at, "dist"), { recursive: true });
-  writeFileSync(join(at, "package.json"), JSON.stringify({ name: CLAUDE_AGENT_ACP.name, version: CLAUDE_AGENT_ACP.version, bin: { "claude-agent-acp": "dist/index.js" } }));
+  writeFileSync(join(at, "package.json"), JSON.stringify({ name: CLAUDE_AGENT_ACP.name, version, bin: { "claude-agent-acp": "dist/index.js" } }));
   writeFileSync(join(at, "dist", "index.js"), "1");
   process.env.MONAD_BACKEND_CMD = signedIn("unauthenticated");
 }
@@ -211,6 +211,21 @@ describe("monad setup", () => {
     expect(output.match(/This needs monadd, which does not run\./g)?.length).toBe(3);
     expect(output).toContain("\nLeft for later: Claude Code, monadd, A folder for your phone, The way for your phone, Your phone. monad setup goes on there.\n");
     expect([existsSync(state), readdirSync(join(root, "home"))]).toEqual([false, []]);
+  });
+
+  test("it says what is there already of Claude Code, and what becomes of it", async () => {
+    putAdapter("0.118.0");
+    const older = await setup(["n", "n"], withoutAdapter(() => expect.unreachable()));
+    expect(older.asked).toEqual([FETCH, START]);
+    expect(older.output).toContain(`The adapter through which monad speaks with Claude Code is here in version 0.118.0, and this monad needs ${CLAUDE_AGENT_ACP.version}.`);
+    expect(older.output).toContain(" They take the place of what is there. A Claude Code of your own is not touched.\n");
+    expect(older.output).not.toContain("not here yet");
+    // The right one, and Claude Code itself did not come with it.
+    putAdapter();
+    const part = await setup(["n", "n"], withoutAdapter(() => expect.unreachable()));
+    expect(part.asked).toEqual([FETCH, START]);
+    expect(part.output).toContain("Not all of Claude Code, and of the adapter through which monad speaks with it, is here.");
+    expect(part.output).not.toContain("not here yet");
   });
 
   test("after the fetch it says who is not signed in and how to, and never more of it", async () => {
