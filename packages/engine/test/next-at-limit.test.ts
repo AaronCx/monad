@@ -936,6 +936,32 @@ describe("as the next one takes the message", () => {
     }
   });
 
+  test("a vendor that decides by itself has ended before anybody is looked at, since nobody signed for what it does from then on", async () => {
+    const s = monad({ list: [CODEX, OPENCODE] });
+    const id = await s.session();
+    s.manager.setPermissions(id, "auto", { deviceId: "phone", name: "Phone" });
+    const turn = await s.ask(id, "Mend it.", { signed: true, permissions: "auto" });
+    expect(s.closed).toEqual(["claude-acp"]); // The one that asks, which was there first.
+    const question = turn.hooks.requestPermission(permissionRequested(id, "x") as never);
+    await until(() => s.store.get(id)?.status === "waiting_for_permission", "the question");
+    const held = gate();
+    const closedAtLook: string[][] = [];
+    s.world.looking = async () => {
+      closedAtLook.push([...s.closed]);
+      await held.wait();
+    };
+    s.world.not[CODEX.ai] = "is not signed in";
+    turn.end(atLimit());
+    await held.reached;
+    expect([closedAtLook, s.manager.openQuestions(id), s.store.get(id)?.status]).toEqual([[["claude-acp", "claude-acp"]], 0, "running"]);
+    expect(await question).toEqual({ outcome: { outcome: "cancelled" } });
+    expect([s.manager.askAgain(id), s.log(id).at(-1)]).toEqual([true, "asks: true, person"]);
+    held.go();
+    await until(() => s.turns.length === 2, "the next AI");
+    expect([s.turns[1]?.record.backend, s.log(id).filter((line) => line.startsWith("asks: true")).length, s.closed.length]).toEqual(["opencode-acp", 1, 2]);
+    s.turns[1]?.end();
+  });
+
   test("the time without a message counts on where nobody took over", async () => {
     const s = monad({ list: [CODEX] });
     s.world.not[CODEX.ai] = "is not signed in";

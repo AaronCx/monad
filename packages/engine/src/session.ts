@@ -2646,6 +2646,9 @@ export class SessionManager {
     const takeover = session.takeover as Takeover;
     const { limit, ends } = takeover;
     const fails = (sentence: string) => new LimitReachedError(limit.error.code, sentence, limit.error.data, limit.error.until);
+    if (session.deciding) {
+      await this.endBefore(session, takeover); // As with the end of every answer of its (finishTurn), whoever goes on.
+    }
     for (;;) {
       if (isStopped()) {
         return "stopped";
@@ -2661,12 +2664,7 @@ export class SessionManager {
       if (!entry) {
         throw fails(nobodyCould(limit.says, takeover.passed, this.wayBack(id)));
       }
-      // Before the next one starts, since two would work in one folder. How long that can take is the vendor's to bound.
-      const dropped = this.dropBackend(session);
-      if (this.mustGet(id).status === "waiting_for_permission") {
-        this.setStatus(id, "running"); // What the one before asked is taken back, and the turn goes on.
-      }
-      await inTime({ ends }, dropped).catch(() => {});
+      await this.endBefore(session, takeover); // Two would work in one folder.
       if (ends.signal.aborted) {
         continue;
       }
@@ -2679,6 +2677,16 @@ export class SessionManager {
       takeover.next = { entry, agentSessionId: had?.agentSessionId, behind: had?.behind ?? 0, held: [], state: "starts", taken: Promise.withResolvers() };
       return runOptions(entry);
     }
+  }
+
+  /** Ends the AI that had the message before the next one. How long that can take is its vendor's to bound, and the end of the change ends the wait. */
+  private async endBefore(session: LiveSession, { ends }: Takeover): Promise<void> {
+    const { id } = session;
+    const dropped = this.dropBackend(session);
+    if (this.mustGet(id).status === "waiting_for_permission") {
+      this.setStatus(id, "running"); // What it asked is taken back, and the turn goes on.
+    }
+    await inTime({ ends }, dropped).catch(() => {});
   }
 
   /**
