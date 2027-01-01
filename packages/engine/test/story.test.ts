@@ -676,10 +676,11 @@ describe("what a line says", () => {
     expect(linesOf(events)).toHaveLength(5);
   });
 
-  test("the session's folder goes out of paths and the home folder becomes ~, and nothing else does", () => {
-    const line = (text: string, options: Partial<StoryOptions> = {}) => linesOf(log(said(text)), options)[0]?.said;
-    expect(line(`cd ${FOLDER} && cat ${FOLDER}/src/a.ts "${FOLDER}/.env" ${FOLDER}/ ${HOME}/b.txt ${HOME}`)).toBe(
-      'cd . && cat src/a.ts ".env" ./ ~/b.txt ~',
+  test("the session's folder goes out of the names of files and the home folder becomes ~, and nothing else does", () => {
+    const line = (title: string, options: Partial<StoryOptions> = {}) =>
+      linesOf(log(update("tool_call", { toolCallId: "1", kind: "read", title })), options)[0]?.did;
+    expect(line(`Read ${FOLDER} ${FOLDER}/src/a.ts "${FOLDER}/.env" ${FOLDER}/ ${HOME}/b.txt ${HOME}`)).toBe(
+      'Read . src/a.ts ".env" ./ ~/b.txt ~',
     );
     expect(line(`${FOLDER}-old/a ${FOLDER}.bak /Volumes${FOLDER}/a ${FOLDER}é ${HOME}x`)).toBe(
       `~/app-old/a ~/app.bak /Volumes${FOLDER}/a ~/appé ${HOME}x`,
@@ -690,6 +691,44 @@ describe("what a line says", () => {
       "a.ts ~\\b",
     );
     expect(line("/a/b", { folder: "/", home: "" })).toBe("/a/b");
+  });
+
+  test("a command, arguments, an output and words keep the session's folder: a shorter path could be one of another folder", () => {
+    const did = (line: string, input: object = {}) => {
+      const rawInput = { command: line, ...input };
+      return linesOf(log(update("tool_call", { toolCallId: "1", kind: "execute", title: line, rawInput })))[0]?.did;
+    };
+    expect(did(`cd ${FOLDER}/web && rm -rf ${FOLDER}/dist && cp ${FOLDER}/.env.example .env`)).toBe(
+      "cd ~/app/web && rm -rf ~/app/dist && cp ~/app/.env.example .env",
+    );
+    expect(did(`cd /tmp/old && rm -rf ${FOLDER}/dist`)).toBe("cd /tmp/old && rm -rf ~/app/dist");
+    expect(did(`rm -rf ${FOLDER}/dist`, { cwd: `${FOLDER}/web` })).toBe("rm -rf ~/app/dist (in web)");
+    expect(did(`rm -rf ${FOLDER}/dist`, { workdir: "/tmp/old", cwd: FOLDER })).toBe("rm -rf ~/app/dist (in /tmp/old)");
+    // Codex gives the line that a shell runs, and its title is the command, also where the arguments are not known.
+    expect(linesOf(log(update("tool_call", { toolCallId: "1", kind: "execute", title: `rm ${FOLDER}/a` })))[0]?.did).toBe(
+      "rm ~/app/a",
+    );
+    const copy = { from: `${FOLDER}/dist`, into: "/tmp/old" };
+    const [call, words] = linesOf(
+      log(
+        update("tool_call", {
+          toolCallId: "1",
+          title: "mcp__files__copy",
+          rawInput: { ...copy, cwd: "/tmp" },
+          status: "completed",
+          content: content(`/tmp/old: copied ${FOLDER}/dist`),
+        }),
+        said(`In /tmp/old I removed ${FOLDER}/dist.`),
+      ),
+    );
+    expect(call).toMatchObject({
+      did: 'mcp__files__copy from: "~/app/dist", into: "/tmp/old", cwd: "/tmp"',
+      gave: "/tmp/old: copied ~/app/dist",
+    });
+    expect(words?.said).toBe("In /tmp/old I removed ~/app/dist.");
+    expect(story(log(wrote("go"))).head).toContain(
+      `A command stands as it was given, and other calls name their files from this session's folder on. "~" is the home folder.`,
+    );
   });
 });
 
