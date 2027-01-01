@@ -1494,6 +1494,13 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         await goOut(from: place)
     }
 
+    /// The words of a message for which the model had no room, and all that was with them, in the field again. There it can be made shorter, or only a part of
+    /// a file goes. The old one stays where it is, and what is sent from the field is a new one: no other phone can send that one too.
+    public func writeAnew(_ row: Int64) {
+        guard isFieldEmpty, lost(row) == .chooseFirst, let old = items.first(where: { $0.id == row })?.row.prompt else { return }
+        putBack(old)
+    }
+
     /// First the queue and then the log: a message goes back into the queue in the same step in which the log says that nobody got it. So one that
     /// is not in the queue and has not started after that is nowhere.
     private func whyNotAnew(_ id: String, after row: Int64) async -> String? {
