@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { ProjectRulesError, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { ErrorPayload, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import {
+  type ClaudeBackendOptions,
   createClaudeBackend,
   defaultChildEnv,
   refusingRules,
@@ -244,7 +245,9 @@ beforeEach(() => {
   home = tempDir("monad-vendor-options-home-");
 });
 
-function managerOver(store: SessionStore, ...flags: string[]): SessionManager {
+const managerOver = (store: SessionStore, ...flags: string[]): SessionManager => managerWith(store, {}, ...flags);
+
+function managerWith(store: SessionStore, more: Partial<ClaudeBackendOptions>, ...flags: string[]): SessionManager {
   const manager = new SessionManager({
     store,
     createBackend: createClaudeBackend({
@@ -253,6 +256,7 @@ function managerOver(store: SessionStore, ...flags: string[]): SessionManager {
       startedByPhone: (id) => store.writing.startedByPhone(id),
       copiedFrom: (id) => store.writing.copiedFrom(id),
       isChat: (id) => store.writing.origin(id)?.kind === "chat",
+      ...more,
     }),
   });
   cleanups.push(() => manager.shutdown());
@@ -401,6 +405,24 @@ describe("session options on create and on restore", () => {
       expect(opens[1]?._meta).toEqual(meta);
     });
   }
+});
+
+test("where another AI goes on at a limit, Claude Code is not to wait for its plan by itself", async () => {
+  const cwd = tempDir("monad-vendor-options-");
+  const store = memoryStore();
+  let goesOn = true;
+  const manager = managerWith(store, { endsAtLimit: () => goesOn });
+  const { id } = await manager.create({ cwd, trust: "untrusted" });
+  const { options } = UNTRUSTED_META.claudeCode;
+  const waitsNot = { claudeCode: { ...UNTRUSTED_META.claudeCode, options: { ...options, settings: { ...options.settings, autoContinueAtUsageLimit: false } } } };
+  expect(recordedOpens(cwd).map(({ _meta }) => _meta)).toEqual([waitsNot]);
+  // Somebody empties the list. A process that runs keeps what it has, and a change of the mode opens no other conversation for it.
+  goesOn = false;
+  await manager.setMode(id, "fix");
+  expect(recordedOpens(cwd)).toHaveLength(1);
+  await manager.shutdown();
+  await restore(store, id);
+  expect(recordedOpens(cwd).map(({ _meta }) => _meta)).toEqual([waitsNot, UNTRUSTED_META]);
 });
 
 // Links as a repository brings them. What the vendor does with each is in vendor-asks.test.ts.

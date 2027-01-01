@@ -39,6 +39,8 @@ export class GatedMonadd<B extends Bench> {
   /** The bench's repository, registered for phones. */
   projectId!: string;
   private readonly clients: TestClient[] = [];
+  /** Where it listens, in monadd's own words. */
+  protected readonly ports: string[] = ["--app-port", "0"];
 
   /** `more`: of monadd's environment. */
   constructor(
@@ -54,7 +56,7 @@ export class GatedMonadd<B extends Bench> {
     const { state, env } = this.bench;
     mkdirSync(this.temporary, { recursive: true });
     const folders = { HOME: env.HOME as string, USERPROFILE: env.HOME as string, TMPDIR: this.temporary, TEMP: this.temporary, TMP: this.temporary };
-    this.daemon = await bootDaemon(state, { ...folders, MONAD_APP_TEST: "1", ...this.more }, ["--app-port", "0"]);
+    this.daemon = await bootDaemon(state, { ...folders, MONAD_APP_TEST: "1", ...this.more }, this.ports);
   }
 
   async start(): Promise<this> {

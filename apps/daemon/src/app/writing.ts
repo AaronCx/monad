@@ -33,6 +33,7 @@ import {
   type SessionOrigin,
   type SessionStore,
   SessionWriteError,
+  standsInHere,
   whereNothingAsks,
   whyItAsks,
   whyNotThisModel,
@@ -124,6 +125,13 @@ export interface AppWritingOptions {
   canDecide?: () => true | PermissionsRefusal | undefined;
 }
 
+/** Thrown in the engine's step that writes, where the phone may not write any more (AppWriting.changeable): the refusal as it is then. */
+class RefusedMeanwhile extends Error {
+  constructor(readonly refused: Refused) {
+    super(refused.code);
+  }
+}
+
 /** The model a backend offers, in the phone's shape. */
 function choices(offer: unknown): ModelChoice[] | undefined {
   const models = (offer as { models?: unknown })?.models;
@@ -190,8 +198,8 @@ interface SessionFolder {
 /**
  * What a paired phone writes (decision record 0014, milestone 3b): a new session in a registered folder, a copy
  * of one, a folder picked in an area or a plain chat; a message, and the queue of those that wait; another model or
- * effort; that a session stops asking; a cancel and a close. Every write asks Projects.writable at the time it is made,
- * says in the audit which device made it, and never says a path.
+ * effort; that a session stops asking; a cancel, a close, and the way back to the AI that it began with. Every write asks
+ * Projects.writable at the time it is made, says in the audit which device made it, and never says a path.
  */
 export class AppWriting {
   /** Starts in progress, by device and first message id: a repeat waits for the first and gets what it made. */
@@ -674,14 +682,15 @@ export class AppWriting {
 
   /**
    * POST /app/v1/sessions/:id/asking, signed: from here on not a person says yes in a session, between two answers and where
-   * it is possible (SessionManager.setPermissions). Choosing what is so already changes nothing.
+   * it is possible (SessionManager.setPermissions). Choosing what is so already changes nothing. `stillCounts` is the request's
+   * (RouteContext).
    */
-  stopAsking(device: DeviceRecord, id: SessionId, permissions: Exclude<Permissions, "ask">): Outcome<SessionSummary> {
+  stopAsking(device: DeviceRecord, id: SessionId, permissions: Exclude<Permissions, "ask">, stillCounts: () => boolean): Outcome<SessionSummary> {
     if (!this.options.manager.get(id)) {
       return no("not_found");
     }
     try {
-      this.options.manager.setPermissions(id, permissions, { deviceId: device.id, name: device.name });
+      this.options.manager.setPermissions(id, permissions, { deviceId: device.id, name: device.name }, stillCounts);
     } catch (error) {
       return this.refusalOf(error, device, permissions, id);
     }
@@ -893,7 +902,7 @@ export class AppWriting {
     return (this.chosen.get(id) ?? 0) > choice;
   }
 
-  /** The session, where a phone may choose what it runs on, and while it is paired: asked before a wait and after it. */
+  /** The session, where a phone may choose what it runs on or who has it, and while it is paired: asked before a wait and after it. */
   private changeable(device: DeviceRecord, id: SessionId): Outcome<SessionRecord> {
     const { manager, projects, devices } = this.options;
     if (!devices.isActive(device.id)) {
@@ -924,6 +933,10 @@ export class AppWriting {
     }
     const has = before.value.backend;
     const isSame = isLocal(has) && backend === has;
+    const standsIn = parseBackendId(has)?.kind === parseBackendId(backend)?.kind ? undefined : this.options.manager.standsIn(before.value);
+    if (standsIn) {
+      return no("model_unavailable", new Error(standsInHere(id, standsIn.now.name, standsIn.first.name)));
+    }
     if (!isSame && (isGated(has) || isGated(backend))) {
       const why = isLocal(has) ? whyNotThisModel(has, undefined, modelInId(backend)) : undefined;
       return no("model_unavailable", new Error(why ?? STAYS));
@@ -1015,6 +1028,48 @@ export class AppWriting {
     }
     this.options.devices.audit("session_closed", { deviceId: device.id, detail: { sessionId: id } });
     await this.options.manager.close(id, { kind: "device", deviceId: device.id, name: device.name });
+    return this.summary(id);
+  }
+
+  /**
+   * POST /app/v1/sessions/:id/back: the AI that the session began with has it again (SessionManager.goBack). Not signed, because
+   * that one had the chat already and nothing is asked less than before: the return takes back every open number, of every phone,
+   * so no yes that was signed for the other one comes behind it. Where nobody stands in for it nothing changes, so the same
+   * request again is safe.
+   *
+   * What nothing asked about ends with it. So does a fix, where the first AI has none, and the session's line says so: a person is
+   * then asked about each change, which was made without a question before. A mode that the first one has stays. A review a phone
+   * never ends, because it writes to none. That is judged again in the step that writes: the program of the one that stood in can
+   * take seconds to end, and somebody can begin a review meanwhile.
+   */
+  async goBack(device: DeviceRecord, id: SessionId): Promise<Outcome<SessionSummary>> {
+    const { manager, devices } = this.options;
+    const before = this.changeable(device, id);
+    if (!before.ok) {
+      return before;
+    }
+    try {
+      const isBack = await manager.goBack(id, { kind: "device", deviceId: device.id, name: device.name }, () => {
+        const now = this.changeable(device, id);
+        if (!now.ok) {
+          throw new RefusedMeanwhile(now);
+        }
+      });
+      if (isBack) {
+        devices.audit("session_went_back", { deviceId: device.id, detail: { sessionId: id } });
+      }
+      if (!devices.stillActive(device)) {
+        return no("device_revoked"); // By another monadd, while this waited for a return that somebody else wanted.
+      }
+    } catch (error) {
+      if (error instanceof RefusedMeanwhile) {
+        return error.refused;
+      }
+      if (error instanceof SessionWriteError) {
+        return no(error.code);
+      }
+      throw error;
+    }
     return this.summary(id);
   }
 

@@ -53,7 +53,7 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   turn_running: { status: 409, message: "The agent is still answering. Wait until it is done, or stop it first." },
   permissions_changed: { status: 409, message: "Who says yes in this session has changed. Look at it again, then send the message once more. If the same comes back, have the session ask again. On the computer: monad permissions ask <session>" },
   question_gone: { status: 410, message: "This question does not wait for an answer any more." },
-  nonce_refused: { status: 401, message: "That took too long, was sent before, or was taken back because somebody had a session ask again. Look at it again, then sign once more." },
+  nonce_refused: { status: 401, message: "That took too long, was sent before, or was taken back because somebody had a session ask again or a chat went to another AI. Look at it again, then sign once more." },
   card_changed: { status: 409, message: "The question is not the one that was shown. Look at it again." },
   choice_unknown: { status: 400, message: "The question does not offer that answer." },
   always_refused: { status: 403, message: "Only the computer can allow or deny something for good." },

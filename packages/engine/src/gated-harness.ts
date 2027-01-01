@@ -1,9 +1,9 @@
-import { parseBackendId, type SessionMode } from "@aaroncx/protocol";
+import { modelInId, parseBackendId, type SessionMode } from "@aaroncx/protocol";
 
 /**
  * What holds for a vendor's program that runs behind a gate of monad's, Codex (decision record 0020) and opencode (0021), and for
  * Claude Code on a local model (0025). It is there for a session that a person talks with and nothing else yet, it asks before
- * everything, and a chat never leaves it.
+ * everything, and a chat leaves it only at a limit, for the next AI of the person's list (SessionManager.nextFor).
  */
 const NAMES = new Map([
   ["codex-acp", "Codex"],
@@ -13,6 +13,20 @@ const NAMES = new Map([
 
 /** The name of such a program for people, by the id of its backend; undefined for any other backend. */
 export const gatedHarness = (backend: string): string | undefined => NAMES.get(parseBackendId(backend)?.kind ?? "");
+
+/**
+ * What a chat calls the harness that has it, in its lines and in the record for the next one. Undefined where the id of the backend names a
+ * model, which goes by its own name.
+ */
+export function harnessName(backend: string): string | undefined {
+  const kind = parseBackendId(backend)?.kind;
+  return kind === "claude-acp" ? "Claude" : kind === "claude-local" ? undefined : gatedHarness(backend);
+}
+
+/** What people call an AI to which nobody gave another name: by its harness, and one on a model of monad's own by that model. */
+export function plainName(backend: string): string {
+  return harnessName(backend) ?? modelInId(backend) ?? backend;
+}
 
 /** What somebody hears who wants one for anything but a session to talk with; undefined where the backend can be had for that. */
 export function onlyTalks(backend: string): string | undefined {

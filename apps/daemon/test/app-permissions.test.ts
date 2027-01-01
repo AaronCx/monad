@@ -147,7 +147,8 @@ async function setup(harness: { canDecide?: CanDecide; otherAddress?: string; no
     await manager.shutdown();
     store.close();
   });
-  const app = createAppControlRoute(door);
+  const noList = { keep: () => false, read: async () => ({ entries: [], offers: [], database: "" }) };
+  const app = createAppControlRoute(door, noList);
   const projectRoute = createProjectControlRoute(door.projects, () => door.recheckPermissions());
   const rest = createControlHandler({ manager, askAgain: (id) => door.askAgain(id), version: "test", startedAt: new Date(), requestShutdown: () => {} });
   const server = createServer((req, res) => {
@@ -312,7 +313,7 @@ test("asking again takes back every number that a phone could still sign with, a
     expect([...refusal(late), late.json.error.message]).toEqual([
       401,
       "nonce_refused",
-      "That took too long, was sent before, or was taken back because somebody had a session ask again. Look at it again, then sign once more.",
+      "That took too long, was sent before, or was taken back because somebody had a session ask again or a chat went to another AI. Look at it again, then sign once more.",
     ]);
     const card = question as Question;
     const { choices } = JSON.parse(card.card) as QuestionCard;

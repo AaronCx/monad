@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, te
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
+import { LimitReachedError } from "@aaroncx/engine";
 import { AcpClientBackend } from "../../src/acp-client.ts";
 import { AllowedCommands } from "../../src/opencode/commands.ts";
 import { GATE_NAME } from "../../src/opencode/files.ts";
@@ -290,17 +291,11 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
     expect([bench.read("work/repo/late"), bench.model.requests.length]).toEqual([undefined, before]);
   }, LIMIT);
 
-  test("one that the gate cannot end when its time is up ends with opencode, whose next start has the conversation", async () => {
-    // It stops the gate, which would end it before opencode's own limit comes.
-    const { output, told, ended } = await chat.turn(
-      [shell("trap '' TERM; echo $$ > stubborn; kill -STOP $PPID; while :; do sleep 1; done", { timeout: 4_000 })],
-      "yes",
-      "the stubborn one",
-    );
-    expect(output).toContain("moved to the background");
-    expect({ told, ended }).toEqual({ told: ["A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again."], ended: "end_turn" });
-    const before = bench.model.requests.length;
-    // opencode waits three seconds for such a command as it ends, and then monad ends that too.
+  /** It stops the gate, which would end it before opencode's own limit comes. */
+  const STUBBORN = shell("trap '' TERM; echo $$ > stubborn; kill -STOP $PPID; while :; do sleep 1; done", { timeout: 4_000 });
+  const TOOK_LONGER = "A command of opencode's took longer than its limit, and monad ended it and opencode.";
+  /** opencode waits three seconds for such a command as it ends, and then monad ends that too. */
+  const stubbornIsGone = async () => {
     const pid = Number(bench.read("work/repo/stubborn"));
     expect(pid).toBeGreaterThan(1);
     await within("the end of the command", (async () => {
@@ -308,9 +303,36 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
         await Bun.sleep(20);
       }
     })());
+  };
+
+  test("one that the gate cannot end when its time is up ends with opencode, whose next start has the conversation", async () => {
+    const { output, told, ended } = await chat.turn([STUBBORN], "yes", "the stubborn one");
+    expect(output).toContain("moved to the background");
+    expect({ told, ended }).toEqual({ told: [`${TOOK_LONGER} Your next message starts opencode again.`], ended: "end_turn" });
+    const before = bench.model.requests.length;
+    await stubbornIsGone();
     await Bun.sleep(500);
     expect(bench.model.requests.length).toBe(before);
     expect((await chat.turn(["hello"])).requests[0]?.text).toContain("the stubborn one");
+  }, LIMIT);
+
+  test("at a limit right after such a one, what it says of the next message is only for a chat that stays with opencode", async () => {
+    const { id, monad } = chat;
+    await Promise.all(bench.endings);
+    bench.model.next.splice(0, Number.POSITIVE_INFINITY, STUBBORN);
+    const before = monad.told(id).length;
+    const failing = monad.manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] }).catch((error: unknown) => error);
+    await monad.question(id);
+    const code = "subscription_sharing_usage_limit_exceeded";
+    bench.model.instead = () => Response.json({ error: { message: "The plan is used up", type: code, code } }, { status: 429, headers: { "x-should-retry": "false" } });
+    await monad.answer(id, "allow_once");
+    const error = await failing;
+    bench.model.instead = undefined;
+    const LEFT_RUNNING = `${TOOK_LONGER} Your next message starts opencode again.`;
+    expect(error).toBeInstanceOf(LimitReachedError);
+    expect((error as LimitReachedError).leftBehind).toEqual({ stays: { message: LEFT_RUNNING }, ends: { message: TOOK_LONGER } });
+    expect(monad.told(id).slice(before)).toEqual(["prompt: go", `error: ${LEFT_RUNNING}`, "error: opencode could not finish this answer. The reason is in monadd's log on the computer."]);
+    await stubbornIsGone();
   }, LIMIT);
 
   test("a yes for a call that failed is gone with it: a later one of the same words has its own", async () => {

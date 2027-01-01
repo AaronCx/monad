@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { parseBackendId, type SessionId } from "@aaroncx/protocol";
 import { modelProvider } from "./gated-harness.ts";
 import { BackendChangedError, type RunOptions } from "./store.ts";
@@ -71,8 +71,25 @@ export interface PassOn {
   was: RunOptions;
   to: RunOptions;
   limitedUntil?: string;
+  /** The one before is at no limit, it only never got the message: the list may choose it again in this session. */
+  isAtNoLimit?: boolean;
   /** What counts as agreed from now on beside the others, as SessionStore.setOptions takes it. */
   agreed?: Array<[string, string]>;
+}
+
+/**
+ * Puts a list in the place of the one in monadd's database, for the command line, which monadd does not do for anybody: every program
+ * can read its token. monadd asks the table each time, so this counts at once. Throws where there is no such file.
+ */
+export function writeNextAis(dbPath: string, entries: Array<Omit<NextAi, "ai">>): void {
+  const db = new Database(dbPath, { readwrite: true, strict: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000;");
+    db.exec("PRAGMA synchronous = FULL;"); // As for what phones may (DeviceStore): what somebody agreed to stays after a power cut.
+    new NextTables(db).set(entries);
+  } finally {
+    db.close();
+  }
 }
 
 interface SessionAiRow {
@@ -194,16 +211,17 @@ export class NextTables {
   }
 
   /**
-   * The AI of a session reached its limit, and another one has the session from here on, with the conversation that it had here
-   * before, if any. Called alongside the event that says so (SessionStore.append), so both are in the database or neither. Throws
-   * BackendChangedError, and that event is not written, where the session is not on `was` any more: another monadd moved it.
+   * The AI of a session reached its limit, or could not take up the message of another one that did, and the next one has the session
+   * from here on, with the conversation that it had here before, if any. Called alongside the event that says so (SessionStore.append),
+   * so both are in the database or neither. Throws BackendChangedError, and that event is not written, where the session is not on `was`
+   * any more: another monadd moved it.
    */
-  passOn(id: SessionId, { was, to, limitedUntil, agreed = [] }: PassOn): void {
+  passOn(id: SessionId, { was, to, limitedUntil, isAtNoLimit = false, agreed = [] }: PassOn): void {
     this.atomically(() => {
       const left = this.leave(id, was);
       this.db
         .query("UPDATE session_ais SET left_at = $now, limited_until = $until WHERE session_id = $id AND ai = $ai")
-        .run({ id, ai: left, now: new Date().toISOString(), until: limitedUntil ?? null });
+        .run({ id, ai: left, now: isAtNoLimit ? null : new Date().toISOString(), until: limitedUntil ?? null });
       const ai = aiOf(to.backend, to.model);
       // A new one knows nothing. One that was here before is behind since it was left.
       this.db

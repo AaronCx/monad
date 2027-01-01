@@ -49,13 +49,19 @@ export interface PairingControl {
 }
 
 /** One request to the control API: its status, and its answer when that is JSON. */
-export async function call(handle: DaemonHandle, method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
+export async function call(
+  handle: DaemonHandle,
+  method: string,
+  path: string,
+  body?: unknown,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<{ status: number; json: unknown }> {
   const response = await fetch(`${handle.url}${path}`, {
     method,
     headers: { ...authHeaders(handle.token), ...(body === undefined ? {} : { "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     redirect: "manual",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await response.text();
   let json: unknown;

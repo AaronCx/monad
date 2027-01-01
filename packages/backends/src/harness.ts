@@ -52,7 +52,8 @@ export interface AcpHarness extends Harness {
   /**
    * The pool of its plan in ACP's `quota/status_update`. Only a vendor with one here is listened to, because its error does not always
    * say that the plan is used up, and monad keeps nothing of the update but that and until when (planPools). Claude Code's adapter sends
-   * the same updates. Its error names the plan by itself, and whether monad may read how much is left of that plan is not decided.
+   * the same updates. Its error names the plan by itself, once for each limit (stillNamed), and whether monad may read how much is left
+   * of that plan is not decided.
    */
   planPool?: string;
   /** The effort that gives the choice back to the vendor. Absent where it has none (AcpClientBackendOptions.effortOf). */

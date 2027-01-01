@@ -3,10 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EventKind, EventRecord } from "@aaroncx/protocol";
-import { hasMessages, ownPart, promptsLetOut, type Reader, recordFor } from "../src/handovers.ts";
+import { didMeanwhile, hasMessages, logForLoop, ownPart, promptsLetOut, type Reader, recordFor, withHandover } from "../src/handovers.ts";
 import { SessionStore } from "../src/store.ts";
 import { STORY_BEGINS } from "../src/story.ts";
-import { chunk, handover, prompt } from "./fixtures/log-events.ts";
+import { chunk, handover, prompt, toolCall, toolUpdate, usage } from "./fixtures/log-events.ts";
 
 /**
  * What a log in which AIs followed each other says of one of them: its own part, and what it has to hear. How that text is made is
@@ -111,6 +111,19 @@ describe("the record for an AI", () => {
     expect(before?.tail).toContain("Claude had begun with the message below.");
   });
 
+  test("names who had begun with the message, and not one that was to go on with it and never got it", () => {
+    const missed = moves("limit", codex, opencode, { neverGotIt: true });
+    const now = told(log(...begun, passed, missed), { prompt: 4, backend: "opencode-acp" });
+    expect(now?.head).toStartWith(`${STORY_BEGINS}this chat was with Claude before, which reached its limit. You go on with it. Below is a record`);
+    expect(now?.tail).toContain("Claude had begun with the message below.");
+    expect(now?.lines.at(-1)).toEqual({ who: "Claude", said: "I begin.", now: true });
+    const later = told(log(...begun, passed, missed, ended("cancelled")), { backend: "opencode-acp" });
+    expect(later?.head).toContain("this chat was with Claude before, which reached its limit.");
+    // That one was at no limit, and has nothing of this chat in its own conversation.
+    const atLast = told(log(...begun, passed, missed, ended(), wrote("more"), moves("limit", opencode, codex)), { prompt: 10 });
+    expect(atLast?.head).toStartWith(`${STORY_BEGINS}this chat was with opencode before, which reached its limit. You go on with it. Below is a record`);
+  });
+
   test("that stands in since an earlier message ends before the new one, and says whether the last one is finished", () => {
     const tail = (...steps: Step[]) => told(log(...begun, passed, ...steps))?.tail;
     const after = told(log(...begun, passed, said("Done."), ended(), wrote("And now?"), said("not yet said")), { prompt: 10 });
@@ -177,6 +190,129 @@ describe("the record for an AI", () => {
       expect([backend, length(backend) <= room, length(backend) > room * 0.9]).toEqual([backend, true, true]);
     }
     expect(told(many, { clean: (text) => text.replaceAll("hunter-key-1", "[key]") })?.text).toContain("the key is [key].");
+  });
+});
+
+describe("a stand-in for which somebody chooses another model", () => {
+  const on = (model: string, provider = "ollama") => ({ backend: `native:${provider}/${model}`, name: model });
+  const [qwen, llama] = [on("qwen3:8b"), on("llama3:8b")];
+  const chose = ({ backend }: { backend: string }, model?: string): Step => ["options_changed", { backend, ...(model ? { model } : {}), by: "human" }];
+  const by = ({ backend, name }: { backend: string; name: string }) => ended("end_turn", { turn: { backend, model: name } });
+  const begun = [wrote("Mend it."), said("I begin."), said(LIMIT), moves("limit", claude, qwen, { said: LIMIT })];
+  /** Who wrote or said what, as Claude hears it at its return, and who the chat says that it hears of. */
+  const heard = (...steps: Step[]) => {
+    const events = log(...begun, ...steps);
+    const lines = told([...events, ...log(moves("back", llama, claude))].map((event, at) => ({ ...event, seq: at + 1 })), { backend: "claude-acp", behind: 3 })?.lines;
+    return [lines?.map(({ who, wrote: words, said: answer }) => `${who}: ${words ?? answer}`), didMeanwhile(events)];
+  };
+
+  test("is that one from the next message on: each has its own words, and the chat names both", () => {
+    expect(heard(said("I go on."), by(qwen), chose(llama), wrote("And now?"), said("Done."), by(llama))).toEqual([
+      ["qwen3:8b: I go on.", "person: And now?", "llama3:8b: Done."],
+      ["qwen3:8b", "llama3:8b"],
+    ]);
+    // And so is one of another provider, one that nobody said the end of, and the first one where that is chosen once more.
+    expect(heard(said("a"), by(qwen), chose(on("gpt-x", "pc")), wrote("b"), said("c"), wrote("d"), said("e"), chose(qwen), wrote("f"), said("g"))).toEqual([
+      ["qwen3:8b: a", "person: b", "gpt-x: c", "person: d", "gpt-x: e", "person: f", "qwen3:8b: g"],
+      ["qwen3:8b", "gpt-x"],
+    ]);
+  });
+
+  test("goes on with the answer that runs, but where its provider was left before it had said anything", () => {
+    expect(heard(said("I go"), chose(llama), said("on."), by(qwen))).toEqual([["qwen3:8b: I go", "qwen3:8b: on."], ["qwen3:8b"]]);
+    const pc = on("gpt-x", "pc");
+    expect(heard(said("Done."), by(qwen), wrote("And now?"), chose(pc), said("So."), by(pc))).toEqual([["qwen3:8b: Done.", "person: And now?", "gpt-x: So."], ["qwen3:8b", "gpt-x"]]);
+    expect(heard(chose(pc), said("So."), by(pc))).toEqual([["gpt-x: So."], ["gpt-x"]]);
+  });
+
+  test("keeps the name that it has on the person's list where its harness and its provider stay", () => {
+    const gpt = { ...opencode, name: "opencode (openai)" };
+    const steps = (...models: string[]) => models.flatMap((model): Step[] => [chose(gpt, model), wrote(model), said("so"), ended("end_turn", { turn: { backend: gpt.backend, model } })]);
+    const begins = [wrote("one"), moves("limit", claude, gpt), said("a"), ended()];
+    expect(didMeanwhile(log(...begins, ...steps("openai/gpt-y")))).toEqual(["opencode (openai)"]);
+    expect(didMeanwhile(log(...begins, ...steps("anthropic/x", "openai/gpt-x")))).toEqual(["opencode (openai)", "opencode"]);
+    expect(didMeanwhile(log(wrote("one"), moves("limit", claude, codex), chose(codex, "gpt-z"), said("a"), ended("end_turn", { turn: { backend: codex.backend, model: "gpt-z" } })))).toEqual(["Codex"]);
+  });
+});
+
+describe("the log for monad's own loop", () => {
+  const loop = { backend: "native:ollama/qwen3:8b", name: "Qwen" };
+  const reader = { backend: loop.backend, folder: "/work/app", home: "/Users/person", clean: (text: string) => text };
+  const read = (events: EventRecord[]) => logForLoop(events, reader);
+  /** What its messages are made of: the words of each prompt, and the kind of each update. */
+  const shown = (events: EventRecord[]) =>
+    events.map(({ kind, payload }) =>
+      kind === "prompt" ? (payload as ReturnType<typeof prompt>).prompt.map(({ text }) => text).join() : (payload as { update: { sessionUpdate: string } }).update.sessionUpdate,
+    );
+  const begun = [
+    wrote("Why does it fail?"), said("The cache is old."), ["update", usage(ID, 150_000, 200_000)], ended(), // 1 to 4
+    wrote("lost"), failed({ notSent: 5 }), // 5, 6
+    wrote("Mend it."), ["update", toolCall(ID, "x")], ["update", toolUpdate(ID, "x")], ["update", usage(ID, 160_000, 200_000)], said(LIMIT), // 7 to 11
+  ] satisfies Step[];
+  const passed = moves("limit", claude, loop, { said: LIMIT });
+  const since = [said("I go on."), ["update", usage(ID, 9_000, 29_491)], ended(), wrote("taken back"), ended("cancelled", { notSent: 16 }), wrote("And now?")] satisfies Step[]; // 13 to 18
+
+  test("is the prompts that went out and all updates where nobody passed the chat on", () => {
+    const alone = log(...begun);
+    expect(read(alone)).toEqual([0, 1, 2, 6, 7, 8, 9, 10].map((at) => alone[at] as EventRecord));
+    expect(read([])).toEqual([]);
+  });
+
+  test("has nothing of another AI's but the record, before the message with which the chat came", () => {
+    const events = log(...begun, passed, ...since);
+    const [made, ...rest] = read(events);
+    expect(rest).toEqual([6, 12, 13, 17].map((at) => events[at] as EventRecord));
+    // The record as every other AI gets it, with what was done for this message, and without the message.
+    expect([made?.kind, shown([made as EventRecord])]).toEqual(["prompt", [recordFor(events.slice(0, 12), { ...reader, prompt: 7, behind: 0 }) as string]]);
+    const text = shown([made as EventRecord])[0] as string;
+    expect(text.split("\n").slice(1, -2).map((line) => JSON.parse(line))).toEqual([
+      { who: "person", wrote: "Why does it fail?" },
+      { who: "Claude", said: "The cache is old." },
+      { who: "Claude", did: "Read README.md", gave: "done", end: "completed", now: true },
+    ]);
+    expect([text.startsWith(`${STORY_BEGINS}this chat was with Claude before`), text.split("\n").at(-1)?.includes("Claude had begun with the message below.")]).toEqual([true, true]);
+  });
+
+  test("begins with the same words whatever comes later, and already before the change is written", () => {
+    const first = shown(read(withHandover(log(...begun), ID, (passed[1] as { handover: Parameters<typeof withHandover>[2] }).handover)));
+    expect(first).toEqual([expect.stringMatching(/^\[monad: /), "Mend it."]);
+    for (let length = 0; length <= since.length; length += 1) {
+      expect(shown(read(log(...begun, passed, ...since.slice(0, length)))).slice(0, 2)).toEqual(first);
+    }
+  });
+
+  test("is the message alone where nothing was before it", () => {
+    expect(shown(read(log(wrote("Mend it."), said(LIMIT), passed, said("I go on."))))).toEqual(["Mend it.", "agent_message_chunk"]);
+  });
+
+  test("goes on with the message that the change names, and has one of another monadd behind it in the record", () => {
+    const events = log(...begun, wrote("And this?"), moves("limit", claude, loop, { said: LIMIT, prompt: 7 }), said("I go on."));
+    const got = shown(read(events));
+    expect([got.slice(1), got[0]?.includes('{"who":"person","wrote":"And this?","now":true}'), got[0]?.includes("Mend it.")]).toEqual([["Mend it.", "agent_message_chunk"], true, false]);
+  });
+
+  test("goes on with its own turn's message where the chat came to it behind that, and by the change at every later one", () => {
+    const events = log(...begun, wrote("And this?"), moves("limit", claude, loop, { said: LIMIT, prompt: 7 }), said("I go on."), wrote("And now?")); // 12 to 15
+    const of = (prompt: number) => shown(logForLoop(events.slice(0, prompt === 15 ? 15 : 14), { ...reader, prompt }));
+    const own = of(12);
+    expect([own.slice(1), own[0]?.includes('{"who":"person","wrote":"Mend it."}'), own[0]?.includes("And this?")]).toEqual([["And this?", "agent_message_chunk"], true, false]);
+    expect(of(15)).toEqual([...of(7), "And now?"]);
+    expect(of(7)).toEqual(shown(read(events.slice(0, 14))));
+  });
+
+  test("has one record where the loop goes on a second time, and its own calls from before are only in that", () => {
+    const again = [...begun, passed, ["update", toolCall(ID, "own")], ["update", toolUpdate(ID, "own")], ...since.slice(0, 3), moves("back", loop, claude), wrote("Once more."), said("I look."), passed, said("So.")] satisfies Step[];
+    const got = shown(read(log(...again)));
+    expect(got).toEqual([expect.stringMatching(/^\[monad: /), "Once more.", "agent_message_chunk"]);
+    const lines = (got[0] as string).split("\n").slice(1, -2).map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines.map(({ who, wrote: words, said: answer, did }) => `${who}: ${words ?? answer ?? did}`)).toEqual([
+      "person: Why does it fail?", "Claude: The cache is old.", "person: Mend it.", "Claude: Read README.md", "Qwen: Read README.md", "Qwen: I go on.", "Claude: I look.",
+    ]);
+  });
+
+  test("tells of whoever began with the message where somebody else was to go on first and never got it", () => {
+    const got = shown(read(log(...begun, moves("limit", claude, codex, { said: LIMIT }), moves("limit", codex, loop, { neverGotIt: true }))));
+    expect([got.length, got[0]?.includes("this chat was with Claude before"), got[1]]).toEqual([2, true, "Mend it."]);
   });
 });
 

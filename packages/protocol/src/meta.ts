@@ -26,7 +26,8 @@ export const SESSION_STATUS_META_KEY = "monad.sh/status";
 
 /**
  * _meta key on session/new naming the session's backend id (BackendIdSchema). Absent = claude-acp. monadd's
- * answer names the backend it opened: one that predates this key ignores it and names none.
+ * answer names the backend it opened: one that predates this key ignores it and names none. In its answer to session/load it is the
+ * backend that the replay begins with, which another one may have taken over from since: each such change is in the replay.
  */
 export const BACKEND_META_KEY = "monad.sh/backend";
 
@@ -69,6 +70,21 @@ export const PermissionsNotificationSchema = z.looseObject({
   message: z.string(),
 });
 export type PermissionsNotification = z.infer<typeof PermissionsNotificationSchema>;
+
+/**
+ * Extension notification the daemon sends to attached clients when somebody chose another model or effort for a session, live and in
+ * the replay: the payload of the event options_changed, and the session. It holds from the next message on. A client that names who
+ * speaks needs it where a model of monad's own stands in for an AI at its limit. `replayed` marks one of the replay: nothing else
+ * says where the replay ends, and a client's first own message can be out before that one is in. It holds for that message too.
+ */
+export const OPTIONS_NOTIFICATION_METHOD = "_monad.sh/options_changed";
+
+export const OptionsNotificationSchema = z.looseObject({
+  sessionId: z.string(),
+  backend: z.string(),
+  replayed: z.boolean().optional(),
+});
+export type OptionsNotification = z.infer<typeof OptionsNotificationSchema>;
 
 /**
  * _meta key of a permission request's params, in the log and on the request monadd sends its clients: the

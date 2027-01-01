@@ -13,8 +13,8 @@ import { chunk, handover } from "./fixtures/log-events.ts";
 
 /**
  * A session that went from one AI to another, as its next messages find it: which vendor they go to, with which conversation, and that
- * the record of what that one does not know goes with them until it was heard. Nothing in monad moves a session yet, so the tests write
- * the event and its rows. What the record says is handovers.test.ts's and story.test.ts's.
+ * the record of what that one does not know goes with them until it was heard. The tests write the event and its rows themselves: who
+ * moves a session, and when, is next-at-limit.test.ts's. What the record says is handovers.test.ts's and story.test.ts's.
  */
 
 const cleanups: Array<() => unknown> = [];
@@ -27,6 +27,8 @@ afterEach(async () => {
 const CLAUDE = { backend: "claude-acp", model: "opus", name: "Claude" };
 const CODEX = { backend: "codex-acp", name: "Codex" };
 const LOOP = { backend: "native:ollama/qwen3:8b", name: "qwen3:8b" };
+/** No limit is reached here, so nobody is asked who could go on. */
+const NOBODY_NEXT = { allows: () => false, receiverOf: () => undefined, whyNotNow: async () => undefined };
 const ofAi = ({ name: _name, ...runsOn }: HandoverAi) => runsOn;
 
 function newDir(): string {
@@ -110,7 +112,7 @@ function monad(home = newDir(), options: Partial<SessionManagerOptions> = {}) {
   };
   cleanups.push(end);
 
-  /** What a takeover and a return write, and nobody else yet. */
+  /** What a takeover and a return write. */
   const passOn = (id: string, from: HandoverAi, to: HandoverAi) =>
     store.append(id, "error", handover("limit", from, to), () => store.next.passOn(id, { was: ofAi(from), to: ofAi(to) }));
   const goBack = (id: string, from: HandoverAi, to: HandoverAi) =>
@@ -325,7 +327,7 @@ describe("the next message after another AI got the session", () => {
   });
 
   test("has no configured key in it", async () => {
-    const { id, ...s } = await passedOn({ next: { clean: (text) => text.replaceAll("cache", "[key]") } });
+    const { id, ...s } = await passedOn({ next: { ...NOBODY_NEXT, clean: (text) => text.replaceAll("cache", "[key]") } });
     expect(heard(await s.say(id, "The cache?"))).toEqual(["person: Why does it fail?", "Claude: The [key] is old."]);
   });
 });
@@ -391,6 +393,7 @@ describe("monad's own loop", () => {
     expect([two, three].map(textsOf)).toEqual([["two"], ["three"]]);
     // It reads the log, so what it knows is not what a message brought.
     expect([s.behind(id, LOOP), s.starts.map(({ record }) => record.backend), s.closed]).toEqual([0, ["claude-acp", LOOP.backend], ["claude-acp"]]);
-    expect(s.starts[1]?.hooks.replayLog().filter(({ kind }) => kind === "prompt")).toHaveLength(3);
+    const read = s.starts[1]?.hooks.replayLog().flatMap(({ kind, payload }) => (kind === "prompt" ? [(payload as { prompt: Array<{ text: string }> }).prompt[0]?.text] : []));
+    expect(read).toEqual([expect.stringContaining('{"who":"Claude","said":"ok","now":true}'), "one", "two", "three"]);
   });
 });

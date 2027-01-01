@@ -260,8 +260,11 @@ describe.skipIf(NOT_HERE)("one look after the other", () => {
       const { state } = await looks(signal, again);
       return [state, spawn.mock.calls.filter(([command]) => (command as unknown as string[])[1] === "serve").length];
     };
+    const receivers = () => looks.receivers() && new Set(looks.receivers()?.map(({ mark }) => mark));
+    expect(receivers()).toBeUndefined();
     await signedIn(bench, "anthropic");
     expect(await tried()).toEqual(["ready", 1]);
+    expect(receivers()).toEqual(new Set(["anthropic, Anthropic"]));
     now = 3_599_000;
     expect(await tried()).toEqual(["ready", 0]);
     expect((await looks(signal)).detail).toBe(signedInWith("Anthropic"));
@@ -271,8 +274,10 @@ describe.skipIf(NOT_HERE)("one look after the other", () => {
     await signedIn(bench, "xai");
     expect(await tried()).toEqual(["ready", 1]);
     expect((await looks(signal)).detail).toBe(signedInWith("Anthropic and xAI"));
-    // Somebody wants to know it now.
-    expect(await tried(true)).toEqual(["ready", 1]);
+    // Somebody wants to know it now. Until that look has ended the one before counts.
+    const again = tried(true);
+    expect(receivers()).toEqual(new Set(["anthropic, Anthropic", "xai, xAI"]));
+    expect(await again).toEqual(["ready", 1]);
     // Settings that hold for everybody count at once, and after them it is tried again.
     mkdirSync(join(bench.root, "machine"));
     writeFileSync(join(bench.root, "machine/opencode.json"), "{}");
@@ -281,6 +286,7 @@ describe.skipIf(NOT_HERE)("one look after the other", () => {
     expect(await tried()).toEqual(["ready", 1]);
     forgetSignIn(bench.env);
     expect(await tried()).toEqual(["not_signed_in", 0]);
+    expect(receivers()).toEqual(new Set());
     expect(left()).toEqual([]);
   }, LIMIT);
 });

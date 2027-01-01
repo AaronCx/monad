@@ -359,6 +359,37 @@ describe("AcpClientBackend against the fake agent", () => {
     expect(error?.payload).toEqual({ message: expect.stringContaining("does not support session/load"), agentSessionId: record.agentSessionId });
     expect(second.get(record.id)?.agentSessionId?.startsWith("fake-vendor-")).toBe(true);
   });
+
+  test("says that monad tells the fresh one what was said before where another AI had the session too, and does so", async () => {
+    const tells = "starting a fresh session, and monad tells it what was said before";
+    for (const [flag, message] of [
+      // The error is a sentence of its own: right behind "what was said before" it would read as that.
+      ["--fail-load", `vendor session/load failed; ${tells}. The error was: Internal error: fake-agent: session/load failed`],
+      ["--no-load", `vendor agent does not support session/load; ${tells}`],
+    ] as const) {
+      const store = makeStore();
+      const first = makeManager(store);
+      const { id, agentSessionId } = await first.create({ cwd: process.cwd() });
+      await first.prompt(id, textPrompt(id, "Fix the login."));
+      await first.shutdown();
+      const [claude, codex] = [{ backend: "claude-acp" }, { backend: "codex-acp" }];
+      store.append(id, "error", { message: "Codex goes on here.", notice: true }, () => store.next.passOn(id, { was: claude, to: codex }));
+
+      const second = makeManager(store, flag);
+      expect(await second.goBack(id)).toBe(true);
+      const before = store.newestSeq(id);
+      // The record speaks of permissions, at which the vendor here asks a question.
+      const { client } = collector({ outcome: { outcome: "cancelled" } });
+      second.attach(id, client);
+      await second.prompt(id, textPrompt(id, "Now the tests."), client);
+      const added = store.replay(id).filter(({ seq }) => seq > before);
+      expect(added.find(({ kind }) => kind === "error")?.payload).toEqual({ message, agentSessionId });
+      // The vendor here repeats what it got.
+      const echo = JSON.stringify(updatePayloads(added));
+      expect([echo.includes("Fix the login."), echo.includes("Now the tests.")]).toEqual([true, true]);
+      await second.shutdown();
+    }
+  });
 });
 
 describe("a vendor that says that its account is at a limit", () => {
@@ -468,6 +499,16 @@ describe("a vendor that says that its account is at a limit", () => {
     expect(week.own).toEqual([`${REACHED}: code -32003, rate_limit, with a pool, without a time`]);
   }, 30_000);
 
+  test("the month's limit of paid extra usage is one, and its end is not when the plan goes on, so nobody knows that", async () => {
+    const failure: Failure = {
+      code: -32003,
+      message: "You've hit your monthly spend limit",
+      data: { poolId: "extra_usage", meterId: "monthly_cap", resetsAt: inMs(20 * DAY), errorKind: "rate_limit" },
+    };
+    const got = await failing(failure);
+    expect([got.until, got.answer, got.own]).toEqual(["nobody knows", failure, [`${REACHED}: code -32003, rate_limit, pool extra_usage, with a time`]]);
+  }, 30_000);
+
   test("without a pool a limit has to last for more than five minutes", async () => {
     const [short, long] = [inMs(4 * MINUTE), inMs(6 * MINUTE)];
     const without = (resetsAt: string) => ({ ...claudes(), data: { errorKind: "rate_limit", resetsAt } });
@@ -533,8 +574,11 @@ describe("a vendor that says that its account is at a limit", () => {
     const CREDITS = pool("credits", ["exceeded"]);
     const NOTHING_SAID = codexs();
 
-    /** Sends messages to one agent that has a plan in the pool "codex", and gives what monad knows of the limit after each. */
-    async function talk(messages: Array<{ pools?: unknown; failure?: Failure; model?: string }>, harness: Partial<typeof CLAUDE_HARNESS> = { planPool: "codex" }) {
+    /**
+     * Sends messages to one agent that has a plan in the pool "codex", and gives what monad knows of the limit after each. Each of them
+     * fails, but one with an `answer`.
+     */
+    async function talk(messages: Array<{ pools?: unknown; failure?: Failure; answer?: unknown; model?: string }>, harness: Partial<typeof CLAUDE_HARNESS> = { planPool: "codex" }) {
       const said: string[] = [];
       const log = spyOn(console, "error").mockImplementation((...line) => void said.push(line.join(" ")));
       const backend = await AcpClientBackend.start({
@@ -556,8 +600,12 @@ describe("a vendor that says that its account is at a limit", () => {
       try {
         await backend.newSession();
         const known: string[] = [];
-        for (const { pools, failure = NOTHING_SAID, model } of messages) {
+        for (const { pools, failure = NOTHING_SAID, answer, model } of messages) {
           backend.useOptions({ backend: "codex-acp", model });
+          if (answer !== undefined) {
+            known.push((await backend.prompt(textPrompt("monad-session", `fake-agent:answer=${JSON.stringify(answer)}`), () => {})).stopReason);
+            continue;
+          }
           const text = `${pools === undefined ? "" : `fake-agent:quota=${JSON.stringify(pools)}\n`}fake-agent:fail=${JSON.stringify(failure)}`;
           const error = await backend.prompt(textPrompt("monad-session", text), () => {}).catch((thrown: unknown) => thrown);
           expect((error as RequestError).toErrorResponse()).toEqual({ data: undefined, ...failure });
@@ -653,6 +701,49 @@ describe("a vendor that says that its account is at a limit", () => {
       expect(CLAUDE_HARNESS.planPool).toBeUndefined();
       const { known } = await talk([{ pools: [pool("plan", ["exceeded", soon]), pool("codex", ["exceeded", soon])] }], { planPool: CLAUDE_HARNESS.planPool });
       expect(known).toEqual(["no limit"]);
+    });
+
+    describe("but of Claude Code only the error, which names the plan once", () => {
+      const talkToClaude = (messages: Parameters<typeof talk>[0]) => talk(messages, { name: "Claude Code", planPool: CLAUDE_HARNESS.planPool });
+      /** As the real adapter sent it for the next message at the same limit. */
+      const again: Failure = { code: -32603, message: "Internal error: You've hit your session limit", data: { errorKind: "rate_limit" } };
+
+      test("so the next messages are at the same limit, until its time", async () => {
+        const { known, said } = await talkToClaude([{ failure: claudes(soon) }, { failure: again }, { failure: again }]);
+        expect(known).toEqual([soon, soon, soon]);
+        const next = `${REACHED}: code -32603, rate_limit, without a pool, without a time`;
+        expect(said).toEqual([`${REACHED}: code -32003, rate_limit, with a pool, with a time`, next, next]);
+        const past = inMs(-MINUTE);
+        expect((await talkToClaude([{ failure: claudes(past) }, { failure: again }])).known).toEqual([past, "no limit"]);
+        expect((await talkToClaude([{ failure: claudes() }, { failure: again }])).known).toEqual(["nobody knows", "nobody knows"]);
+        expect((await talkToClaude([{ failure: again }])).known).toEqual(["no limit"]);
+      }, 60_000);
+
+      test("and not where the answer has a word of its own for it, or where it is the week of another model", async () => {
+        const burst: Failure = { ...again, code: -32003, data: { errorKind: "rate_limit", rateLimit: { status: "rejected", isUsingOverage: false } } };
+        const overload: Failure = { code: -32603, message: "Internal error: Overloaded", data: { errorKind: "overloaded" } };
+        expect((await talkToClaude([{ failure: claudes(soon) }, { failure: burst }, { failure: overload }])).known).toEqual([soon, "no limit", "no limit"]);
+        // Of the next burst it says nothing new either, and that error is about the burst. An overload is no word on a limit.
+        expect((await talkToClaude([{ failure: claudes(soon) }, { failure: burst }, { failure: again }, { failure: again }])).known).toEqual([soon, "no limit", "no limit", "no limit"]);
+        expect((await talkToClaude([{ failure: claudes(soon) }, { failure: overload }, { failure: again }])).known).toEqual([soon, "no limit", soon]);
+        expect((await talkToClaude([{ failure: burst }, { failure: claudes(soon) }, { failure: again }])).known).toEqual(["no limit", soon, soon]);
+        // The plan is used up for every model, and its week can be for one alone.
+        const week = claudes(soon);
+        const others = (failure: Failure) => [{ failure, model: "haiku" }, { failure: again, model: "sonnet" }, { failure: again, model: "haiku" }];
+        expect((await talkToClaude(others(week))).known).toEqual([soon, soon, soon]);
+        expect((await talkToClaude(others({ ...week, data: { ...week.data, poolId: "seven_day_haiku" } }))).known).toEqual([soon, "no limit", soon]);
+      }, 60_000);
+
+      test("until a model answers: a command that Claude Code answers by itself says nothing of it, and neither does a stopped answer", async () => {
+        const used = (...model_usage: unknown[]) => ({ _meta: { quota: { model_usage } } });
+        const count = { inputTokens: 1_110, outputTokens: 5 };
+        const behind = async (answer: Record<string, unknown>) => (await talkToClaude([{ failure: claudes(soon) }, { answer }, { failure: again }])).known;
+        expect(await behind({ stopReason: "end_turn", ...used({ model: "opus", token_count: count }) })).toEqual([soon, "end_turn", "no limit"]);
+        // So the real adapter answered `/usage` and `/context`.
+        expect(await behind({ stopReason: "end_turn", ...used() })).toEqual([soon, "end_turn", soon]);
+        expect(await behind({ stopReason: "end_turn", ...used({ model: "opus", token_count: { inputTokens: 0, outputTokens: 0 } }) })).toEqual([soon, "end_turn", soon]);
+        expect(await behind({ stopReason: "cancelled", ...used() })).toEqual([soon, "cancelled", soon]);
+      }, 60_000);
     });
   });
 

@@ -70,8 +70,34 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
 | A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
-| 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
+| The next AI goes on at a limit | `feat/typed-limit`, `feat/story-for-the-next-ai`, `feat/who-answers`, `feat/the-takeover`, `feat/next-list`, `feat/own-loop-goes-on`, `feat/first-ai-back`, `feat/phone-next`, joined in `feat/next-ai` | built on the computer's side, for a phone too (`next-v1`): see below. The app has no screen for it yet |
+| 5, the rest | | what an agent changed, and how much of a plan is left: studied, not built |
 | 7, 8 and 10 | | not started |
+
+## The next AI goes on at a limit
+
+Built 2026-12-31 and 2027-01-01 on `feat/next-ai`. Where the AI of a chat reaches the limit of its plan, the next one of the person's list
+goes on in the same chat with the message that failed. Until somebody makes a list nothing changes. Decision record 0026 has the design, what
+was measured and what the owner can still decide otherwise. It is built on the computer's side, and the app has no screen for it yet.
+
+- **`monad next`** shows the list and who can be on it, `monad next set <id> ...` makes it, with a typed word in a terminal, and `monad next off` ends it.
+  Claude, Codex, a model of opencode's, a model of one's own and Claude Code on one of those can be there. A chat that another AI has by then stays with
+  that one, also where only that one is taken off the list.
+- **What counts as a limit** is the plan of Claude or Codex that is used up, and no short rush, no overload and no account without money. With opencode it is
+  only what opencode names as the limit of a ChatGPT plan, or a wait of more than five minutes: any other used-up plan there stops the chat. monadd's log
+  has a line for each, without the vendor's words.
+- **The chat moves only as the next AI takes the message**, so a Stop, a close or the end of monadd before that leaves it where it was. The next one
+  asks before it acts, and gets a record of the chat that no model wrote.
+- **Nobody can:** one error says of each why not, and the message stays in the chat.
+- **`monad back <session>`** gives the chat to its first AI again. With the next message that one gets what was written, answered, read and done meanwhile.
+  monad never does that by itself.
+- **A paired phone** can read the list, sort it, shorten it and switch it off (`GET` and `PUT /app/v1/next`), and bring the first AI back
+  (`POST /app/v1/sessions/:id/back`). A session's summary says who stands in for whom (`standsIn`). Only the computer puts somebody on the list.
+- It is for chats at the top of a registered folder, in a copy of one and without a folder. A review, a fix, a pull request and a mixed session stop at a limit as before.
+- **No real limit was seen yet.** It was tried with the real programs of the vendors against made-up servers on the same computer.
+- Not tried either: a takeover by or from the real opencode, of which only the limit was measured, what a real model makes of the record, paid extra usage
+  of Claude in use and used up, credits beside a ChatGPT plan, Windows and Linux with the real programs, and an iPhone. An app of today should show the line in the chat as something that the computer says: read in its code, and not seen on a screen.
+- What is missing: the app's screens for the list, for the way back and for who stands in.
 
 ## A trial with real models
 
@@ -526,7 +552,8 @@ record 0021, from "Picking it" to "The sign-in", has the design and what was mea
 - **The list of models** says of each who gets the chat and how it is paid. It has at most 60 of a provider, and the entry's hint says of whom there are more.
   For a Copilot plan it has what GitHub gave the last session, and until the first one the hint says that some can be missing.
 - **A look that reaches nobody**: a proxy of monad's own on this computer is all that opencode finds.
-- **One provider for each chat.** A session's opencode has only that one, and a change to another provider's model is refused.
+- **One provider for each chat.** A session's opencode has only that one, and a change to another provider's model is refused. (Since 2027-01-01 a chat can go to
+  another one of the person's list at a limit: record 0026.)
 - **`opencode-examples.json`** for the app's tests, and six more states in `machine-examples.json`.
 
 ### What a user of monad will notice
@@ -545,7 +572,7 @@ record 0021, from "Picking it" to "The sign-in", has the design and what was mea
 
 - No real account, model or phone, and no key was ever checked: opencode does not ask the provider about one. The first real sign-in shows whether the device codes come through to the end.
 - `ready` says that a session starts, and not that the provider takes the key or that the plan has something left.
-- A chat cannot go to another provider's model. The record says what that would take in the app's requests.
+- A chat cannot go to another provider's model by a choice of the person's. The record says what that would take in the app's requests.
 - An app that shows the hint only of an entry that is not ready does not say that models are left out, or that a Copilot plan can lack some.
 - That GitHub gives a smaller Copilot plan a shorter list was tried with a made-up GitHub only. After a change of the plan the list is right again with the next session on Copilot or the next sign-in.
 - What a command prints comes with its end: opencode sends nothing of it before.
@@ -577,7 +604,7 @@ started one. Decision record 0020, "On a phone" and "What a command prints", has
   an hour, after a new sign-in, after a no and after a session that did not start. A session's start tries it again in its own folder, as before.
 - **A start from a phone** goes through the code for Claude Code: a project, its own copy, a folder of an area, a plain chat, the same start sent twice. It
   waits for a new look, and one on a Codex that is not ready is refused with the sentence of the list, before anything is made.
-- **A chat stays with its harness**, and the refusal says so.
+- **A chat stays with its harness**, and the refusal says so. (Since 2027-01-01 a limit can move it to the next AI of the person's list: record 0026.)
 - **What a command prints is in the log while it runs**, in pieces. The end has the whole text for whoever reads it, and the database has it once.
 - **`codex-examples.json`** for the app's tests, and six more answers in `machine-examples.json`.
 

@@ -23,6 +23,8 @@ import {
   modelInId,
   MODEL_META_KEY,
   ModelIdSchema,
+  OPTIONS_NOTIFICATION_METHOD,
+  type OptionsChangedPayload,
   parseBackendId,
   PERMISSIONS_NOTIFICATION_METHOD,
   type PermissionsChangedPayload,
@@ -121,6 +123,11 @@ class ConnectionSessionClient implements SessionClient {
     this.enqueue(() => this.cx.notify(PERMISSIONS_NOTIFICATION_METHOD, { ...payload, sessionId: this.sessionId }));
   }
 
+  /** The same for options_changed: what answers from the next message on can have another name. `mark` is that of the replay. */
+  sendOptions(payload: OptionsChangedPayload, mark: { replayed?: true } = {}): void {
+    this.enqueue(() => this.cx.notify(OPTIONS_NOTIFICATION_METHOD, { ...payload, ...mark, sessionId: this.sessionId }));
+  }
+
   /**
    * Resolves once every notification enqueued so far has been written.
    * The prompt handler awaits this before returning so the prompt response
@@ -149,6 +156,9 @@ class ConnectionSessionClient implements SessionClient {
         return;
       case "permissions_changed":
         this.sendPermissions(event.payload as PermissionsChangedPayload);
+        return;
+      case "options_changed":
+        this.sendOptions(event.payload as OptionsChangedPayload);
         return;
       default:
         // session_created, permission_*, turn_ended, closed have no live ACP
@@ -348,9 +358,13 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
             client.sendError(event.payload as ErrorPayload);
           } else if (event.kind === "permissions_changed") {
             client.sendPermissions(event.payload as PermissionsChangedPayload);
+          } else if (event.kind === "options_changed") {
+            client.sendOptions(event.payload as OptionsChangedPayload, { replayed: true });
           }
         }
-        return { _meta: { [REPLAY_COUNT_META_KEY]: replayCount } };
+        const record = deps.manager.get(sessionId);
+        const first = record && (deps.manager.standsIn(record)?.first ?? record);
+        return { _meta: { [REPLAY_COUNT_META_KEY]: replayCount, ...(first && { [BACKEND_META_KEY]: first.backend }) } };
       })
       .onRequest(methods.agent.session.list, () => ({
         sessions: deps.manager.list().map((record) => ({

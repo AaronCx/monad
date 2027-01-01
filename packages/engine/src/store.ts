@@ -1041,6 +1041,8 @@ export class SessionStore {
         })();
       } catch (error) {
         restore();
+        // What waits in memory may be ahead of what was rolled back, with an event that was written `alongside` too.
+        this.indexCache.delete(sessionId);
         throw error;
       }
     };
@@ -1051,8 +1053,6 @@ export class SessionStore {
     try {
       return write(this.indexed, summary);
     } catch (error) {
-      // What waits in memory may be ahead of what was rolled back.
-      this.indexCache.delete(sessionId);
       if (isLock(error)) {
         throw error; // Another program writes. The index is not to blame, and the next append catches up.
       }

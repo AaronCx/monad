@@ -489,8 +489,33 @@ test("where the loop goes on for another AI its model is one to go back to as we
   expect(await own()).toEqual([UNNAMED]);
   expect((await put(phone, id, { backend: PC })).json).toMatchObject({ model: "qwen" });
   expect(await own()).toEqual([UNNAMED]);
-  s.store.append(id, "error", { message: "Claude goes on here.", notice: true, handover: { why: "back", from: handover.to, to: handover.from } }, () => s.store.next.goBack(id, { backend: PC }));
+  await s.manager.goBack(id);
   expect(await own()).toBeUndefined();
+});
+
+test("another agent cannot be chosen where one stands in for the first, and the answer says how that one comes back", async () => {
+  const s = await setup();
+  const phone = await pair(s.door);
+  const { mark } = await whoGets(phone, PC);
+  const LOCAL = "claude-local:ollama/qwen3:8b";
+  for (const [to, name, others] of [
+    ["codex-acp", "Codex", ["claude-acp", "opencode-acp", PC]],
+    [LOCAL, "qwen3:8b", ["claude-acp", "codex-acp", PC]],
+    [PC, "qwen", ["claude-acp", "codex-acp"]],
+  ] as const) {
+    const id = await s.session({ backend: "claude-acp" });
+    s.store.append(id, "error", { message: "It goes on here." }, () => s.store.next.passOn(id, { was: { backend: "claude-acp" }, to: { backend: to }, agreed: [["pc", mark]] }));
+    const before = s.state(id);
+    for (const backend of others) {
+      const answer = await phone.send("PUT", options(id), { body: { backend } });
+      const message = `${name} stands in for Claude in this chat, and no other agent can be chosen for it. To go back to Claude, on the computer: monad back ${id}`;
+      expect([to, backend, answer.status, answer.json]).toEqual([to, backend, 400, { error: { code: "model_unavailable", message } }]);
+    }
+    expect(s.state(id)).toEqual(before);
+    await s.manager.goBack(id);
+    const stays = await phone.send("PUT", options(id), { body: { backend: "codex-acp" } });
+    expect(stays.json.error.message).toBe("A chat stays with the agent that it began with. For another agent start a new chat.");
+  }
 });
 
 /** What the server pc has only since a moment ago. */

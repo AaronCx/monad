@@ -292,3 +292,15 @@ test("a model of an Ollama that only talks can be chosen, with its mark", async 
     [{ id: "tiny:1b", name: "tiny:1b", description: `${TALKS} ${LITTLE}` }],
   ]);
 });
+
+test("for one that is to go on with a chat, what was seen before counts for nothing: a server that hangs does not answer, the first time too", async () => {
+  const lm = started(startFakeLmStudio());
+  Object.assign(env, { MONAD_LM_STUDIO_PORT: lm.port });
+  const model = "native:lm-studio/qwen3-0.6b";
+  used = { backends: [model], providers: [] };
+  expect([await harnesses.lookBefore(model), await harnesses.lookBefore(model)]).toEqual([true, true]);
+  lm.silent.push("/lmstudio-greeting", "/api/v1/models");
+  // The list keeps what it had for one look that hears nothing.
+  expect(await Promise.all([harnesses.lookBefore(model), harnesses.lookBefore(model)])).toEqual([false, true]); // The second one's look begins behind the first.
+  expect(said(harnesses.seen(BOX))).toEqual(["lm-studio/qwen3-0.6b unreachable: lm-studio takes the connection but does not answer. It may be busy with another chat."]);
+}, 15_000);

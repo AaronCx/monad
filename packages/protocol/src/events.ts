@@ -254,6 +254,16 @@ export const HandoverSchema = z.object({
   until: TimestampSchema.optional(),
   /** What its vendor wrote into the chat about the limit, as if the AI had said it. The record for the next one leaves it out. */
   said: z.string().optional(),
+  /**
+   * With `limit`, where the one before is at none: it was to go on with the last message for another one, and its vendor never got that. Who
+   * had begun with the message and reached a limit is in the last of these events before this one that does not say so.
+   */
+  neverGotIt: z.literal(true).optional(),
+  /**
+   * With `limit`, the number in the log of the message with which the next one goes on. Another monadd on the same database can have sent
+   * one behind it, so it need not be the last prompt before this event.
+   */
+  prompt: z.number().int().positive().optional(),
 });
 export type Handover = z.infer<typeof HandoverSchema>;
 

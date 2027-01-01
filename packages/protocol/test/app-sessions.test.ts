@@ -70,8 +70,8 @@ const SWIFT: Record<string, SwiftFields> = {
 const EXTRA: Record<string, string[]> = {
   LogEvent: ["sessionId"],
   Hello: ["deviceId"],
-  // Until its build that shows them (modes-v1).
-  SessionSummary: ["permissionsBy", "permissionsUntil", "folder", "picked"],
+  // Until its build that shows them (modes-v1, next-v1).
+  SessionSummary: ["permissionsBy", "permissionsUntil", "folder", "picked", "standsIn"],
   // Until its build that shows them (usage-v1).
   TokenCount: ["partialTurns"],
 };
@@ -142,6 +142,14 @@ describe("the shapes of milestone 3a, as the phone reads them", () => {
     }
     for (const wrong of [{ folder: "/home/someone/github" }, { folder: { ...folder, cwd: "/" } }, { folder: null }, { picked: false }]) {
       expect({ wrong, ok: SessionSummarySchema.safeParse({ ...project, ...wrong }).success }).toEqual({ wrong, ok: false });
+    }
+    // next-v1: who has it in place of the AI that it began with. An app from before reads past it.
+    for (const standsIn of [{ for: "Claude", name: "Codex" }, { for: "Claude", name: "Codex", until: "2026-12-17T14:00:00.000Z" }]) {
+      expect(SessionSummarySchema.parse({ ...summary, standsIn })).toEqual({ ...summary, standsIn } as never);
+      expectSwiftReads("SessionSummary", { ...summary, standsIn });
+    }
+    for (const standsIn of [null, { name: "Codex" }, { for: "Claude", name: "Codex", backend: "codex-acp" }]) {
+      expect({ standsIn, ok: SessionSummarySchema.safeParse({ ...summary, standsIn }).success }).toEqual({ standsIn, ok: false });
     }
     // A field too many is caught here, before a phone ignores it.
     expect(SessionSummarySchema.safeParse({ ...summary, cwd: "/home/someone" }).success).toBe(false);

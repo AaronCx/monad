@@ -24,6 +24,7 @@ import {
   PermissionsQuerySchema,
   ProofPairTokenRequestSchema,
   PromptIdSchema,
+  PutNextRequestSchema,
   QuestionKeySchema,
   type QueueQuery,
   QueueQuerySchema,
@@ -40,6 +41,7 @@ import {
   type Way,
 } from "@aaroncx/protocol";
 import { errorBody } from "./http.ts";
+import type { AppNext } from "./next.ts";
 import type { KeptReply, NonceBook } from "./nonces.ts";
 import type { PairingBook } from "./pairing.ts";
 import type { AppQuestions } from "./questions.ts";
@@ -94,6 +96,8 @@ export interface AppServices {
   /** The pictures and files of messages (SessionManager.attachments). */
   attachments: Attachments;
   questions: AppQuestions;
+  /** The list of the AIs that go on at a limit. */
+  next: AppNext;
   /** Ends what is over in the sessions in which nothing asks (SessionManager.recheckPermissions). */
   recheckPermissions(): number;
   /** Has a session ask a person again, and takes back every open number first (AppDoor.askAgain). */
@@ -125,6 +129,11 @@ export interface RouteContext {
   query: unknown;
   /** Whether the dispatcher verified a signature of this request (a route of a signed kind, or one whose signature was due). */
   signed: boolean;
+  /**
+   * Whether no open number was taken back since this request spent its own for a signature (AppDoor.askAgain). Another monadd on the same
+   * database can do that while a handler works, so one that writes down what somebody signed asks this in the step that writes it.
+   */
+  stillCounts: () => boolean;
   /** For "device+signature-on-question": keeps what this request is answered, for the same one again. The first counts. */
   keepReply?: (reply: KeptReply) => void;
 }
@@ -571,7 +580,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     signatureRefused,
     handle(ctx) {
       if (parseBody(ctx, EmptyBodySchema)) {
-        answer(ctx, ctx.services.writing.stopAsking(device(ctx), param(ctx, "id"), (ctx.query as StopAskingQuery).permissions));
+        answer(ctx, ctx.services.writing.stopAsking(device(ctx), param(ctx, "id"), (ctx.query as StopAskingQuery).permissions, ctx.stillCounts));
       }
     },
   },
@@ -671,6 +680,42 @@ export const APP_ROUTES: readonly AppRoute[] = [
     async handle(ctx) {
       if (parseBody(ctx, EmptyBodySchema)) {
         answer(ctx, await ctx.services.writing.close(device(ctx), param(ctx, "id")));
+      }
+    },
+  },
+  // The next AI at a limit: the list, and the way back.
+  {
+    method: "GET",
+    path: "/app/v1/next",
+    auth: "device",
+    async handle(ctx) {
+      const list = await ctx.services.next.read();
+      if (ctx.services.devices.stillActive(device(ctx))) {
+        ctx.reply.json(200, list);
+      } else {
+        ctx.reply.refuse("device_revoked"); // By another monadd while this waited.
+      }
+    },
+  },
+  {
+    method: "PUT",
+    path: "/app/v1/next",
+    auth: "device",
+    handle(ctx) {
+      const body = parseBody(ctx, PutNextRequestSchema);
+      if (body) {
+        answer(ctx, ctx.services.next.change(device(ctx), body.entries));
+      }
+    },
+  },
+  {
+    method: "POST",
+    path: "/app/v1/sessions/:id/back",
+    params: { id: "session-id" },
+    auth: "device",
+    async handle(ctx) {
+      if (parseBody(ctx, EmptyBodySchema)) {
+        answer(ctx, await ctx.services.writing.goBack(device(ctx), param(ctx, "id")));
       }
     },
   },
