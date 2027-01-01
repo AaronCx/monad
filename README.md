@@ -647,11 +647,12 @@ container; monadd refuses to start with that variable set. Decision record 0011 
 
 The [Swift app](ios/README.md) targets iPhone and iPhone Duo on iOS 27.1 or later. This source
 tree brings the ordinary coding screens and opt-in mixed text sessions into one development app.
-It connects to paired computers over HTTPS inside your Tailscale network.
+It connects to paired computers over HTTPS: inside your Tailscale network, straight to them [at home](ios/README.md#at-home-and-on-the-go), or through
+[a relay of your own](ios/README.md#through-a-relay-of-your-own).
 
 | Where to start | What this source tree supports |
 |---|---|
-| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer, the program that does the work, its model and [the folder](ios/README.md#the-folder-of-a-session), or **No folder**. Under **Permissions**, choose [who says yes](ios/README.md#who-says-yes) before **Start**: every new session asks you unless you change that. Change the model later, in the conversation. Send or queue messages and stop the current turn. |
+| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer, the program that does the work, its model and [the folder](ios/README.md#the-folder-of-a-session), or **No folder**. Under **Permissions**, choose [who says yes](ios/README.md#who-says-yes) before **Start**: every new session asks you unless you change that. Change the model later, in the conversation. Send or queue messages, also [with photos](ios/README.md#photos-in-a-message), and stop the current turn. |
 | **Questions** | Read every permission question that waits on a paired computer, and allow it once or deny it, with a reason if you like. Every answer is signed on the phone for the exact text it showed. The first answer counts, at the computer or on a phone, and the others are told whose it was. In a test the app's code answered questions of a real `monadd` with a stand-in for the agent; no iPhone has yet. |
 | **Mixed sessions** | Choose a paired computer and tap **Start mixed session**. Check the destination and role, then enter an instruction for each turn. Review the outgoing text, approve a handoff, follow replies and reported token counts, or stop a specific turn. |
 
@@ -673,7 +674,7 @@ whose model Claude Code no longer offers waits until you choose another one. Whe
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too.
 
-A message can have up to five pictures and text files, once the app sends them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures, and so does a local model that sees in Claude Code.
+A message from the phone can have up to five pictures, or text files once the app sends those too, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures, and so does a local model that sees in Claude Code.
 Every model gets a text file: a log, code, a table, or the text of a PDF. The words and the files of a message can have 256 KB together.
 
 That is more than many a local model holds. monad then does not send the message, and says what helps.
@@ -732,7 +733,7 @@ To withdraw the app listener from the tailnet, run `monad device unexpose`. It e
 with the key that the phone has from the pairing's code, so nobody in the network can read along or take the computer's place. It needs no
 account. `monad device pair` then shows a code with this computer's addresses at home in it, for a phone in the same network, and phones that are paired
 already need no new pairing. It is off until you run that, `monad device list` says how it stands, and `monad device unexpose --home`
-closes it. The app takes this way by itself where it finds the computer, and Tailscale everywhere else. What it says of that, and how
+closes it. The app takes this way by itself where it finds the computer, and Tailscale or a relay (below) everywhere else. What it says of that, and how
 it chooses, is in [the app's README](ios/README.md#at-home-and-on-the-go). It does not read such a code yet: with Tailscale on too, the link below the code
 works in it as before. No iPhone has used any of this yet. Know this before you open it:
 
@@ -746,7 +747,10 @@ works in it as before. No iPhone has used any of this yet. Know this before you 
 
 **From anywhere without Tailscale: a relay of your own.** Your computer and your phone can both call out, and neither can be called. So both call
 a third place: `monad relay`, a small program that joins the two. It needs no account, and nobody runs one for you. It cannot read, change or answer anything that
-passes. Whoever runs it can see that a computer and a phone talk, when, how much, and both network addresses. The app does not use it yet.
+passes. Whoever runs it can see that a computer and a phone talk, when, how much, and both network addresses. The app takes this way by itself where
+it does not find the computer at home and Tailscale does not answer. It hears of the relay the next time that it reaches the computer, so open it once after
+`expose --relay`, before you switch Tailscale off. How it chooses, and what it says of that, is in [the app's README](ios/README.md#through-a-relay-of-your-own). No
+iPhone has used it yet.
 
 On a small server, after `bun run --cwd apps/cli build:linux-x64` here (or `build:linux-arm64`):
 

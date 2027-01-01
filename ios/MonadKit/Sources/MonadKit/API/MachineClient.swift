@@ -267,8 +267,13 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     }
 
     /// One waiting message, whole, for whoever takes it back: a queue has only the beginning of each. Nil when it does not wait there.
-    public func text(ofWaiting prompt: String, in session: String) async throws(MachineFailure) -> String? {
-        try await readQueue(of: session, signatures: false).wire["prompts"]?.array?.first { $0["id"]?.string == prompt }?["text"]?.string
+    public func message(ofWaiting id: String, in session: String) async throws(MachineFailure) -> NewPrompt? {
+        let rows = try await readQueue(of: session, signatures: false).wire["prompts"]?.array
+        guard let row = rows?.first(where: { $0["id"]?.string == id }), let text = row["text"]?.string else { return nil }
+        // Without its photos it would be another message, so then it stays where it is, and so does one with a file that is no photo.
+        guard row["attachments"]?.array?.allSatisfy({ Picture.isKind($0["kind"]) }) != false else { throw .unreadable("Invalid waiting queue response.") }
+        let photos: [Attachment]? = try row["attachments"].map { list throws(MachineFailure) in try read(encode(list) ?? Data()) }
+        return NewPrompt(id: id, text: text, attachments: photos ?? [])
     }
 
     private func readQueue(of session: String, signatures: Bool) async throws(MachineFailure) -> (queue: WaitingQueue, wire: JSONValue) {
@@ -328,6 +333,24 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// Both sides of one file. `refused` with "changes_moved" when the list has changed since: get it again.
     public func contents(of index: Int, in list: ChangeList, of session: String) async throws(MachineFailure) -> FileContents {
         try await get(["sessions", session, "changes", String(index)], ["version": list.version])
+    }
+
+    // MARK: Photos
+
+    /// Brings one photo to the computer. Nobody sees a change by it there, and the same bytes twice are one photo, so it may go out again.
+    public func upload(_ photo: Photo) async throws(MachineFailure) {
+        struct Kept: Decodable { var sha256: String }
+        let kept: Kept = try read(try await ask("POST", target(["attachments"]), photo.jpeg, ifItRan: .nothing))
+        guard kept.sha256 == photo.sha256 else { throw .unreadable("another photo's hash") }
+    }
+
+    /// A photo of a conversation, as it was sent. `refused` with "not_found" when the computer does not have it any more.
+    public func photo(_ sha256: String) async throws(MachineFailure) -> Photo {
+        // The hash is in the body, because a target is not sealed.
+        let photo = Photo(jpeg: try await ask("POST", target(["attachments", "read"]), encode(["sha256": sha256]), ifItRan: .nothing))
+        guard photo.sha256 == sha256 else { throw .unreadable("another photo") }
+        guard photo.jpeg.count <= Photo.most else { throw .unreadable("a photo that is too large") }
+        return photo
     }
 
     // MARK: Writing

@@ -152,6 +152,12 @@ public final class MachineModel: Identifiable {
 
     /// The sessions with a Stop that came to nothing.
     @ObservationIgnored var unstopped: [String: ConversationModel.Unstopped] = [:]
+    /// The photos of each session that the disk has not taken yet, by their hash. The conversation lets go of those that nothing there names any more.
+    @ObservationIgnored var unsaved: [String: [String: Data]] = [:]
+    /// Those of a session that is off the list go too, or memory would fill up with them. Whoever has it open can still send them.
+    private func forgetUnsaved() {
+        unsaved = unsaved.filter { session, _ in conversations[session]?.model != nil || summary(of: session)?.archived == false }
+    }
 
     private let pairedClient: MachineClient
     /// Requests, including stream reconnects, belong to one uninterrupted pairing.
@@ -170,8 +176,13 @@ public final class MachineModel: Identifiable {
         refusedPairing()
     }
     let store: MachineStore
+    /// The photos of all its conversations. They go with the pairing.
+    @ObservationIgnored public private(set) lazy var photos = PhotoShelf(
+        client: { [weak self] in self?.client }, isHopeful: { [weak self] in self?.reach.isHopeful == true })
     private let environment: AppEnvironment
     private let transport: WaysTransport
+    /// How it goes there while it is not at home.
+    private let away: AwayTransport
     @ObservationIgnored private var following: Task<Void, Never>?
     /// The app wants news of it. The loop can have ended by itself all the same, after a refusal for good.
     @ObservationIgnored private(set) var isOn = false
@@ -214,9 +225,11 @@ public final class MachineModel: Identifiable {
         let key = try? environment.key(saved.key)
         isKeyGone = key == nil
         let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let transport = WaysTransport(
-            tailnet: environment.transport(), signKey: Base64URL.decode(saved.credentials.proof.signKey) ?? Data(), homes: saved.homes ?? SavedHomes(),
-            net: environment.homeNet) { changed.yield() }
+        let signKey = Base64URL.decode(saved.credentials.proof.signKey) ?? Data()
+        let away = AwayTransport(
+            tailnet: environment.transport(), address: saved.credentials.address, signKey: signKey, relay: saved.homes?.relay, net: environment.homeNet
+        ) { changed.yield() }
+        let transport = WaysTransport(tailnet: away, signKey: signKey, homes: saved.homes ?? SavedHomes(), net: environment.homeNet) { changed.yield() }
         let requestKey = KeptRequestKey(handle: saved.credentials.proof.requestKey, find: environment.requestKey)
         guard let client = MachineClient(saved.credentials, key: key ?? VoidKey(), requestKey: requestKey, transport: transport, onDoor: onDoor) else { return nil }
         (id, computerKeys) = (saved.credentials.machineId, saved.credentials.computerKeys)
@@ -224,14 +237,18 @@ public final class MachineModel: Identifiable {
         host = URL(string: saved.credentials.address)?.host()?.split(separator: ".").first.map(String.init) ?? ""
         pairedClient = client
         self.store = store
-        self.transport = transport
+        (self.transport, self.away) = (transport, away)
         self.environment = environment
         (way, openWay) = (transport.now, transport.now)
         following = Task { [weak self] in for await _ in changes { self?.wayChanged() } }
+        // With what is known of a relay.
+        seeWay(isOpen: true)
     }
 
     public var now: Date { environment.now() }
     func pause(_ time: Duration) async { await environment.pause(time) }
+    func waitsOut(_ time: Duration) async { await environment.waitsOut(time) }
+    func keepsGoing() -> @MainActor @Sendable () -> Void { environment.keepsGoing() }
 
     // MARK: Staying in touch
 
@@ -250,7 +267,7 @@ public final class MachineModel: Identifiable {
     func phoneUnlocked() async {
         unlocks += 1
         // The Keychain takes nothing while the phone is locked.
-        homesChanged(transport.homes)
+        homesChanged(homes)
         if missed == .locked { readAgainNow() }
         askNow()
         await stream?.phoneUnlocked()
@@ -281,8 +298,11 @@ public final class MachineModel: Identifiable {
 
     public func networkChanged() async {
         guard reach != .unpaired, !ended else { return }
-        // First, so that whatever goes out now goes where the computer is now.
-        if isOn { transport.lookAgain() }
+        // First, so that whatever goes out now goes where the computer is now. The streams that the second one lets go of go by what the first one finds.
+        if isOn {
+            away.lookAgain(isAtHome: transport.now.isHome)
+            transport.lookAgain()
+        }
         await tryNow()
         for conversation in conversations.values { await conversation.model?.networkChanged() }
     }
@@ -313,6 +333,7 @@ public final class MachineModel: Identifiable {
         mixedGeneration = UUID()
         await stop()
         for conversation in conversations.values { await conversation.model?.end() }
+        unsaved = [:]
         following?.cancel()
         transport.close()
         await store.close()
@@ -325,6 +346,7 @@ public final class MachineModel: Identifiable {
             for (session, data) in kept where conversations[session]?.model == nil {
                 say(undelivered: ConversationModel.undelivered(in: data, on: name), in: session)
             }
+            try? await store.sweep(naming: ConversationModel.photos(in:))
         }
         if sessions.isEmpty, let known = try? await store.sessions() { sessions = known.filter { !$0.archived } }
         guard !Task.isCancelled, reach != .unpaired, !ended else { return }
@@ -408,8 +430,8 @@ public final class MachineModel: Identifiable {
         askingForQueues = Task { [asked = unnamed] in
             for session in asked {
                 let queue = try? await client.queue(in: session, signatures: false)
-                // News of it are newer than this.
-                guard !Task.isCancelled, unnamed.remove(session) != nil else { continue }
+                // News of it are newer than this. Until there are some it stays unnamed: the stream can still name it as it is here.
+                guard !Task.isCancelled, unnamed.contains(session) else { continue }
                 let before = queues[session]
                 if let queue { heard(queue, of: session) } else { queues[session] = nil }
                 if queues[session] != before { conversations[session]?.model?.queueChanged() }
@@ -474,12 +496,15 @@ public final class MachineModel: Identifiable {
     /// Whether all of it came.
     private func readAll() async -> Bool {
         let isRead = await readOnce()
-        if !isRead { readAgain() } else if isOn, !isStreamOpen { await tryNow() }
+        if !isRead { readAgain() } else { await isThere() }
         guard isStreamOpen else { return isRead }
         // A conversation can have been refused for good as well. The news of the computer do not wait for it.
         for conversation in conversations.values { Task { await conversation.model?.renewFeed() } }
         return isRead
     }
+
+    /// It has answered in another way than by its own stream, whose next try has no reason to wait then.
+    func isThere() async { if isOn, !isStreamOpen { await tryNow() } }
 
     /// An answer that has not come by now can be one that never comes. Whoever waits for it goes on, and it is asked for again.
     private func giveUpReading() { if isStreamOpen { refreshing?.cancel() } }
@@ -578,21 +603,30 @@ public final class MachineModel: Identifiable {
     /// The newest is read, however often it changed.
     private func wayChanged() {
         seeWay()
-        homesChanged(transport.homes)
+        homesChanged(homes)
     }
 
     private func seeWay(isOpen: Bool = false) {
-        let now = transport.now
+        var now = transport.now
+        now.hasRelay = away.relay != nil
+        now.isRelay = !now.isHome && away.isRelay
         if way != now { way = now }
-        if isOpen || openWay.isHome == now.isHome, openWay != now { openWay = now }
+        if isOpen || (openWay.isHome, openWay.isRelay) == (now.isHome, now.isRelay), openWay != now { openWay = now }
+    }
+
+    /// What the phone keeps of where the computer is.
+    private var homes: SavedHomes {
+        var homes = transport.homes
+        homes.relay = away.relay
+        return homes
     }
 
     /// For whoever looks at the line about the way. Nothing else tells that the computer opened its door for the network at home, or that its firewall lets
     /// this phone in now.
     public func lookForWay() async {
         guard isOn, reach == .online else { return }
-        // Nobody answers where it was: it can have another address by now, or its door is closed again.
-        if info?.supportsWays == true, way.isSilent || !way.hasHome { _ = await readOffer() }
+        // Nobody answers where it was: it can have another address by now, or its door is closed again. Or it has a relay since a moment ago.
+        if info?.supportsWays == true, way.isSilent || !way.hasHome || !way.hasRelay { _ = await readOffer() }
         if transport.now.isSilent { transport.lookAgain() }
     }
 
@@ -614,6 +648,7 @@ public final class MachineModel: Identifiable {
         guard infoOrder.takes(asked) else { return }
         if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
         self.info = info
+        away.set(relay: info.relay)
         transport.set(addresses: info.homeAddresses)
         // It stands in what a finger confirms. monadd checks the name in its settings, and sends that of a host as it is.
         let name = DeviceName.clean(info.name, fallback: ownName, atMost: 64)
@@ -665,6 +700,7 @@ public final class MachineModel: Identifiable {
     private func drop(_ gone: [SessionSummary]) {
         for session in gone where conversations[session.id]?.model != nil { others[session.id] = session }
         sessions.removeAll { known in gone.contains { $0.id == known.id } }
+        forgetUnsaved()
     }
 
     /// So that they are not on the list at the next start.
@@ -796,6 +832,7 @@ public final class MachineModel: Identifiable {
         var all = sessions.filter { $0.id != summary.id }
         if !summary.archived { all.append(summary) }
         sessions = sorted(all)
+        if summary.archived { forgetUnsaved() }
         conversations[summary.id]?.model?.forgetStop()
     }
 
@@ -1308,6 +1345,7 @@ public final class MachineModel: Identifiable {
         conversations = conversations.filter { $0.value.model != nil }
         let model = ConversationModel(session: session, machine: self, backoff: environment.backoff)
         conversations[session] = Weak(model: model)
+        forgetUnsaved()
         return model
     }
 

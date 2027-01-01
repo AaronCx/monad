@@ -12,7 +12,7 @@ final class Counter: Transport, @unchecked Sendable {
     private static let requestKey = SoftwareRequestKey()
 
     private let lock = NSLock()
-    private var answers: [(Int, String)]
+    private var answers: [(Int, Data)]
     private var seen: [URLRequest] = []
     private var door = FakeDoor(ProofComputer(), address: "https://mac.example.ts.net:7332", machineId: MachineClientTests.machine)
 
@@ -23,7 +23,9 @@ final class Counter: Transport, @unchecked Sendable {
         return Credentials(machineId: door.machineId, address: door.address, deviceId: MachineClientTests.device, proof: proof)
     }
 
-    init(_ answers: (Int, String)...) { self.answers = answers }
+    init(_ answers: (Int, String)...) { self.answers = answers.map { ($0, Data($1.utf8)) } }
+    /// Not every answer is text: a photo is its bytes.
+    init(bytes answers: [(Int, Data)]) { self.answers = answers }
 
     var requests: [URLRequest] { lock.withLock { seen } }
 
@@ -43,10 +45,10 @@ final class Counter: Transport, @unchecked Sendable {
             request.httpBody = body.isEmpty ? nil : body
         }
         seen.append(request)
-        let (status, body) = answers.isEmpty ? (500, "") : answers.removeFirst()
+        let (status, body) = answers.isEmpty ? (500, Data()) : answers.removeFirst()
         if status == 0 { throw URLError(.cannotConnectToHost) }
-        if !body.hasPrefix("<") { return door.answer(asked, status: status, body: Data(body.utf8)) }
-        return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        if body.first != UInt8(ascii: "<") { return door.answer(asked, status: status, body: body) }
+        return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { throw URLError(.unsupportedURL) }
@@ -102,10 +104,39 @@ final class Counter: Transport, @unchecked Sendable {
         let rows = #"{"id":"one","text":"\#(long)","queuedAt":"","deviceId":null},{"id":"two","text":"b","queuedAt":"","deviceId":null}"#
         let counter = Counter((200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows, session: "other")), (409, #"{"error":{"code":"x y"}}"#))
         let client = try client(counter)
-        #expect(try await client.text(ofWaiting: "one", in: Self.queueSession) == long)
-        #expect(try await client.text(ofWaiting: "three", in: Self.queueSession) == nil)
-        for _ in 0..<2 { await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.text(ofWaiting: "one", in: Self.queueSession) } }
+        #expect(try await client.message(ofWaiting: "one", in: Self.queueSession) == NewPrompt(id: "one", text: long))
+        #expect(try await client.message(ofWaiting: "three", in: Self.queueSession) == nil)
+        for _ in 0..<2 { await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.message(ofWaiting: "one", in: Self.queueSession) } }
         #expect(counter.requests.allSatisfy { $0.httpMethod == "GET" && $0.url?.query() == nil })
+    }
+
+    /// With the hash and the name of each photo, in their order. Without them it would be another message, so one whose photos cannot be read is not
+    /// taken back.
+    @Test func aWaitingMessageHasItsPhotos() async throws {
+        let photos = ["b", "a"].map { Attachment(sha256: String(repeating: $0, count: 64), name: "Photo \($0).jpg") }
+        func row(_ list: String) -> String { #"{"id":"one","text":"","attachments":\#(list),"queuedAt":"","deviceId":null}"# }
+        let list = "[" + photos.map { #"{"sha256":"\#($0.sha256)","name":"\#($0.name)","kind":"image/jpeg","size":3}"# }.joined(separator: ",") + "]"
+        let counter = Counter((200, queueResponse(row(list))), (200, queueResponse(row(list))), (200, queueResponse(row(#"[{"name":"Photo a.jpg"}]"#))))
+        let client = try client(counter)
+        #expect(try await client.message(ofWaiting: "one", in: Self.queueSession) == NewPrompt(id: "one", text: "", attachments: photos))
+        #expect(try await client.queue(in: Self.queueSession, signatures: false).prompts.map(\.photos) == [2])
+        do {
+            _ = try await client.message(ofWaiting: "one", in: Self.queueSession)
+            Issue.record("it was read")
+        } catch { #expect(!error.isFinal && !error.isBrokenLine, "\(error)") }
+    }
+
+    /// A later app can send more than photos. That is named and not counted as one, and this app could not send it again.
+    @Test func aWaitingMessageWithAnotherKindOfFileStaysThere() async throws {
+        let file = #"{"sha256":"\#(String(repeating: "c", count: 64))","name":"build.log","kind":"text/plain","size":3}"#
+        let photo = #"{"sha256":"\#(String(repeating: "a", count: 64))","name":"Photo a.jpg","kind":"image/jpeg","size":3}"#
+        func row(_ id: String, _ text: String, _ list: String) -> String { #"{"id":"\#(id)","text":"\#(text)","attachments":[\#(list)],"queuedAt":"","deviceId":null}"# }
+        let rows = [row("one", "", file), row("two", "Look", "\(photo),\(file)"), row("three", "Look", photo)].joined(separator: ",")
+        let client = try client(Counter((200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows))))
+        let queue = try await client.queue(in: Self.queueSession, signatures: false)
+        #expect(queue.prompts.map(\.photos) == [0, 1, 1] && queue.prompts.map(\.preview) == ["[build.log]", "[build.log]\nLook", "Look"])
+        for id in ["one", "two"] { await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.message(ofWaiting: id, in: Self.queueSession) } }
+        #expect(try await client.message(ofWaiting: "three", in: Self.queueSession)?.photos.count == 1)
     }
 
     /// A message without an id that can be read waits like the others, so it counts.

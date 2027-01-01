@@ -1,9 +1,14 @@
 import CryptoKit
 import Foundation
+import Network
+import Security
 import Synchronization
 import Testing
 
 @testable import MonadKit
+
+/// A photo of a message, and not what Swift Testing calls so.
+typealias Attachment = MonadKit.Attachment
 
 func fixture(_ name: String) throws -> Data {
     let url = try #require(Bundle.module.url(forResource: "Fixtures/\(name)", withExtension: "json"))
@@ -118,4 +123,61 @@ struct Dice: RandomNumberGenerator {
         state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
         return state ^ (state >> 29)
     }
+}
+
+/// The certificate of the doors that show the computer's key, as monadd makes it (certificate.ts): the computer's sign key in it, signed with the same.
+enum Certificate {
+    private static func der(_ tag: UInt8, _ parts: Data...) -> Data {
+        let content = Data(parts.joined()), count = content.count
+        let size = count < 128 ? [count] : count < 256 ? [0x81, count] : [0x82, count >> 8, count & 0xFF]
+        return Data([tag]) + size.map { UInt8($0) } + content
+    }
+
+    static func of(_ key: P256.Signing.PrivateKey) throws -> Data {
+        // ecdsa-with-SHA256, and a common name.
+        let algorithm = der(0x30, Data([0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02]))
+        let name = der(0x30, der(0x31, der(0x30, Data([0x06, 0x03, 0x55, 0x04, 0x03]), der(0x0C, Data("monad".utf8)))))
+        let dates = der(0x30, der(0x17, Data("250101000000Z".utf8)), der(0x18, Data("99991231235959Z".utf8)))
+        let signed = der(0x30, Data([0xA0, 0x03, 0x02, 0x01, 0x02]), der(0x02, Data([1])), algorithm, name, dates, name, key.publicKey.derRepresentation)
+        return der(0x30, signed, algorithm, der(0x03, Data([0]) + (try key.signature(for: signed)).derRepresentation))
+    }
+
+    /// Without a Keychain.
+    static func identity(_ key: P256.Signing.PrivateKey) throws -> sec_identity_t {
+        let kind = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass: kSecAttrKeyClassPrivate] as CFDictionary
+        let secret = try #require(SecKeyCreateWithData(key.x963Representation as CFData, kind, nil))
+        let shown = try #require(SecCertificateCreateWithData(nil, of(key) as CFData))
+        let identity = try #require(SecIdentityCreate(nil, shown, secret))
+        return try #require(sec_identity_create(identity))
+    }
+}
+
+/// Who is where the phone looks for a computer with a key.
+enum Who: CaseIterable {
+    case computer, anotherOne
+    /// The computer's own key, on what is older than TLS 1.3.
+    case old
+
+    /// What is spoken there. `key` is the computer's.
+    func tls(_ key: P256.Signing.PrivateKey) throws -> NWProtocolTLS.Options {
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, try Certificate.identity(self == .anotherOne ? P256.Signing.PrivateKey() : key))
+        sec_protocol_options_set_max_tls_protocol_version(tls.securityProtocolOptions, self == .old ? .TLSv12 : .TLSv13)
+        return tls
+    }
+}
+
+/// Breaks as they are told.
+final class Told: Sendable {
+    private let all = Mutex<[Break]>([])
+    var breaks: [Break] { all.withLock { $0 } }
+    func hear(_ one: Break) { all.withLock { $0.append(one) } }
+}
+
+/// What a call ends with that has to fail.
+func error(of call: () async throws -> Void) async -> (any Error)? {
+    do {
+        try await call()
+        return nil
+    } catch { return error }
 }

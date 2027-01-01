@@ -92,6 +92,8 @@ extension XCUIElement {
     /// What was typed can stand in the field a moment after the last key.
     func waitForValue(_ text: String) -> Bool { waits(NSPredicate(format: "value == %@", text)) }
     func waitForValue(containing text: String) -> Bool { waits(NSPredicate(format: "value CONTAINS %@", text)) }
+    /// An empty one can come as none at all.
+    func waitForNoValue() -> Bool { waits(NSPredicate(format: "value == nil OR value == ''")) }
 
     /// One look into the app takes seconds on a busy machine. The time can be over before the first one has ended, so what
     /// counts is the last look and not the clock.
@@ -1313,16 +1315,27 @@ final class DemoTests: XCTestCase {
 
     /// The phone leaves the house. Only the list of the computers says that Studio is reached in another way now, and a message arrives as at home.
     func testAMessageArrivesAfterThePhoneLeftHome() {
-        start(["-home", "YES"])
+        leaveHomeAndSend(["-home", "YES"], home: "In the same network, without Tailscale", away: "Through Tailscale")
+    }
+
+    /// The same without Tailscale there. Studio has named a relay.
+    func testAMessageArrivesThroughARelay() {
+        leaveHomeAndSend(
+            ["-home", "YES", "-relay", "YES"], home: "In the same network, without Tailscale. On the go, through Tailscale or the relay.", away: "Through the relay")
+    }
+
+    /// `home`, `away`: what the list of the computers says before and after that.
+    private func leaveHomeAndSend(_ arguments: [String], home: String, away: String) {
+        start(arguments)
         func isReached(_ way: String) {
             app.buttons["Settings"].firstMatch.tap()
             XCTAssert(app.staticTexts[way].waitForExistence(timeout: 15), "the list of the computers does not say: \(way)")
             app.buttons["Close"].firstMatch.tap()
             XCTAssert(app.staticTexts[way].waitForNonExistence(timeout: 10), "the sheet is still there")
         }
-        isReached("In the same network, without Tailscale")
+        isReached(home)
         app.buttons["Leave home"].tap()
-        isReached("Through Tailscale")
+        isReached(away)
         open("Names for a sourdough starter")
         XCTAssert(composer.waitForExistence(timeout: 10))
         app.write("Make it shorter", in: composer)

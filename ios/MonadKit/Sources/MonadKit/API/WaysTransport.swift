@@ -11,11 +11,16 @@ public struct WayNow: Hashable, Sendable {
     public var isRefused = false
     /// An address of the computer is in a network of this phone, and nobody with its key answered there.
     public var isSilent = false
+    /// The computer named a relay. This and the next one are for the model to set, from `AwayTransport`.
+    public var hasRelay = false
+    /// Requests go through it now.
+    public var isRelay = false
     public init() {}
 }
 
 /// Brings the requests of one computer to it by the way that works now (decision record 0023): straight in the network that both are in, or
-/// through Tailscale. Each goes out on one way. What becomes of it is up to whoever asked: nothing that went out is sent again here.
+/// through Tailscale, in whose place `AwayTransport` can take a relay. Each goes out on one way. What becomes of it is up to whoever asked: nothing
+/// that went out is sent again here.
 public final class WaysTransport: Transport {
     /// Whoever is asked next is asked this much later, and then requests go through Tailscale.
     static let step = Duration.milliseconds(250)
