@@ -12,7 +12,8 @@ import { signOutOpencode } from "../../src/index.ts";
 import { THIS_KIND, within } from "../fixtures/codex.ts";
 import { forever, shell, tool } from "../fixtures/fake-chat.ts";
 import { NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN, providerAt, signedIn } from "../fixtures/opencode.ts";
-import { killTogether } from "../native/helpers.ts";
+// Not process.kill(pid, 0): on Linux that finds one that has ended, too, until somebody takes it away, and for monad that one is gone.
+import { alive, killTogether } from "../native/helpers.ts";
 
 /**
  * A session with the pinned opencode through monad's own session manager (decision record 0021): what a person sees and can do
@@ -59,14 +60,6 @@ function programs(what: RegExp): number[] {
     .map(({ pid }) => pid);
 }
 const OPENCODE = /bin\/opencode (acp|serve)/;
-const isRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 const ENDED = "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.";
 
@@ -347,7 +340,7 @@ describe.skipIf(NOT_HERE)("a stop", () => {
     await monad.manager.cancel(id);
     expect((await answer).ended).toBe("cancelled");
     const pids = ["one", "two"].map((file) => Number(bench.read(`work/repo/${file}`)));
-    await until("the end of both", () => !pids.some(isRunning));
+    await until("the end of both", () => !pids.some(alive));
     expect((await chat.turn([shell("echo x > made")], "yes")).ended).toBe("end_turn");
     expect([programs(OPENCODE), bench.read("work/repo/late")]).toEqual([before, undefined]);
   }, LIMIT);
@@ -360,10 +353,10 @@ describe.skipIf(NOT_HERE)("a stop", () => {
     await until("the request", () => bench.model.requests.length === 1);
     const hung = programs(OPENCODE);
     hung.forEach((pid) => process.kill(pid, "SIGSTOP"));
-    closers.push(() => hung.filter(isRunning).forEach((pid) => process.kill(pid, "SIGKILL")));
+    closers.push(() => hung.filter(alive).forEach((pid) => process.kill(pid, "SIGKILL")));
     await chat.monad.manager.cancel(chat.id);
     expect((await answer).ended).toBe("cancelled");
-    await until("the end of opencode", () => !hung.some(isRunning));
+    await until("the end of opencode", () => !hung.some(alive));
     bench.model.instead = undefined;
     expect((await chat.turn(["hello"], "no", "two")).ended).toBe("end_turn");
     // opencode adds to a message where its own folder for temporary files is now.
@@ -568,7 +561,7 @@ describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
     await until("the command", () => bench.read("work/repo/pid")?.endsWith("\n"));
     killTogether(programs(OPENCODE));
     expect((await answer).ended).toBe(ENDED);
-    await until("the end of the command", () => !isRunning(Number(bench.read("work/repo/pid"))));
+    await until("the end of the command", () => !alive(Number(bench.read("work/repo/pid"))));
     await until("the end of the start's files", () => readdirSync(join(bench.state, "opencode/gates")).length === 0);
   }, LIMIT);
 
@@ -695,6 +688,6 @@ test.skipIf(NOT_HERE)("a session that ends leaves no program and no file of its 
   const before = starts();
   expect(running).toHaveLength(2);
   await chat.monad.manager.close(chat.id);
-  expect(running.filter(isRunning)).toEqual([]);
+  expect(running.filter(alive)).toEqual([]);
   expect([readdirSync(join(bench.state, "opencode/gates")), printed(), before.length - starts().length]).toEqual([[], [], 1]);
 }, LIMIT);
