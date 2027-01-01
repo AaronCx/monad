@@ -71,7 +71,7 @@ const STRANDED = "Away from home and without Tailscale, such a phone does not fi
 const ONLY_NEAR = "For as long as that is so, your phones reach this computer only at home or through Tailscale, where that is set up.";
 
 /** Whom it hits that of the two relays only the one at `stays` is called from now on. Nothing where every phone knows that one. */
-export function whoLoses({ relay }: WaysResponse, devices: readonly DeviceSummary[], stays: string): string[] {
+export function whoLoses({ relay }: Pick<WaysResponse, "relay">, devices: readonly DeviceSummary[], stays: string): string[] {
   const lost = unaware(devices, stays);
   const unknown = unnoted(lost);
   const others = lost.filter((device) => !unknown.includes(device));
@@ -168,7 +168,7 @@ export const callsOf = ({ relay, relayBefore }: Pick<WaysResponse, "relay" | "re
 
 /** What becomes of the relays that monadd calls now when it is told of another one. */
 export interface RelayMove {
-  /** The one that it goes on calling beside it, and the one that it called beside that until now. */
+  /** The one that it goes on calling beside it, and the other one that it called until now. */
   keeps?: string;
   drops?: string;
   /** What to tell it for that (setRelay). */
@@ -181,8 +181,10 @@ export interface RelayMove {
 export function relayMove({ relay, relayBefore }: WaysResponse, devices: readonly DeviceSummary[], address: string, isSame: (other: string) => boolean = () => false): RelayMove {
   const others = callsOf({ relay, relayBefore }).filter((other) => other !== address && !isSame(other));
   const isOlder = relay !== undefined && devices.some(({ relays }) => relays === undefined);
+  // Of two the present one stays, unless only the other one answers: then a phone that is out comes through that one alone, and hears of it first.
+  const byNeed = others.length > 1 && isSilent(relay) && stands(relayBefore) ? others.toReversed() : others;
   // Without a phone nobody knows the one from before, and monadd does not keep it then. One can be paired until monadd hears of this, and then it does.
-  const [keeps, drops] = devices.length === 0 ? [] : others;
+  const [keeps, drops] = devices.length === 0 ? [] : byNeed;
   return { keeps, drops, isOlder, beside: { ...(devices.length === 0 ? {} : { before: keeps ?? null }), calls: callsOf({ relay, relayBefore }) } };
 }
 
@@ -204,16 +206,19 @@ export function moveText({ relay, relayBefore }: WaysResponse, { keeps, drops }:
     return [];
   }
   const late = unaware(devices, keeps);
+  const drop = (at: string): string => {
+    if (at === relay?.address) {
+      const lost = whoLoses({ relay }, devices, keeps);
+      return `It calls the one at ${at} too, which does not answer, and will not any more. ${lost.length === 0 ? "Every phone has heard last of the one that stays." : lost.join(" ")}`;
+    }
+    return `It calls the one from before that too, at ${at}, and will not any more. ${late.length === 0 ? "Every phone has heard of a later one." : `${names(late)} ${have(late)} not heard of a later one yet. ${STRANDED}`}`;
+  };
   return [
     isSilent([relay, relayBefore].find((one) => one?.address === keeps))
       ? `monadd calls the relay at ${keeps} now, and that one does not answer. monadd goes on calling it beside this one until you end that, in case it comes back. Until it does, a phone that is out and knows only that one does not find this computer, until it is at home or in Tailscale once. There it hears of this one.`
       : `monadd calls the relay at ${keeps} now, and goes on calling it beside this one until you end that, because a phone that is out may know only that one. A phone that comes through either of them hears of both, this one first. The app keeps only the first.`,
     "For as long as that lasts, whoever runs the old relay goes on seeing when a phone and this computer talk, how much, and the network addresses of both. End it when you give that server back: whoever has its address next sees the same, and can keep your phones from getting through the new one too. He can read nothing and change nothing.",
-    ...(drops === undefined
-      ? []
-      : [
-          `It calls the one from before that too, at ${drops}, and will not any more. ${late.length === 0 ? "Every phone has heard of a later one." : `${names(late)} ${have(late)} not heard of a later one yet. ${STRANDED}`}`,
-        ]),
+    ...(drops === undefined ? [] : [drop(drops)]),
   ];
 }
 

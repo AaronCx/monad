@@ -216,6 +216,30 @@ What monad put on ${A} is not taken off by that: a relay there goes on running a
     expect(await s.asks(s.phones[0] as TestPhone, b.port)).toEqual([c.port, b.port]);
   });
 
+  test("as the third one it takes the place of the present one where only the old one answers, which is the one that the phones come through", async () => {
+    const s = await atHome("Pocket", "Pad");
+    const a = s.serverAt(A);
+    expect(await atThird(a)).toBe(0);
+    for (const phone of s.phones) {
+      await s.asks(phone, a.port);
+    }
+    const [b, c] = [s.bought(ONE), s.bought(TWO)];
+    expect((await b.whole()).code).toBe(0);
+    const [pocket, pad] = s.phones as [TestPhone, TestPhone];
+    await s.asks(pocket, a.port);
+    await b.server.remove();
+    await waitFor(async () => (await s.ways()).relay?.state === "unreachable", "the end of the line");
+    const old = placeText(THREE, a.port);
+    const { code, text } = await c.whole();
+    expect({ code, places: await s.places(), note: s.note() }).toEqual({ code: 0, places: [c.address, old], note: { ...byOrder(c), before: { server: A, address: old, named: true } } });
+    const [before = ""] = text.split("  1. Open an account at a provider");
+    expect(before).toContain(`\nmonadd calls the relay at ${old} now, and goes on calling it beside this one until you end that,`);
+    expect(before).toContain(`\nIt calls the one at ${b.address} too, which does not answer, and will not any more. The relay that Pocket has heard of last is another one than that at ${old}. ${STRANDED}\n`);
+    expect(before).toContain(`Once your phones know the new one: monad relay uninstall ${A}\n`);
+    // Who knows only the old one is not lost.
+    expect(await s.asks(pad, a.port)).toEqual([c.port, a.port]);
+  });
+
   test("whose server was deleted already: nobody is promised to be found through it, and --gone is all that is left", async () => {
     const s = await atHome("Pocket");
     const [a, b] = [s.bought(ONE), s.bought(TWO)];

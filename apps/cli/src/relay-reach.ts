@@ -162,7 +162,8 @@ export function whatChanges(moving: Moving, address?: string): string[] {
     if (before === undefined || before === address) {
       return [];
     }
-    if (before === move.keeps) {
+    // Where it is none of the two, it is this relay itself at another place.
+    if (before === move.keeps || before === move.drops) {
       return moveText(ways, move, devices);
     }
     if (isRenamed) {
