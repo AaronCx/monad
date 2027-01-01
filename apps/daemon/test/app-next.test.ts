@@ -6,7 +6,20 @@ import { join } from "node:path";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
 import type { HarnessLook } from "@aaroncx/backends";
 import { nativeSetup, type ServerLook } from "@aaroncx/backends/native";
-import { type BackendHooks, DeviceStore, LimitReachedError, type OpenQuestion, Projects, type RunOptions, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import {
+  type BackendHooks,
+  DeviceStore,
+  LimitReachedError,
+  type NextAi,
+  type OpenQuestion,
+  Projects,
+  type RunOptions,
+  type SessionBackend,
+  SessionManager,
+  SessionStore,
+  writeAppConfig,
+  writeNextAis,
+} from "@aaroncx/engine";
 import {
   EventPageSchema,
   MachineResponseSchema,
@@ -229,6 +242,8 @@ async function setup(server: ServerLook = { is: "ollama", models: [{ name: "qwen
     },
     entries: () => store.next.list().map(({ ai }) => ai),
     put: (...entries: string[]) => phone.send("PUT", "/app/v1/next", { body: { entries } }),
+    /** The same with the list that the phone had shown. */
+    change: (was: string[], ...entries: string[]) => phone.send("PUT", "/app/v1/next", { body: { entries, was } }),
     /** A request that a phone signed for a session in which nothing asks, and that did not get through yet. */
     signs: async (id: string, what: "asking" | "prompt", body: object = {}, from = phone) =>
       from.prepare("POST", `/app/v1/sessions/${id}/${what}?permissions=skip`, { body, nonce: await from.challenge() }),
@@ -365,10 +380,42 @@ describe("the list on a phone", () => {
     expect(audit()).toEqual([...Array.from({ length: NEXT_CHANGES_PER_MINUTE }, (_, n) => row(phone, orders[n % 2])), row(other)]);
   });
 
+  test("is not changed by a phone that had shown another one, which hears that in a sentence of its own", async () => {
+    const { store, dbPath, put, change, entries, audit, phone } = await setup();
+    const [CODEX, OPENCODE, OLLAMA] = ["codex-acp", "opencode-acp:openrouter", "native:ollama"] as const;
+    const MEANWHILE = "The list was changed since this phone showed it, so it was left as it is. Look at it again before you change it.";
+    const shown = entries();
+    const isRefused = async (answer: PhoneResponse, now: string[]) =>
+      expect([...refusal(answer), answer.json?.error?.message, entries()]).toEqual([400, "invalid_request", MEANWHILE, now]);
+    // Somebody took one off meanwhile. This phone would take off another one, sort those that are left, or wants just what is there.
+    await put(CODEX, OLLAMA);
+    for (const wanted of [[CODEX], [OLLAMA, CODEX], [CODEX, OLLAMA], [OPENCODE, CODEX, OLLAMA], []]) {
+      await isRefused(await change(shown, ...wanted), [CODEX, OLLAMA]);
+    }
+    // The same ones in another order are another list as well.
+    await isRefused(await change([OLLAMA, CODEX], CODEX), [CODEX, OLLAMA]);
+    expect(idsOf(await change([CODEX, OLLAMA], OLLAMA, CODEX))).toEqual([OLLAMA, CODEX]);
+    expect(idsOf(await change([OLLAMA, CODEX], OLLAMA, CODEX))).toEqual([OLLAMA, CODEX]);
+    // The command line writes the list by itself, here after this request was looked at and before it is written.
+    const keep = store.next.keep.bind(store.next);
+    spyOn(store.next, "keep").mockImplementationOnce((...how) => {
+      writeNextAis(dbPath, store.next.list().filter(({ ai }: NextAi) => ai !== OLLAMA));
+      return keep(...how);
+    });
+    await isRefused(await change([OLLAMA, CODEX], CODEX, OLLAMA), [CODEX]);
+    // An id that is not on it is refused as before, and without `was` nothing is different.
+    const unknown = await change([CODEX], CODEX, OPENCODE);
+    expect([...refusal(unknown), unknown.json?.error?.message]).toEqual([400, "invalid_request", expect.stringContaining("Only the computer puts an AI on it")]);
+    expect(idsOf(await put())).toEqual([]);
+    expect(idsOf(await change([]))).toEqual([]);
+    const row = (...order: string[]) => ({ kind: "next_changed" as const, deviceId: phone.deviceId, detail: { entries: order.join(", ") } });
+    expect(audit()).toEqual([row(CODEX, OLLAMA), row(OLLAMA, CODEX), row()]);
+  });
+
   test("is not changed by a body that is no list of ids", async () => {
     const { phone, entries, audit } = await setup();
     const before = entries();
-    for (const body of [{}, { entries: "codex-acp" }, { entries: [""] }, { entries: [{ id: "codex-acp" }] }, { entries: [], ask: "OpenAI gets it." }, { entries: Array(51).fill("codex-acp") }]) {
+    for (const body of [{}, { entries: "codex-acp" }, { entries: [""] }, { entries: [{ id: "codex-acp" }] }, { entries: [], ask: "OpenAI gets it." }, { entries: Array(51).fill("codex-acp") }, { was: before }, { entries: [], was: null }, { entries: [], was: [""] }, { entries: [], was: Array(51).fill("codex-acp") }]) {
       expect([body, ...refusal(await phone.send("PUT", "/app/v1/next", { body }))]).toEqual([body, 400, "invalid_request"]);
     }
     expect([entries(), audit()]).toEqual([before, []]);
