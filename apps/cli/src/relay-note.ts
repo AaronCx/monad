@@ -1,7 +1,7 @@
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
-import { type RelayHere, readRelayHere, relayHereNote, relayHerePath, replaceOwnFile, type ServerBeside } from "@aaroncx/engine";
+import { type RelayHere, readRelayHere, readOwnFile, relayHereNote, relayHerePath, replaceOwnFile, type ServerBeside } from "@aaroncx/engine";
 import { RelayAddressSchema, relayPlace } from "@aaroncx/protocol";
 import { addressesOf, placeText } from "./relay-ask.ts";
 import { isSshTarget, type Ssh } from "./ssh.ts";
@@ -56,14 +56,13 @@ function orderedIn({ host, ports, at }: Partial<Ordered>): Ordered | undefined {
     : undefined;
 }
 
+/** Throws where nobody can make anything of the file, and where somebody else can have written it: ssh calls who stands there, and it says where this Mac is. */
 export function readNote(home: string): Note {
   const path = notePath(home);
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
+  if (!existsSync(path)) {
     return {};
   }
+  const text = readOwnFile(path, "monad");
   let file: Partial<Saved> & { before?: Partial<Saved> | null; ordered?: Partial<Ordered> | null } = {};
   try {
     file = JSON.parse(text) ?? {};

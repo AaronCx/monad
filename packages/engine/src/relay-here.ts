@@ -1,8 +1,8 @@
-import { closeSync, openSync, readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { RelayAddressSchema } from "@aaroncx/protocol";
 import { z } from "zod";
-import { checkOwnFile, replaceOwnFile } from "./own-file.ts";
+import { readOwnFile, replaceOwnFile } from "./own-file.ts";
 import { monadStateDir } from "./paths.ts";
 
 /** A server whose relay has the same port as the one on this computer. */
@@ -52,7 +52,7 @@ function serversIn(list: unknown): ServerBeside[] | undefined {
 /** Empty where none is installed, where nobody can make anything of the file, or where another user can have written it: it says where monadd calls. */
 export function relayHereNote(path = relayHerePath()): RelayHere {
   try {
-    const file = JSON.parse(readOwn(path));
+    const file = JSON.parse(readOwnFile(path, "monadd"));
     return {
       relay: addressIn(file?.relay),
       next: addressIn(file?.next),
@@ -63,16 +63,6 @@ export function relayHereNote(path = relayHerePath()): RelayHere {
   } catch {
     // Without it the relay is looked for as any other one, and the command that made it writes it anew.
     return {};
-  }
-}
-
-function readOwn(path: string): string {
-  const fd = openSync(path, "r");
-  try {
-    checkOwnFile(fd, path, "monadd");
-    return readFileSync(fd, "utf8");
-  } finally {
-    closeSync(fd);
   }
 }
 

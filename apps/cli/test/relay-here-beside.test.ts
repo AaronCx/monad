@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { relayHerePath } from "@aaroncx/engine";
 import { ownPort } from "../../daemon/test/helpers.ts";
@@ -161,6 +161,26 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
     const { code, text } = await s.run(uninstallRelay, ["y"], { here: true });
     expect({ code, note: s.note(), calls: s.state.calls }).toEqual({ code: 0, note: A, calls: [A.address] });
     expect(text).toContain(`monadd then calls only the relay at ${A.address}`);
+  });
+
+  test("has no address from a note that somebody else can have written, or monadd would call this computer in place of a server", async () => {
+    const s = atHomeWithMac();
+    const server = `[${SERVER}]:${s.port}`;
+    s.state.calls = [server];
+    const path = join(s.home, "relay.json");
+    writeFileSync(path, JSON.stringify({ here: true, address: server }));
+    chmodSync(path, 0o666);
+    // The person goes away at the question for the port, as where he only looks what this is.
+    const run = s.run(installRelay, [undefined], { here: true, port: s.port, yes: true });
+    expect(await run.then(({ text }) => text, (error: Error) => error.message)).toBe(`${path} is writable by other users; run chmod 600 ${path}`);
+    expect({ told: s.told(), job: s.mac.job() }).toEqual({ told: undefined, job: undefined });
+    // To end what everybody can talk to, nothing in it is needed.
+    writeNote(s.home, {});
+    await s.here({ address: HOME });
+    chmodSync(path, 0o666);
+    const { code, text } = await s.run(uninstallRelay, ["y"], { here: true });
+    expect({ code, job: s.mac.job(), calls: s.state.calls }).toEqual({ code: 0, job: undefined, calls: [server] });
+    expect(text).toContain(`${path} is writable by other users`);
   });
 
   test("leaves the note once a server took its address and an older one stays beside that, and is still one that the phones were told of", async () => {
