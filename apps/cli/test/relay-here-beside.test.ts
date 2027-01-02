@@ -183,6 +183,53 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
     expect(text).toContain(`${path} is writable by other users`);
   });
 
+  test("is not known by a file that somebody else can have written, and each command says so and what helps", async () => {
+    const s = atHomeWithMac();
+    await s.here({ address: HOME });
+    const path = relayHerePath({ MONAD_HOME: s.home });
+    const why = `${path} is writable by other users; run chmod 600 ${path}.`;
+    chmodSync(path, 0o666);
+    // The note of the relays has lost it too, as where a server came and went.
+    writeNote(s.home, {});
+    s.found.here = byNumber(s);
+    const status = (await s.run(relayStatus, [])).text;
+    inOrder(status, why, "monad relay install --here writes it anew", `it was found on this computer only, and not at ${byNumber(s)}. That can be the relay on this Mac.`, "On this Mac the relay runs as the job");
+    expect(status).not.toMatch(/A router can be the reason|are not told of port|monadd does not call it/);
+
+    const renewed = await s.here({ address: HOME });
+    expect({ code: renewed.code, told: s.told()?.relay }).toEqual({ code: 0, told: byNumber(s) });
+    expect(renewed.text).toContain(why);
+
+    // Nobody knows now whose the address is that monadd calls, so its line is the person's to end.
+    chmodSync(path, 0o666);
+    writeNote(s.home, {});
+    const { code, text } = await s.run(uninstallRelay, ["y"], { here: true });
+    expect({ code, job: s.mac.job(), calls: s.state.calls }).toEqual({ code: 0, job: undefined, calls: [byNumber(s)] });
+    inOrder(text, "The relay on this Mac has ended", why, `monadd goes on calling the relay at ${byNumber(s)}. If that was the one on this Mac, this ends the line to it: monad device unexpose --relay ${byNumber(s)}`);
+
+    // Also such a file alone is taken away, or status would speak of it for good.
+    writeFileSync(path, "{}");
+    expect((await s.run(relayStatus, [])).text).toContain(`${path} is not what monad relay install --here wrote.`);
+    expect({ code: (await s.run(uninstallRelay, ["y"], { here: true })).code, isThere: existsSync(path) }).toEqual({ code: 0, isThere: false });
+  });
+
+  test("has no line that is the person's to end where monad knows whose each one is", async () => {
+    // Of a job that no phone was told of nothing is left, and the server at its port is in the note.
+    for (const isKnown of [true, false]) {
+      const s = atHomeWithMac();
+      const server = `[${SERVER}]:${s.port}`;
+      s.state.calls = [server];
+      writeNote(s.home, { saved: { address: server, named: true } });
+      await s.run(installRelay, [undefined], { here: true, port: s.port, yes: true, address: HOME });
+      if (!isKnown) {
+        rmSync(relayHerePath({ MONAD_HOME: s.home }));
+      }
+      const { code, text } = await s.run(uninstallRelay, ["y"], { here: true });
+      expect({ isKnown, code, calls: s.state.calls }).toEqual({ isKnown, code: 0, calls: [server] });
+      expect(text).not.toContain("monadd goes on calling");
+    }
+  });
+
   test("leaves the note once a server took its address and an older one stays beside that, and is still one that the phones were told of", async () => {
     const s = atHomeWithMac({ calls: [A.address] });
     writeNote(s.home, { saved: A });

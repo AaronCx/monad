@@ -1,7 +1,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
-import { type RelayHere, readRelayHere, readOwnFile, relayHereNote, relayHerePath, replaceOwnFile, type ServerBeside } from "@aaroncx/engine";
+import { type RelayHere, readRelayHere, readOwnFile, relayHereFile, relayHereNote, relayHerePath, replaceOwnFile, type ServerBeside } from "@aaroncx/engine";
 import { RelayAddressSchema, relayPlace } from "@aaroncx/protocol";
 import { addressesOf, placeText } from "./relay-ask.ts";
 import { isSshTarget, type Ssh } from "./ssh.ts";
@@ -455,6 +455,9 @@ export function hasItSince(home: string, address: string): string {
   const { relay, openedAt, servers = [] } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
   return (address === relay ? openedAt : servers.find((server) => server.address === address)?.since) ?? "";
 }
+
+/** Why what is noted of the relay on this Mac does not count. Nothing where it does, or where nothing is noted. */
+export const hereIsRefused = (home: string): string | undefined => relayHereFile(relayHerePath({ MONAD_HOME: home })).refused;
 
 /** Whether the relay at `address` is the one that runs on this Mac as a job of its own. */
 export const isOnThisMac = (home: string, address: string): boolean => readRelayHere(relayHerePath({ MONAD_HOME: home })) === address;

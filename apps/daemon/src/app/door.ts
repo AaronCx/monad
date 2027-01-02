@@ -13,7 +13,7 @@ import {
   readRelayBefore,
   type RelayHere,
   relayBeforePath,
-  relayHereNote,
+  relayHereFile,
   relayHerePath,
   saveAppRelays,
   saveAppWay,
@@ -205,8 +205,9 @@ export class AppDoor {
   private removed: { until: number; timer: ReturnType<typeof setTimeout> } | undefined;
   private closed = false;
   private lastConfigError: string | undefined;
-  /** The same of the file with the relay from before. */
+  /** The same of the file with the relay from before, and of the one with the relay on this computer. */
   private lastBeforeError: string | undefined;
+  private lastHereError: string | undefined;
   /** Asked for once: the next monadd has a name that was changed since. */
   private computerName: string | undefined;
   private readonly stopObserving: () => void;
@@ -366,6 +367,16 @@ export class AppDoor {
       }
       return relay === this.presentRelay ? called.find((address) => address !== relay) : undefined;
     }
+  }
+
+  /** What is noted of the relay on this computer. That its file is refused changes where monadd calls, so it is said. */
+  private notedHere(): RelayHere {
+    const { note, refused } = relayHereFile(relayHerePath({ MONAD_HOME: dirname(this.options.configPath) }));
+    if (refused !== undefined && refused !== this.lastHereError) {
+      this.log(`monadd: ${refused}. So monadd looks for the relay on this computer as for any other one. monad relay install --here writes that file anew`);
+    }
+    this.lastHereError = refused;
+    return note;
   }
 
   /** How the line to a relay stands that the person named. */
@@ -952,7 +963,7 @@ export class AppDoor {
     const [place, name] = [relayPlace(address) as RelayPlace, relayName(signKey)];
     const isOld = (): boolean => address !== this.presentRelay;
     // Asked each time, because the person can install it while monadd runs, or take it away.
-    const noted = (): RelayHere => relayHereNote(relayHerePath({ MONAD_HOME: dirname(this.options.configPath) }));
+    const noted = (): RelayHere => this.notedHere();
     const isHere = (): boolean => noted().relay === address;
     const isServers = (): boolean => {
       const { relay, servers = [] } = noted();

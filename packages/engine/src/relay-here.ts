@@ -55,25 +55,38 @@ function serversIn(list: unknown): ServerBeside[] | undefined {
   return servers.length === 0 ? undefined : servers;
 }
 
-/** Empty where none is installed, where the file is no such one, or where another user can have written it: it says where monadd calls. */
-export function relayHereNote(path = relayHerePath()): RelayHere {
+/**
+ * The note is empty where none is installed, where the file is no such one, or where another user can have written it: it says where monadd calls. Then
+ * the relay is looked for as any other one, and the command that made it writes the file anew. `refused` is why a file that is there does not count.
+ */
+export function relayHereFile(path = relayHerePath()): { note: RelayHere; refused?: string } {
+  let text: string;
   try {
-    const file = JSON.parse(readOwnFile(path, "monadd"));
-    if (file?.file !== ITS.file) {
-      return {};
-    }
-    return {
-      relay: addressIn(file?.relay),
-      next: addressIn(file?.next),
-      servers: serversIn(file?.servers),
-      openedAt: timeIn(file?.openedAt),
-      isTried: file?.isTried === true || undefined,
-    };
-  } catch {
-    // Without it the relay is looked for as any other one, and the command that made it writes it anew.
-    return {};
+    text = readOwnFile(path, "monadd");
+  } catch (error) {
+    return { note: {}, ...((error as NodeJS.ErrnoException).code === "ENOENT" ? {} : { refused: error instanceof Error ? error.message : String(error) }) };
   }
+  let file: { [Field in keyof RelayHere | "file"]?: unknown } | null | undefined;
+  try {
+    file = JSON.parse(text);
+  } catch {
+    // Said below.
+  }
+  if (file?.file !== ITS.file) {
+    return { note: {}, refused: `${path} is not what monad relay install --here wrote` };
+  }
+  return {
+    note: {
+      relay: addressIn(file.relay),
+      next: addressIn(file.next),
+      servers: serversIn(file.servers),
+      openedAt: timeIn(file.openedAt),
+      isTried: file.isTried === true || undefined,
+    },
+  };
 }
+
+export const relayHereNote = (path = relayHerePath()): RelayHere => relayHereFile(path).note;
 
 /** What phones are told of the relay on this computer. */
 export const readRelayHere = (path = relayHerePath()): string | undefined => relayHereNote(path).relay;

@@ -91,6 +91,8 @@ export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = fa
   const [home, { mac, said, stops }] = [newHome("monad-relay-home-"), aMac()];
   const monadd = scriptedTwo(calls, { phones, isOlder });
   const silent = { is: (_address: string): boolean => false };
+  /** What monadd finds on this computer without being told that it is here. */
+  const found: { here?: string } = {};
   const came: Record<string, string | undefined> = {};
   /** What was noted of the relay on this Mac each time that monadd was told something. */
   const then: (string | undefined)[] = [];
@@ -100,7 +102,7 @@ export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = fa
       const one = ways?.[which];
       if (ways && one && silent.is(one.address)) {
         ways[which] = { ...one, state: "unreachable", error: "it takes no connection" };
-      } else if (ways && one && one.address === told()?.relay) {
+      } else if (ways && one && [told()?.relay, found.here].includes(one.address)) {
         ways[which] = { ...one, state: "here" } as RelayStanding;
       }
     }
@@ -145,6 +147,7 @@ export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = fa
     said,
     stops,
     silent,
+    found,
     came,
     then,
     words: monadd.told,

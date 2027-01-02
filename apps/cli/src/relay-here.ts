@@ -1,11 +1,11 @@
 import { isIP } from "node:net";
-import { type RelayHere, relayHereNote, relayHerePath, saveRelayHere } from "@aaroncx/engine";
+import { type RelayHere, relayHereFile, relayHereNote, relayHerePath, saveRelayHere } from "@aaroncx/engine";
 import { type DeviceSummary, HOME_DOOR_PORT, RELAY_PORT, relayName, relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import { homeLine } from "./home-door.ts";
 import { addressesOf, askRelay, placeText } from "./relay-ask.ts";
 import type { RelayFlags } from "./relay-install.ts";
 import { type Firewall, RELAY_JOB, type RelayJob, type SignIn, type ThisMac } from "./relay-mac.ts";
-import { addressHere, addressOf, addressTaken, forget, hereIn, hostOf, isOnePlace, type Note, noteRelay, placeOf, readNote, type Saved, seenAt, serversBeside, serversIn } from "./relay-note.ts";
+import { addressHere, addressOf, addressTaken, forget, hereIn, hereIsRefused, hostOf, isOnePlace, type Note, noteRelay, placeOf, readNote, type Saved, seenAt, serversBeside, serversIn } from "./relay-note.ts";
 import { ASKS_ROUTER, agreed, endOf, haveItCalled, isHost, isTooOld, keysOf, movingTo, ownName, publicPlace, type RelayDeps, whatChanges } from "./relay-reach.ts";
 import { allWords } from "./relay-order.ts";
 import { callsOf, whyNot } from "./relay-way.ts";
@@ -248,7 +248,10 @@ export async function installHere(deps: RelayDeps, flags: RelayFlags): Promise<n
     return 1;
   }
   const [path, note, job, devices] = [relayHerePath({ MONAD_HOME: home }), readNote(home), mac.job(), await control.devices()];
-  const [noted, saved] = [relayHereNote(path), hereIn(note)];
+  const [{ note: noted, refused }, saved] = [relayHereFile(path), hereIn(note)];
+  if (refused !== undefined) {
+    say(`${refused}. So monad does not go by what it says of the relay on this Mac, and this command writes it anew.`);
+  }
   // That monadd was told of it at a port also means that the person has said that his router has this port open: before that no phone is told.
   const told = addressHere(noted, note);
   // Where the person went away from the question for the port, this is what he had named, or what the router said then. Where its address went to a
@@ -555,6 +558,9 @@ export async function statusHere(deps: RelayDeps, ways: WaysResponse, own: strin
     ...whatIsWrong(job, runs !== undefined, answers, mac.lastWord()),
     ...(runs?.isOlder ? [`monad was renewed since then, and the relay is still the one from before. ${AGAIN} renews it too.`] : []),
   ];
+  if (address === undefined && hereIsRefused(home) !== undefined) {
+    return { answers, lines: [...ofTheJob, "So monad cannot say at which address your phones look for it, if they were told of it.", `To take the relay away: ${AWAY}`] };
+  }
   // Of one whose address is a server's by now the phones were told, and the steps for the router are done. The note has no place for it where an older
   // server stays beside that one.
   const isLeft = address === undefined && (hereIn(note) !== undefined || (addressTaken(noted) !== undefined && noted.next === undefined));
@@ -692,10 +698,10 @@ export async function uninstallHere(deps: RelayDeps, flags: RelayFlags): Promise
     return 1;
   }
   const [path, hasJob, job, { note, damaged }] = [relayHerePath({ MONAD_HOME: home }), await mac.hasJob(), mac.job(), noteOrNot(home)];
-  const [noted, saved] = [relayHereNote(path), hereIn(note)];
+  const [{ note: noted, refused }, saved] = [relayHereFile(path), hereIn(note)];
   const address = addressHere(noted, note);
   const lastAt = noted.next ?? addressTaken(noted);
-  if (!hasJob && address === undefined && lastAt === undefined) {
+  if (!hasJob && address === undefined && lastAt === undefined && refused === undefined) {
     say("There is no relay on this Mac that monad made. Nothing was changed.");
     return 1;
   }
@@ -740,6 +746,13 @@ export async function uninstallHere(deps: RelayDeps, flags: RelayFlags): Promise
     say(`monadd was not told, so it goes on calling the relay at ${address}, where nobody is. Once monadd runs again, run the same again: ${AWAY}`);
     return 1;
   }
+  if (refused !== undefined) {
+    say(`${refused}. So monad did not go by what it said of that relay, and it is deleted now.`);
+  }
+  // Where nothing says what monadd was told of it, the line to it can be one that nobody knows.
+  const isKnown = address !== undefined || noted.next !== undefined || noted.servers !== undefined;
+  const unknown = isKnown || !now.ok ? [] : callsOf(now.ways).filter((at) => (job === undefined || portOf(at) === job.port) && !serversIn(note).some((one) => one.address === at));
+  unknown.forEach((at) => say(`monadd goes on calling the relay at ${at}. If that was the one on this Mac, this ends the line to it: monad device unexpose --relay ${at}`));
   saveRelayHere(undefined, path);
   if (saved !== undefined) {
     forget(home, saved);

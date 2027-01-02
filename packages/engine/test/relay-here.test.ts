@@ -3,7 +3,7 @@ import { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, renameSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appConfigPath, writeAppConfig } from "../src/app-config.ts";
-import { readRelayHere, relayHereNote, relayHerePath, saveRelayHere } from "../src/relay-here.ts";
+import { readRelayHere, relayHereFile, relayHereNote, relayHerePath, saveRelayHere } from "../src/relay-here.ts";
 
 const dirs: string[] = [];
 
@@ -62,8 +62,11 @@ describe("the relay on this computer", () => {
     const path = relayHerePath({ MONAD_HOME: dir });
     for (const text of ["", "{", "null", "[]", '"203.0.113.5:7334"', '{"relay":"203.0.113.5:7334"}', ...["7334", '"203.0.113.5"', '"203.0.113.5:99999"'].map((relay) => `{"file":"relay-here","relay":${relay}}`)]) {
       writeFileSync(path, text);
-      expect({ text, relay: readRelayHere(path) }).toEqual({ text, relay: undefined });
+      const isIt = text.includes("relay-here");
+      expect({ text, relay: readRelayHere(path), refused: relayHereFile(path).refused }).toEqual({ text, relay: undefined, refused: isIt ? undefined : `${path} is not what monad relay install --here wrote` });
     }
+    rmSync(path);
+    expect(relayHereFile(path)).toEqual({ note: {} });
   });
 
   test("is none where another file of the person's stands in its place, which whoever can write the folder can bring about without writing one", () => {
@@ -88,7 +91,8 @@ describe("the relay on this computer", () => {
     for (const mode of [0o666, 0o620]) {
       saveRelayHere({ relay: "203.0.113.5:7334", next: "home.example.net:7334" }, path);
       chmodSync(path, mode);
-      expect({ mode, note: relayHereNote(path) }).toEqual({ mode, note: {} });
+      // Whoever reads it can say why, because else nobody knows that the relay here is looked for as any other one.
+      expect({ mode, ...relayHereFile(path) }).toEqual({ mode, note: {}, refused: `${path} is writable by other users; run chmod 600 ${path}` });
       // The command that makes the relay writes it anew, and then it counts again.
       saveRelayHere({ relay: "203.0.113.5:7334" }, path);
       expect(readRelayHere(path)).toBe("203.0.113.5:7334");

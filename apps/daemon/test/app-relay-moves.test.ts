@@ -362,6 +362,29 @@ describe.skipIf(!hasIPv6)("one of them on this computer, and the other one at th
     expect(relayLines()).toContain(`monadd: the line to the relay at ${job} stands. It runs on this computer`);
   });
 
+  test.skipIf(process.platform === "win32")("where the file with that job cannot be taken, monadd says so once, and goes on as without it", async () => {
+    const home = tempHome();
+    const { port } = await openRelay(home.name);
+    const job = named(port);
+    home.save({ relay: job });
+    const path = join(home.dir, "relay-here.json");
+    saveRelayHere({ relay: job }, path);
+    chmodSync(path, 0o666);
+    const { door, relayLines } = openDoor(home.dir);
+    await pairedPhone(door);
+    await waitFor(() => states(door)[0] === "here", "the guess");
+    await door.setRelay(job);
+    const ofIt = () => relayLines().filter((line) => line.includes(path));
+    const refused = `monadd: ${path} is writable by other users; run chmod 600 ${path}. So monadd looks for the relay on this computer as for any other one. monad relay install --here writes that file anew`;
+    expect(ofIt()).toEqual([refused]);
+    // Once it is right again and then not, that is news.
+    chmodSync(path, 0o600);
+    await door.setRelay(job);
+    chmodSync(path, 0o666);
+    await door.setRelay(job);
+    expect(ofIt()).toEqual([refused, refused]);
+  });
+
   test("a server and that job change places at one address: a request for the same relay has monadd at the one that the phones find by now", async () => {
     const home = tempHome();
     const job = await openRelay(home.name);

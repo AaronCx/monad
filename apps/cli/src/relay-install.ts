@@ -9,6 +9,7 @@ import {
   allIn,
   called,
   forget,
+  hereIsRefused,
   hostIn,
   hostOf,
   howToEnd,
@@ -778,6 +779,10 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
   let answers = false;
   if (now.ways.relay === undefined) {
     say("monadd calls no relay.");
+  }
+  const refused = hereIsRefused(home);
+  if (refused !== undefined) {
+    say(`${refused}. So neither monadd nor monad goes by what it says of the relay on this Mac. monad relay install --here writes it anew.`);
   }
   relayLines(now.ways, home).forEach(say);
   // How the old one stands is said above, and it is to go: what counts here is the present one.

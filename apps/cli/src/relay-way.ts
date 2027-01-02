@@ -2,7 +2,7 @@ import { monadStateDir } from "@aaroncx/engine";
 import { type DeviceSummary, RELAY_PORT, type RelayPlace, type RelayStanding, relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import type { Beside, PairingControl, Refusal } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
-import { endsOldLine, goesBackTo, hasItSince, isOnThisMac, type OldRelay, oldRelay, stillToEnd } from "./relay-note.ts";
+import { endsOldLine, goesBackTo, hasItSince, hereIsRefused, isOnThisMac, type OldRelay, oldRelay, stillToEnd } from "./relay-note.ts";
 import { displayText, localTime } from "./render.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -48,7 +48,7 @@ function standing(relay: RelayStanding, home: string): string {
     case "connected":
       return `The line to the relay at ${address} stands.`;
     case "here":
-      return `The line to the relay stands, but from here it was found on this computer only, and not at ${address}. A router can be the reason. Whether a phone finds it there shows on a phone without Wi-Fi.`;
+      return `The line to the relay stands, but from here it was found on this computer only, and not at ${address}. ${hereIsRefused(home) === undefined ? "A router can be the reason" : "That can be the relay on this Mac"}. Whether a phone finds it there shows on a phone without Wi-Fi.`;
     case "refused":
       return `The relay at ${address} does not let this computer in. Where monad relay install made it, run monad relay allow ${name} on the computer where you ran that. One that you started by hand needs --allow ${name}. monadd tries again.`;
     case "unreachable":
