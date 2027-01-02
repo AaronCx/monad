@@ -29,7 +29,8 @@ final class FolderTests: XCTestCase {
         XCTAssert(wanted.waitForExistence(timeout: 15), name)
         var edge: CGFloat { bar?.exists == true ? min(bar!.frame.minY, app.startEdge ?? .infinity) - 22 : app.frame.maxY - 40 }
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= edge }
-        for _ in 0..<12 {
+        // With the largest letters the page has little room above those lines, and each of these goes only a row or less.
+        for _ in 0..<30 {
             if isThere { break }
             app.scrollOn(above: app.startLines?.frame.minY ?? .infinity)
         }
