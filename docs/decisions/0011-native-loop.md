@@ -240,7 +240,8 @@ phone's list of models only goes empty.
 
 ### After a cut answer
 
-This is experiment 4 of the benchmark (`bench/JOURNAL.md` has its rule and its result) and **not decided**: if it is dropped there, it goes out again.
+This was experiment 4 of the benchmark, and its rule kept it (`bench/JOURNAL.md`): of 38 trials with such an answer 9 passed that would have
+ended there, on 5 tasks, the fewest that can pass the rule. A turn that goes on costs more tokens and time, and not every one ends well.
 
 An answer can end at the output limit before any call, not even a begun one, mostly in the middle of a thought. The turn ended there
 (`max_tokens`). Where the server is known to go on from an answer that was begun for the model, the turn goes on now: the next request is the

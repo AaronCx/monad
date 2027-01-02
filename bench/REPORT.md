@@ -27,6 +27,60 @@ How to read it:
 
 ## Model: qwen3.8-27b-ud-iq3-s
 
+### Dev suite, run 2027-01-01
+
+| Harness | Version | Passed | Rate | 95% interval | No valid result | Median tokens per task | Median time per task | Cost | Repeated tries | Void tries, server | Void tries, load | Counted over the load limit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| monad-native | a2ecd87526 | 35 of 72 | 48.6% | 31.9% to 65.3% | 0 | 150,875 | 589 s | $0.00 | 0 | 1 | 2 | 0 |
+
+- Tasks and trials: 24 tasks, 3 trials each.
+- Left out for every harness, because they ask for more memory than Docker has here: 1 task (mteb-leaderboard).
+- Agent time cap: 900 s for every harness, and less where a task's own timeout is shorter. Because of this cap the numbers are not comparable to the public leaderboard.
+- Dataset: terminal-bench/terminal-bench-2-1, release 2.0.2, revision 6, `sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a`.
+- Model settings for every harness: window 49,152 tokens, output at most 10,000 per request, temperature 1, top_p 0.95, top_k 20, min_p 0, presence_penalty 0, repeat_penalty 1, reasoning_effort "medium", chat_template_kwargs {"reasoning_effort":"medium"}.
+- Requests of one trial: passed on one after the other, because the server has one slot.
+- Machine load: a trial starts when the 1-minute load average is under 1.5 times the 10 CPUs, and is void when its mean is over 2 times, three times at most. Trials that counted with a mean over that: 0.
+- Void tries, not counted and made again: 1 because the model server was taken away during the try, 2 because this machine was too busy.
+- Model server: llama-server, b13171-88405c1af, 1 slot, on a machine the server command chose.
+- Machine: Apple M4, 16 GB, darwin 27 arm64. Docker 29.10.1, aarch64, 10 CPUs, 7.7 GiB. One trial at a time.
+- Dates: 2027-01-01 to 2027-01-02.
+
+Not in this table:
+
+- terminus-2: not part of this run
+- opencode: not part of this run
+- pi: not part of this run
+- mini-swe-agent: not part of this run
+- codex: not part of this run
+- claude-code: not part of this run
+
+### Dev suite, run 2026-12-31
+
+| Harness | Version | Passed | Rate | 95% interval | No valid result | Median tokens per task | Median time per task | Cost | Repeated tries | Void tries, server | Void tries, load | Counted over the load limit |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| monad-native | a2ecd87526 | 26 of 48 | 54.2% | 37.5% to 70.8% | 0 | 208,958 | 603 s | $0.00 | 0 | 0 | 0 | 0 |
+
+- Tasks and trials: 24 tasks, 2 trials each.
+- Left out for every harness, because they ask for more memory than Docker has here: 1 task (mteb-leaderboard).
+- Agent time cap: 900 s for every harness, and less where a task's own timeout is shorter. Because of this cap the numbers are not comparable to the public leaderboard.
+- Dataset: terminal-bench/terminal-bench-2-1, release 2.0.2, revision 6, `sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a`.
+- Model settings for every harness: window 49,152 tokens, output at most 10,000 per request, temperature 1, top_p 0.95, top_k 20, min_p 0, presence_penalty 0, repeat_penalty 1, reasoning_effort "medium", chat_template_kwargs {"reasoning_effort":"medium"}.
+- Requests of one trial: passed on one after the other, because the server has one slot.
+- Machine load: a trial starts when the 1-minute load average is under 1.5 times the 10 CPUs, and is void when its mean is over 2 times, three times at most. Trials that counted with a mean over that: 0.
+- Void tries, not counted and made again: 0 because the model server was taken away during the try, 0 because this machine was too busy.
+- Model server: llama-server, b13171-88405c1af, 1 slot, on a machine the server command chose.
+- Machine: Apple M4, 16 GB, darwin 27 arm64. Docker 29.10.1, aarch64, 10 CPUs, 7.7 GiB. One trial at a time.
+- Dates: 2026-12-31 to 2027-01-01.
+
+Not in this table:
+
+- terminus-2: not part of this run
+- opencode: not part of this run
+- pi: not part of this run
+- mini-swe-agent: not part of this run
+- codex: not part of this run
+- claude-code: not part of this run
+
 ### Dev suite, run 2026-12-21
 
 | Harness | Version | Passed | Rate | 95% interval | No valid result | Median tokens per task | Median time per task | Cost | Repeated tries | Void tries, server | Void tries, load | Counted over the load limit |

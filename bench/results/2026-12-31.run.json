@@ -1,0 +1,65 @@
+{
+  "plan": {
+    "split": "dev",
+    "tasks": 24,
+    "left_out": [
+      "mteb-leaderboard"
+    ],
+    "trials": 2,
+    "agent_timeout_cap_s": 900,
+    "max_attempts": 3,
+    "dataset": "terminal-bench/terminal-bench-2-1",
+    "dataset_version": "sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a",
+    "dataset_release": "2.0.2, revision 6",
+    "model": "qwen3.8-27b-ud-iq3-s",
+    "context_window": 49152,
+    "max_output_tokens": 10000,
+    "settings": {
+      "temperature": 1,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0,
+      "presence_penalty": 0,
+      "repeat_penalty": 1,
+      "reasoning_effort": "medium",
+      "chat_template_kwargs": {
+        "reasoning_effort": "medium"
+      }
+    },
+    "serial_requests": true,
+    "load": {
+      "start": 1.5,
+      "void": 2,
+      "cpus": 10
+    },
+    "server": {
+      "kind": "llama-server",
+      "build": "b13171-88405c1af",
+      "context_window": 49152,
+      "slots": 1,
+      "where": "a machine the server command chose"
+    },
+    "harnesses": [
+      {
+        "id": "monad-native",
+        "version": "a2ecd875261f9022daa332abb3d46faa8279f07f",
+        "code": "aa1cdc5c223a181732e7ecc5b64bc407a37ecfaed18c99fbb25daf9505d03727"
+      }
+    ],
+    "excluded": {}
+  },
+  "machine": {
+    "processor": "Apple M4",
+    "memory_gb": 16,
+    "system": "darwin 27 arm64",
+    "docker": "Docker 29.10.1, aarch64, 10 CPUs, 7.7 GiB"
+  },
+  "tooling_commit": "a2ecd875261f9022daa332abb3d46faa8279f07f",
+  "started_at": "2026-12-31T22:44:24.383Z",
+  "finished_at": "2027-01-01T07:33:50.596Z",
+  "repeats": {},
+  "voids": {},
+  "dropped": {},
+  "server_errors": {},
+  "repairs": []
+}
