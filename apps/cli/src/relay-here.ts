@@ -5,13 +5,13 @@ import { homeLine } from "./home-door.ts";
 import { addressesOf, askRelay, placeText } from "./relay-ask.ts";
 import type { RelayFlags } from "./relay-install.ts";
 import { type Firewall, RELAY_JOB, type RelayJob, type SignIn, type ThisMac } from "./relay-mac.ts";
-import { addressHere, addressOf, forget, hereIn, hostOf, type Note, noteRelay, readNote, type Saved, seenAt } from "./relay-note.ts";
-import { agreed, endOf, haveItCalled, isHost, isTooOld, keysOf, movingTo, ownName, publicPlace, type RelayDeps, whatChanges } from "./relay-reach.ts";
+import { addressHere, addressOf, forget, hereIn, hostOf, type Note, noteRelay, readNote, type Saved, seenAt, serversIn } from "./relay-note.ts";
+import { ASKS_ROUTER, agreed, endOf, haveItCalled, isHost, isTooOld, keysOf, movingTo, ownName, publicPlace, type RelayDeps, whatChanges } from "./relay-reach.ts";
 import { allWords } from "./relay-order.ts";
 import { callsOf, whyNot } from "./relay-way.ts";
 import { displayText, localTime } from "./render.ts";
 import { isYes } from "./terminal.ts";
-import { type AtHome, kindOf, openByHand, openInBoth, type Outer, ROUTER_MS, whyNoWayIn } from "./router.ts";
+import { type AtHome, kindOf, openByHand, openInBoth, type Outer, whyNoWayIn } from "./router.ts";
 
 /**
  * `monad relay install --here` and what goes with it (decision record 0023, "The Mac at home as the relay"): the relay of a
@@ -27,7 +27,6 @@ export const NO_MAC = `monad makes only a Mac the relay by itself, so --here doe
   monad device expose                  Tailscale on this computer and on the phone, without a relay`;
 
 const AGAIN = "monad relay install --here";
-const ASKS_ROUTER = `monad asks your router which address your home has in the internet. That changes nothing there, and takes ${ROUTER_MS / 1000} seconds at most.`;
 
 const notedHere = (home: string): RelayHere => relayHereNote(relayHerePath({ MONAD_HOME: home }));
 /** With sudo launchd would be asked for a job of root's, and the files would still be the person's. */
@@ -99,14 +98,20 @@ const unseen = (host: string, outer: Outer, again: string): string =>
   `monad cannot see from here whether your home still has the address ${host}. The page of your ${secondOf(outer) === undefined ? "" : "first "}router shows it. If it is another one by now, run: ${again} --address <address>`;
 
 /** Decides that, or says why there is no such place. */
-async function whereItIs({ isPublic }: RelayDeps, outer: Outer, flags: RelayFlags, before: string | undefined, port: number): Promise<Where | { why: string[] }> {
+async function whereItIs({ isPublic, home }: RelayDeps, outer: Outer, flags: RelayFlags, before: string | undefined, port: number): Promise<Where | { why: string[] }> {
   const given = flags.address;
   const named = { port, again: `${AGAIN}${allWords(flags)}` };
   // A name stays until the person names another one, and a number until the router says another one.
-  const keeps = given === undefined && before !== undefined && (isIP(before) === 0 || outer.kind !== "public") ? before : undefined;
+  const last = given === undefined && before !== undefined && (isIP(before) === 0 || outer.kind !== "public") ? before : undefined;
+  // But one that was led to a server is that one's, until it leads here again.
+  const isServers = last !== undefined && isIP(last) === 0 && serversIn(readNote(home)).some((one) => hostOf(one) === last) && !(outer.kind === "public" && (await addressesOf(last)).includes(outer.address));
+  const keeps = isServers ? undefined : last;
   const host = given ?? keeps;
   if (host === undefined) {
-    return outer.kind === "public" ? { host: outer.address, addresses: [outer.address], remarks: [] } : { why: whyNoWayIn(outer, named) ?? [] };
+    const its = `The name ${last} is that of a server by now, so`;
+    return outer.kind === "public"
+      ? { host: outer.address, addresses: [outer.address], remarks: isServers ? [`${its} your phones are told the number of your home.`] : [] }
+      : { why: [...(isServers ? [`${its} no phone finds this Mac by it.`] : []), ...(whyNoWayIn(outer, named) ?? [])] };
   }
   const typed = given !== undefined && isIP(given) === 4 ? kindOf(given) : undefined;
   if (outer.kind !== "public" && (typed?.kind === "shared" || typed?.kind === "second-router")) {

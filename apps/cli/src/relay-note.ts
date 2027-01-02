@@ -166,11 +166,14 @@ export const perhapsMoved = (one: Saved): string =>
  */
 const wasAt = (one: Saved): readonly string[] | undefined => (one.at || one.server === undefined || !one.named ? numbersOf(toldPlace(one)) : undefined);
 
-/** Whether an address in the note leads to none of the numbers any more to which it led. A name that cannot be looked up leads to none. That of a home goes with it. */
-async function hasMoved(one: Saved | Ordered): Promise<boolean> {
+/** Whether an address in the note leads to none of the numbers any more to which it led. A name that cannot be looked up leads to none. */
+export async function isLedAway(one: Saved | Ordered): Promise<boolean> {
   const { at } = one;
-  return !isHere(one) && at !== undefined && !(await addressesOf(hostOf(one))).some((each) => at.includes(each));
+  return at !== undefined && !(await addressesOf(hostOf(one))).some((each) => at.includes(each));
 }
+
+/** The same of a server. A home that got another number is still that home. */
+const hasMoved = async (one: Saved | Ordered): Promise<boolean> => !isHere(one) && (await isLedAway(one));
 
 /**
  * What the note has of the server at an address that somebody gave. ssh is not asked where it goes. Where the note has that very address and does not say

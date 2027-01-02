@@ -1,12 +1,13 @@
-import { isIPv6 } from "node:net";
+import { isIP, isIPv6 } from "node:net";
 import { type AppKeys, appConfigPath, appKeysPath, ensureAppKeys, readAppConfig, readAppKeys, relayHereNote, relayHerePath, saveRelayHere } from "@aaroncx/engine";
 import { type DeviceSummary, relayName, relayPlace, type RelayStanding, type WaysResponse } from "@aaroncx/protocol";
 import type { PairingControl } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
 import type { ThisMac } from "./relay-mac.ts";
-import { type Called, called, isOnThisMac, isSeen, othersThan, readNote, type Saved, savedOnes, UNLESS_SAME, UNLESS_USED, withFirst } from "./relay-note.ts";
+import { type Called, called, hereIn, hostOf, isLedAway, isOnePlace, isOnThisMac, isSeen, othersThan, placeOf, readNote, type Saved, savedOnes, serversIn, UNLESS_SAME, UNLESS_USED, withFirst } from "./relay-note.ts";
 import { callOnly, callsOf, isSilent, moveText, ONE_ONLY, phoneSteps, type RelayMove, relayLines, relayMove, setRelay, stands, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
+import { ROUTER_MS } from "./router.ts";
 import type { Ssh } from "./ssh.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -104,6 +105,39 @@ export const openToAll = (port: string): string[] => [
 export const openAtProvider = (port: string): string =>
   `look on the server's page there for "Firewall", "Networking" or "Security", and let TCP ${port} in, from everywhere (0.0.0.0/0, and ::/0 for IPv6).`;
 
+/** What is said before the router is asked. */
+export const ASKS_ROUTER = `monad asks your router which address your home has in the internet. That changes nothing there, and takes ${ROUTER_MS / 1000} seconds at most.`;
+
+/**
+ * Whether an address that somebody gave for a server is that of this home, where the relay on this Mac is. A name that was led to a server just now
+ * goes on leading to the home for a while, and the relay here would be taken for the server's then. `no` is why nothing can be done. Where the name has
+ * another number than it had, and no server was seen at that, only the router knows whether it is the home's. Where it does not say so there is a `doubt`.
+ */
+export async function isThisHome({ terminal, home, mac }: RelayDeps, host: string, addresses: readonly string[]): Promise<{ no?: string; doubt?: string }> {
+  const { relay, next } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
+  const [note, told] = [readNote(home), relay ?? next];
+  const one = hereIn(note);
+  const its = one ? { host: hostOf(one), at: one.at } : told === undefined ? undefined : { host: hostOf({ address: told }) };
+  const isName = isIP(host) === 0;
+  if (its === undefined) {
+    return {};
+  }
+  let isIt = (its.at !== undefined || isIP(its.host) !== 0) && isOnePlace(its, { host, at: addresses });
+  const isServers = serversIn(note).some((each) => isOnePlace(placeOf(each), { host, at: addresses }));
+  if (!isIt && !isServers && isName && its.host === host && mac) {
+    terminal.write(`${ASKS_ROUTER}\n`);
+    const outer = await mac.outer();
+    if (outer.kind !== "public") {
+      return {
+        doubt: `${host} was the address of the relay on this Mac, and your router does not say whether it still leads to your home. If it does, no server is there, and the relay on this Mac would only lose its name.`,
+      };
+    }
+    isIt = addresses.includes(outer.address);
+  }
+  const waits = isName ? "\nIf you have led that name to a server, wait until this computer hears of it. That takes as long as whoever keeps the name says, often an hour." : "";
+  return isIt ? { no: `${host} is the address of the relay on this Mac, and no server's. To renew that one: monad relay install --here${waits}\nNothing was changed.` } : {};
+}
+
 // ---------------------------------------------------------------- what becomes of the relays of now
 
 /** What monadd calls now, and what becomes of that once it is told of this relay. */
@@ -149,18 +183,25 @@ export async function movingTo(
 ): Promise<Moving> {
   const address = next?.address;
   const [note, here, calls] = [readNote(home), relayPlace(address ?? ""), callsOf(ways)];
+  const isHere = next?.here === true;
   // At one port of one place there is one relay, whatever it is called.
   const byName: string[] = [];
+  // And where the name of this home was led to the server, or the other way round, a phone that knows it with another port finds nobody at that.
+  const ledAway: string[] = [];
   for (const each of calls) {
     const there = relayPlace(each);
-    if (here && there && each !== address && there.port === here.port && (await isSameHost(there.host, here.host))) {
-      byName.push(each);
+    if (here && there && each !== address && (await isSameHost(there.host, here.host))) {
+      const one = savedOnes(note).find((noted) => noted.address === each);
+      if (there.port === here.port) {
+        byName.push(each);
+      } else if (one && (one.here === true) !== isHere && (await isLedAway(one))) {
+        ledAway.push(each);
+      }
     }
   }
   const isIt = (other: string): boolean => other === address || byName.includes(other) || isSame(other);
   const devices = ways.relay === undefined ? [] : await control.devices();
-  const move = relayMove(ways, devices, address ?? "", isIt);
-  const isHere = next?.here === true;
+  const move = relayMove(ways, devices, address ?? "", (other) => isIt(other) || ledAway.includes(other));
   const others = othersThan(note, saved);
   // For a relay that is the present one already nothing of this is new, but for one whose address it takes.
   const noted = note.saved && others.includes(note.saved) ? others : others.filter((one) => one.address === address);

@@ -1,4 +1,5 @@
 import { isIPv6 } from "node:net";
+import { relayHereNote, relayHerePath } from "@aaroncx/engine";
 import { RELAY_PORT, relayName, relayPlace } from "@aaroncx/protocol";
 import { addressesOf, type Asked, askRelay, placeText } from "./relay-ask.ts";
 import { allowHere, installHere, isAboutHere, statusHere, uninstallHere } from "./relay-here.ts";
@@ -42,6 +43,7 @@ import {
   endOf,
   haveItCalled,
   isHost,
+  isThisHome,
   isTooOld,
   keysOf,
   MONADD_CALLS,
@@ -361,6 +363,13 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       return 1;
     }
     const address = placeText(host, port);
+    // At another port a server can stand in this home too, beside this Mac.
+    const { relay: isCalledHere, next: isNextHere } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
+    const { no: isHome, doubt } = [isCalledHere, isNextHere].includes(address) ? await isThisHome(deps, host, where.addresses) : {};
+    if (isHome !== undefined) {
+      say(isHome);
+      return 1;
+    }
     const sshAddresses = sshHost === host ? where.addresses : await addressesOf(sshHost);
     const keys = keysOf(home);
     const own = keys && relayName(keys.signKey);
@@ -401,7 +410,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       again: `monad relay install ${target}${flags.address === undefined ? "" : ` --address ${host}`}${allow.map((each) => ` --allow ${each}`).join("")}`,
       keep: () => noteRelay(home, next, { at: where.addresses, known: saved, keeps: moving.move.keeps }),
     };
-    say(`\n${plan({ ...put, mine, onlyIPv6: where.addresses.every(isIPv6) })}`);
+    say(`\n${doubt === undefined ? "" : `${doubt}\n\n`}${plan({ ...put, mine, onlyIPv6: where.addresses.every(isIPv6) })}`);
     if (!(await agreed(deps, flags.yes, "install"))) {
       return 1;
     }

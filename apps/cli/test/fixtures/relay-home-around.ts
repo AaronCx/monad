@@ -125,7 +125,7 @@ export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = fa
       const terminal = new FakeTerminal({ answers });
       return { code: await orderRelay(deps(terminal), { ports: [port], allow: [], yes: false, address: NAME, ...flags }, async () => 7), text: terminal.output, asked: terminal.questions };
     };
-    return { ...one, run, order, starts: () => relayAt(SERVER, port, [own]) };
+    return { ...one, run, order, starts: (at = port) => relayAt(SERVER, at, [own]) };
   };
   const { run } = serverAt();
   return {

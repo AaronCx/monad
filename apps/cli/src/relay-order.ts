@@ -25,6 +25,7 @@ import {
   agreed,
   haveItCalled,
   isHost,
+  isThisHome,
   isTooOld,
   keysOf,
   MONADD_CALLS,
@@ -418,13 +419,17 @@ ${scriptFacts(script)}${
       this.say(place.why);
       return 1;
     }
+    const { no, doubt } = await isThisHome(this.deps, host, place.addresses);
+    if (no !== undefined) {
+      this.say(no);
+      return 1;
+    }
     const plan = await this.plan(host);
     if (!plan) {
       return 1;
     }
-    if (plan.saved?.here) {
-      this.say(`${host} is the address of the relay on this Mac, and no server's. To renew that one: monad relay install --here\nNothing was changed.`);
-      return 1;
+    if (doubt !== undefined) {
+      this.say(doubt);
     }
     const { ports, changes, asks, saved, replaces } = plan;
     if (this.flags.address !== undefined && !(isOrdered && terminal.interactive)) {
