@@ -18,6 +18,14 @@ public enum WrittenWords {
     /// Below a message that can still go out.
     public static let messageHasUnseen = "Has letters that cannot be seen."
 
+    /// Where the cursor belongs once those letters are out of these words, before the same letter as now. In UTF-16, as the fields of iOS count. Nil where
+    /// there is no such place.
+    public static func cursor(_ place: Int, in written: String) -> Int? {
+        func out(_ words: String) -> String { Unseen(words)?.removed ?? words }
+        guard 0...written.utf16.count ~= place, let before = String(written.utf16.prefix(place)).map(out) else { return nil }
+        return out(written).utf16.starts(with: before.utf16) ? before.utf16.count : nil
+    }
+
     /// What would be sent of the words in a field, as a screen of its own shows it: with what nobody can see written out, and one below the other, as the text
     /// of a file is.
     public static func blocks(of written: String) -> [String] {

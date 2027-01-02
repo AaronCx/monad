@@ -34,6 +34,23 @@ import Testing
     }
 
     /// The draft on the disk is the one without them, and it is another message than the one that was taken back.
+    /// "|" is the cursor. iOS counts in UTF-16.
+    @Test(arguments: [
+        ("|a\u{200B}b", "|ab"), ("a|\u{200B}b", "a|b"), ("a\u{200B}|b", "a|b"), ("a\u{200B}b|", "ab|"), ("\u{200B}\u{200B}|", "|"), ("", ""),
+        ("\u{1F600}\u{200B}\u{1F600}|\u{200B}c", "\u{1F600}\u{1F600}|c"), ("nothing |of it", "nothing |of it"),
+    ])
+    func theCursorStaysBeforeTheSameLetter(before: String, after: String) throws {
+        let written = before.replacing("|", with: ""), place = before.prefix { $0 != "|" }.utf16.count
+        #expect(WrittenWords.cursor(place, in: written) == after.prefix { $0 != "|" }.utf16.count)
+        #expect(isEqual(Unseen(written)?.removed ?? written, after.replacing("|", with: "")))
+    }
+
+    @Test func aPlaceThatIsNoneHasNoOther() {
+        #expect(WrittenWords.cursor(4, in: "a\u{200B}b") == nil && WrittenWords.cursor(-1, in: "ab") == nil)
+        // Between the halves of a letter.
+        #expect(WrittenWords.cursor(1, in: "\u{1F600}\u{200B}") == nil)
+    }
+
     @Test func inAChatItIsAnotherMessage() async throws {
         let stage = try await PhotoStage(), talk = stage.talk
         talk.draft = Self.pal

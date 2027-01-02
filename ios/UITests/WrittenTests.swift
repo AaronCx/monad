@@ -140,7 +140,7 @@ final class WrittenTests: XCTestCase {
 
         // With an empty line above it, so that there is one between the two. A row of Korean ends between two words only, and these are long ones.
         for (words, last) in [
-            ("\nThe harbour office wants to know which berths are free in May, what each of them costs for a night, and whether somebody is there in the evening. Write to them in the morning, and put what they say into the list.", "into the list."),
+            ("\nThe harbour office wants to know which berths are free in May, what each of them costs for a night, and whether somebody is there. Write to them in the morning, and put what they say into the list.", "into the list."),
             ("\n비어있는자리와 하룻밤요금을 정리해주세요. 저녁근무자가있는지도 확인해주세요. 내일아침회의전까지 답장초안을 작성해주세요. 항구관리사무소에서 오월예약현황을 알려달라고 합니다.", "알려달라고 합니다."),
         ] {
             openTheSheet()

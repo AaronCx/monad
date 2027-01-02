@@ -4,11 +4,45 @@ import SwiftUI
 import UIKit
 
 extension TakesPhotos {
-    /// As a tap on "Remove them" does it, with what tells it to those who do not see it.
+    /// As a tap on "Remove them" does it, with what tells it to those who do not see it. Whoever was writing writes on where they were.
     func takeUnseenOut() {
+        let field = UIResponder.field.flatMap { $0.words == written ? $0 : nil }, place = field?.cursor.flatMap { WrittenWords.cursor($0, in: written) }
         removeUnseen()
         announce(WrittenWords.removed)
+        guard let field, let place else { return }
+        let words = written
+        // The field gets them a moment later, and iOS puts the cursor at their end then.
+        Task {
+            for _ in 0..<30 {
+                if field.words == words { return field.cursor = place }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
     }
+}
+
+/// SwiftUI says where the cursor is only to whoever binds it, and such a place can lie beyond the end of words that were changed from outside.
+extension UITextInput {
+    fileprivate var words: String? { textRange(from: beginningOfDocument, to: endOfDocument).flatMap(text) }
+    fileprivate var cursor: Int? {
+        get { selectedTextRange.map { offset(from: beginningOfDocument, to: $0.end) } }
+        set {
+            guard let newValue, let place = position(from: beginningOfDocument, offset: newValue) else { return }
+            selectedTextRange = textRange(from: place, to: place)
+        }
+    }
+}
+
+extension UIResponder {
+    private static weak var first: UIResponder?
+    /// The one that has the cursor.
+    fileprivate static var field: (any UITextInput)? {
+        first = nil
+        // To nobody in particular goes to that one.
+        UIApplication.shared.sendAction(#selector(saysThatItIsFirst), to: nil, from: nil, for: nil)
+        return first as? any UITextInput
+    }
+    @objc private func saysThatItIsFirst() { UIResponder.first = self }
 }
 
 /// In how many rows a field breaks a text, with an empty one at its end. Its height would not tell: a row with an emoji or with Hebrew is higher.

@@ -77,6 +77,16 @@ extension View {
             .overlay { RoundedRectangle(cornerRadius: Look.corner, style: .continuous).strokeBorder(edge) }
     }
 
+    /// A card that goes on beyond one of its edges, in another view.
+    func cardPart(without edge: Edge.Set) -> some View {
+        background {
+            RoundedRectangle(cornerRadius: Look.corner, style: .continuous).fill(Look.raised)
+                .overlay { RoundedRectangle(cornerRadius: Look.corner, style: .continuous).strokeBorder(Look.line) }
+                .padding(edge, -2 * Look.corner)
+        }
+        .clipped()
+    }
+
     /// A bar at the lower edge that nothing shines through. What scrolls fades before it. `isShown`: false while there is nothing in it.
     func bottomBar(isShown: Bool = true, @ViewBuilder _ content: () -> some View) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {

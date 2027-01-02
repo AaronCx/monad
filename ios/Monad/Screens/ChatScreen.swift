@@ -33,7 +33,7 @@ struct ChatScreen: View {
     @State private var aboveHeight: CGFloat = 0
     @State private var belowHeight: CGFloat = 0
     /// Without what is above it.
-    @State private var fieldHeight: CGFloat = 0
+    @State private var wordsHeight: CGFloat = 0
     @State private var askingHeight: CGFloat = 0
     /// Of what the field is made: the photos and files, the text, and the row with what sends.
     @State private var photosHeight: CGFloat = 0
@@ -346,17 +346,21 @@ struct ChatScreen: View {
         }
     }
 
-    /// What sends is at its end, and that stays in sight. With the keyboard up the rest can be higher than what is left, and scrolls then.
+    /// What sends is at its lower end and never scrolls: iOS moves what does to the cursor. With the keyboard up the rest can be higher than what is left, and
+    /// scrolls then.
     private var foot: some View {
         let isWhole = scrollsWhole, all = room > 0 ? room - 2 * Look.Gap.small : .infinity
         return VStack(spacing: Look.Gap.small) {
             if !isWhole { above.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { aboveHeight = $0 } }
             if isWhole || hasBelow {
-                EndInSight(height: max(60, isWhole ? all : all - aboveHeight - Look.Gap.small)) {
-                    VStack(spacing: Look.Gap.small) {
-                        if isWhole { above }
-                        if hasBelow { below.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { belowHeight = $0 } }
+                VStack(spacing: 0) {
+                    EndInSight(height: max(60, all - (isWhole ? 0 : aboveHeight + Look.Gap.small) - sendsHeight)) {
+                        VStack(spacing: Look.Gap.small) {
+                            if isWhole { above }
+                            if hasBelow { below.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { belowHeight = $0 } }
+                        }
                     }
+                    if writes { sends.cardPart(without: .top) }
                 }
             }
         }
@@ -394,7 +398,7 @@ struct ChatScreen: View {
                 .padding(.vertical, Look.Gap.small)
             } else if hasComposer {
                 if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
-                composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
+                words.cardPart(without: .bottom).onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { wordsHeight = $0 }
             } else if canStop {
                 // All that a finger can tap of it, for what scrolls cuts off the rest.
                 stop.padding(.vertical, 3)
@@ -411,6 +415,9 @@ struct ChatScreen: View {
     /// What a question takes at least: it is a line of this height where its card has no room.
     private var questionPart: CGFloat { talk.questions.isEmpty ? 0 : 60 + Look.Gap.small }
     private var hasBelow: Bool { hasComposer || canStop }
+    private var writes: Bool { talk.showsComposer && hasComposer }
+    /// The lower end of the field, with what is between it and the words.
+    private var sendsHeight: CGFloat { writes ? buttonsHeight + 2 * Look.Gap.small : 0 }
     /// The line that says who decides, and what is between it and the next one.
     private var askingPart: CGFloat { talk.askingLine == nil ? 0 : askingHeight + Look.Gap.small }
 
@@ -446,7 +453,7 @@ struct ChatScreen: View {
     /// The card, when all of it has room: between the bar above and what is below it. Otherwise it is opened on its own screen,
     /// because a part of it that nobody sees could be the one that matters.
     private func question(_ item: QuestionItem) -> some View {
-        Capped(height: max(60, room - linesHeight - askingPart - (hasBelow ? belowHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
+        Capped(height: max(60, room - linesHeight - askingPart - (hasBelow ? belowHeight + sendsHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: Look.Gap.small) {
                     PermissionCard(item: item, isReadOnly: isReadOnly, among: talk.questions.map(\.id), note: talk.offersNote ? { noting = item } : nil) { yes in
@@ -467,7 +474,7 @@ struct ChatScreen: View {
     /// Before something is sent, because what waits can start with it. It never takes the place of what one writes, and leaves some for the
     /// conversation: with very large letters it scrolls.
     private func held(_ notice: String) -> some View {
-        Capped(height: max(60, (room - linesHeight - fieldHeight - askingPart) * 2 / 3)) {
+        Capped(height: max(60, (room - linesHeight - wordsHeight - sendsHeight - askingPart) * 2 / 3)) {
             ViewThatFits(in: .vertical) {
                 heldButtons(notice)
                 // "Choose" stays in sight while some lines have room above it.
@@ -508,10 +515,10 @@ struct ChatScreen: View {
         ScrollView { content.padding(.bottom, Look.fade - Look.Gap.medium) }.overlay(alignment: .bottom) { Fade(color: Look.waitsWash) }
     }
 
-    private var composer: some View {
-        let hasPhotos = !talk.tray.isEmpty, isLarge = type.isAccessibilitySize
+    private var words: some View {
+        let isLarge = type.isAccessibilitySize
         return VStack(alignment: .leading, spacing: Look.Gap.small) {
-            if hasPhotos, !isLarge {
+            if !talk.tray.isEmpty, !isLarge {
                 ChosenPhotos(photos: talk).scrollsSideways().onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { photosHeight = $0 }
             }
             TextField("Message", text: $talk.draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
@@ -532,43 +539,47 @@ struct ChatScreen: View {
                 }
                 .font(.caption).foregroundStyle(Look.quiet).scrolls(above: sentencesHeight, on: Look.raised, fade: Look.Gap.small)
             }
-            HStack(spacing: Look.Gap.small) {
-                if isLarge {
-                    // The text would have no room beside a row of their own, nor beside a name in two lines. What stops and sends stays in sight.
-                    HStack(spacing: Look.Gap.small) {
-                        AddPhotosButton(photos: talk, picking: $picking)
-                        if hasPhotos { ChosenPhotos(photos: talk) }
-                        commands
-                        model
-                    }
-                    .scrollsSideways()
-                } else {
-                    AddPhotosButton(photos: talk, picking: $picking).padding(-6)
-                    commands.padding(-6)
-                    model
-                    Spacer(minLength: 0)
-                }
-                // Stopping the current turn should never require deleting a draft.
-                if canStop { stop }
-                if !canStop || talk.hasSomething {
-                    round("arrow.up", "Send", on: Look.act, Look.onAct) {
-                        if talk.isUnseenUnsaid { return large = .words }
-                        isJustSent = true
-                        followAgain()
-                        Task {
-                            try? await Task.sleep(for: .seconds(1))
-                            isJustSent = false
-                        }
-                        makeRoom(for: talk.tray.items.count)
-                        await talk.send()
-                    }
-                    .disabled(!talk.canSendThis).opacity(talk.canSendThis ? 1 : 0.4)
-                }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { buttonsHeight = $0 }
         }
-        .padding(.leading, Look.Gap.large).padding([.trailing, .vertical], Look.Gap.small).padding(.top, 4)
-        .card()
+        .padding(.leading, Look.Gap.large).padding([.trailing, .top], Look.Gap.small).padding(.top, 4)
+    }
+
+    /// What adds to the message, what it goes to, and what sends and stops.
+    private var sends: some View {
+        HStack(spacing: Look.Gap.small) {
+            if type.isAccessibilitySize {
+                // The text would have no room beside a row of their own, nor beside a name in two lines. What stops and sends stays in sight.
+                HStack(spacing: Look.Gap.small) {
+                    AddPhotosButton(photos: talk, picking: $picking)
+                    if !talk.tray.isEmpty { ChosenPhotos(photos: talk) }
+                    commands
+                    model
+                }
+                .scrollsSideways()
+            } else {
+                AddPhotosButton(photos: talk, picking: $picking).padding(-6)
+                commands.padding(-6)
+                model
+                Spacer(minLength: 0)
+            }
+            // Stopping the current turn should never require deleting a draft.
+            if canStop { stop }
+            if !canStop || talk.hasSomething {
+                round("arrow.up", "Send", on: Look.act, Look.onAct) {
+                    if talk.isUnseenUnsaid { return large = .words }
+                    isJustSent = true
+                    followAgain()
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        isJustSent = false
+                    }
+                    makeRoom(for: talk.tray.items.count)
+                    await talk.send()
+                }
+                .disabled(!talk.canSendThis).opacity(talk.canSendThis ? 1 : 0.4)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { buttonsHeight = $0 }
+        .padding(.leading, Look.Gap.large).padding([.trailing, .vertical], Look.Gap.small)
     }
 
     /// What the keyboard leaves of the field for the text and the sentences below it: without its edges, the photos, what sends, and the lines above it. With
