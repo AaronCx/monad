@@ -143,6 +143,18 @@ import Testing
         #expect(try bytes("nemotron_h", mamba + [heads, forward]) == 2 * 256 * 8_192 + 4 * 19_456)
     }
 
+    // src/llama-context.cpp switches flash attention off for this family, and then the values of every layer are stored as wide as
+    // those of the widest one. By hand, for a token: 127 heads with keys of 64 x 2 bytes, and 64 layers with values of 64 x 64 x 2
+    // bytes, 540,544 in all. The engine said 16,892 MiB with 32,768 tokens, which is the same.
+    @Test func grokIsCountedFromAbove() throws {
+        let keys: [(String, HeadWriter.Value)] = [
+            ("block_count", .u32(64)), ("attention.head_count", .u32(64)), ("attention.key_length", .u32(64)),
+            ("attention.value_length", .u32(64)), ("attention.head_count_kv", .i32s(Array(repeating: 1, count: 63) + [64])),
+        ]
+        #expect(try bytes("grok", keys, room: 32_768) >= 540_544 * 32_768)
+        #expect(try !ChatMemory(of: #require(head("grok"))).isExact)
+    }
+
     // 64 x (3 - 1) numbers of 4 bytes, twice: 1,024 bytes.
     @Test func aShortConvolutionAndRWKVHaveStatesOfTheirOwn() throws {
         let short: (String, HeadWriter.Value) = ("shortconv.l_cache", .u32(3))

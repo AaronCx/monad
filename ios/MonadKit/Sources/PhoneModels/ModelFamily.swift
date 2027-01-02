@@ -43,7 +43,7 @@ public enum ModelFamily: Sendable, Equatable {
 
         // Every layer remembers the whole room. phi3 has a window in its files, and src/models/phi3.cpp switches it off.
         add(
-            "llama", "deci", "falcon", "grok", "gpt2", "gptneox", "mpt", "baichuan", "starcoder", "refact", "bloom", "stablelm",
+            "llama", "deci", "falcon", "gpt2", "gptneox", "mpt", "baichuan", "starcoder", "refact", "bloom", "stablelm",
             "qwen", "qwen2", "qwen2moe", "qwen2vl", "sensenova_u1", "qwen3", "qwen3moe", "qwen3vl", "qwen3vlmoe", "phi2", "phi3",
             "phimoe", "plamo", "codeshell", "orion", "internlm2", "minicpm", "minicpm3", "minicpm5_moe", "gemma", "starcoder2",
             "xverse", "command-r", "dbrx", "olmo", "olmoe", "openelm", "arctic", "deepseek", "chatglm", "glm4", "glm4moe",
@@ -102,6 +102,9 @@ public enum ModelFamily: Sendable, Equatable {
             "glm5-next", "dots3note", "hy_v4", "hy_v4_flash", "minimax-m3", "kimi-linear", "kimi-k3", "kimi-k31", "bailingmoe3",
             "raon1", "qwen4exp", "nemochonk", "clover_moe", "metis16", "zaya1", "inkling2",
             recipe: MemoryRecipe(above: .once))
+        // The engine switches flash attention off for this one (src/llama-context.cpp), and then the values of every layer are stored
+        // as wide as those of the widest: `n_embd_v_gqa_max` in src/llama-kv-cache.cpp.
+        add("grok", recipe: MemoryRecipe(above: .once))
         add("minimax-01", recipe: MemoryRecipe(above: .linear))
         add("glm-loop", recipe: MemoryRecipe(above: .twice))
         add("inkling2_loop", recipe: MemoryRecipe(above: .looped))
