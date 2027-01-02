@@ -326,7 +326,8 @@ describe("monadd's app door", () => {
     const { status, json } = await master("GET", "/v1/awake");
     expect({ status, setting: json.setting, needs: json.needs }).toEqual({ status: 200, setting: "turns", needs: [{ kind: "phone", until: expect.any(String) }] });
     const minutes = (Date.parse(json.needs[0].until) - from) / 60_000;
-    expect(minutes).toBeGreaterThanOrEqual(10);
+    // monadd counts them by the clock that nobody sets. On Windows that one and the clock of the day go on in steps, so they can differ by some milliseconds.
+    expect(minutes).toBeGreaterThan(9.99);
     expect(minutes).toBeLessThan(11);
   });
 
