@@ -413,6 +413,44 @@ describe("the line", () => {
     expect(made.map(({ line }) => line.state.state)).toEqual(["unreachable", "here"]);
   });
 
+  test.skipIf(!twoAddresses)("a server and the job can change places at one address: the line goes to whose it is by now as soon as somebody asks, and not once the old one ends", async () => {
+    const job = await keepsOne();
+    const { key, port } = job;
+    const server = await keepsOne({ key, at: port, hosts: ["::1"] });
+    let isJob = false;
+    const { line } = open({ host: "::1", port, isHere: () => isJob }, key);
+    await line.tryNow();
+    const now = () => ({ state: line.state.state, at: line.stand?.address, job: job.lines(), server: server.lines() });
+    expect(now()).toEqual({ state: "connected", at: "::1", job: 0, server: 1 });
+    for (const [is, there] of [
+      [true, { state: "here", at: "127.0.0.1", job: 1, server: 0 }],
+      [false, { state: "connected", at: "::1", job: 0, server: 1 }],
+    ] as const) {
+      isJob = is;
+      await line.tryNow();
+      await waitFor(() => JSON.stringify(now()) === JSON.stringify(there), "the line to the other one");
+      // Nobody takes it back.
+      await Bun.sleep(300);
+      expect(now()).toEqual(there);
+    }
+  });
+
+  test("the job that phones know at another address, or at none yet, is not taken for a server that is silent", async () => {
+    const { key, port, came, lines } = await keepsOne();
+    let isOthers = true;
+    const { line, states } = open({ host: NOWHERE, port, isOthers: () => isOthers }, key);
+    await waitFor(() => states.length > 3, "some tries");
+    expect({ kinds: [...new Set(states.map(({ state }) => state))], came: came.length }).toEqual({ kinds: ["unreachable"], came: 0 });
+    // One that was started by hand can be the server's, as far as anybody knows. Once it is known whose it is, the line lets go.
+    isOthers = false;
+    await line.tryNow();
+    expect({ state: line.state, lines: lines() }).toEqual({ state: { state: "here" }, lines: 1 });
+    isOthers = true;
+    await line.tryNow();
+    expect(line.state).toEqual(unreachable("its name cannot be looked up"));
+    await waitFor(() => lines() === 0, "the end of the line to the job");
+  });
+
   test("the times that hold where nobody names others", async () => {
     const [timers, signs] = [spyOn(globalThis, "setTimeout"), spyOn(globalThis, "setInterval")];
     cleanups.push(() => {

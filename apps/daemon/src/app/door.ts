@@ -11,8 +11,9 @@ import {
   readAppConfig,
   readAppKeys,
   readRelayBefore,
-  readRelayHere,
+  type RelayHere,
   relayBeforePath,
+  relayHereNote,
   relayHerePath,
   saveAppRelays,
   saveAppWay,
@@ -436,6 +437,10 @@ export class AppDoor {
     }
     await this.refresh();
     const line = this.relays.find(({ address }) => address === relay)?.line;
+    // The command can have changed before this who is at an address, this Mac or a server. So the one beside it looks again too.
+    for (const other of this.relays.filter((each) => each.line !== line)) {
+      void other.line.tryNow();
+    }
     if (line) {
       const { promise: late, resolve } = Promise.withResolvers<void>();
       const timer = setTimeout(resolve, RELAY_FIRST_MS);
@@ -947,7 +952,12 @@ export class AppDoor {
     const [place, name] = [relayPlace(address) as RelayPlace, relayName(signKey)];
     const isOld = (): boolean => address !== this.presentRelay;
     // Asked each time, because the person can install it while monadd runs, or take it away.
-    const isHere = (): boolean => readRelayHere(relayHerePath({ MONAD_HOME: dirname(this.options.configPath) })) === address;
+    const noted = (): RelayHere => relayHereNote(relayHerePath({ MONAD_HOME: dirname(this.options.configPath) }));
+    const isHere = (): boolean => noted().relay === address;
+    const isOthers = (): boolean => {
+      const { relay, next } = noted();
+      return relay !== address && [relay, next].some((each) => each !== undefined && relayPlace(each)?.port === place.port);
+    };
     let said = "";
     const line = openRelayLine({
       place,
@@ -956,6 +966,7 @@ export class AppDoor {
       other: () => this.relays.find((relay) => relay.address !== address)?.line,
       ownsHere: () => (this.relayHere ?? this.presentRelay) === address,
       isHere,
+      isOthers,
       onChange: ({ state, error }) => {
         this.relayHere = state === "here" ? address : this.relayHere;
         const line = `the line to the relay at ${address}`;

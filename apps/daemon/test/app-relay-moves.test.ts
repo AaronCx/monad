@@ -362,6 +362,33 @@ describe.skipIf(!hasIPv6)("one of them on this computer, and the other one at th
     expect(relayLines()).toContain(`monadd: the line to the relay at ${job} stands. It runs on this computer`);
   });
 
+  test("a server and that job change places at one address: a request for the same relay has monadd at the one that the phones find by now", async () => {
+    const home = tempHome();
+    const job = await openRelay(home.name);
+    const at = `[::1]:${job.port}`;
+    const server = await openRelay(home.name, { port: job.port, host: "::1" });
+    home.save({ relay: at });
+    const path = join(home.dir, "relay-here.json");
+    // The job runs, and no phone was told of it yet.
+    saveRelayHere({ next: at }, path);
+    const { door } = openDoor(home.dir);
+    await pairedPhone(door);
+    await waitFor(() => states(door)[0] === "connected", "the line to the server");
+    for (const [note, state] of [
+      [{ relay: at }, "here"],
+      [{ next: at }, "connected"],
+    ] as const) {
+      saveRelayHere(note, path);
+      await door.setRelay(at);
+      expect({ note, places: places(door), states: states(door) }).toEqual({ note, places: [at], states: [state] });
+    }
+    // Once the server is gone the job is not taken for it: no phone finds this computer there.
+    server.relay.close();
+    await waitFor(() => states(door)[0] === "unreachable", "the end of the server");
+    await Bun.sleep(1_500);
+    expect(states(door)).toEqual(["unreachable"]);
+  });
+
   test("the other way round, from a server that is gone to this computer, the relay that starts here is the new one's", async () => {
     const home = tempHome();
     const server = await openRelay(home.name, { host: "::1" });
