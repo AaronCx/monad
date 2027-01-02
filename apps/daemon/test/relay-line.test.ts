@@ -357,8 +357,9 @@ describe("the line", () => {
     const { line, states } = open({ host: "::1", port, isHere: () => true }, key);
     await line.tryNow();
     here.relay.close();
-    await waitFor(() => line.state.state === "unreachable", "the end of the job");
-    expect(line.state).toEqual(unreachable("it takes no connection (ECONNREFUSED)"));
+    // At first it says that the connection ended, and at the next try why there is none.
+    const refused = unreachable("it takes no connection (ECONNREFUSED)");
+    await waitFor(() => JSON.stringify(line.state) === JSON.stringify(refused), "the end of the job");
     const away = await keepsOne({ key, at: port, hosts: ["::1"] });
     await waitFor(() => line.state.state === "connected", "the line to where it is now");
     away.relay.close();
