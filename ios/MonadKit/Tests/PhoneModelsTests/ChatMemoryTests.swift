@@ -132,15 +132,31 @@ import Testing
         #expect(fault("qwen35") == .missing(.convolution))
         let list: HeadWriter.Value = .u32s([1, 1, 1, 1, 1, 1, 1, 0])
         #expect(try bytes("qwen35", mamba + [("attention.recurrent_layers", list)]) == 256 * 8_192 + 7 * 19_456)
-        // The engine gives the layers that draft words attention memory here, although a chat does not run them.
-        let drafts: [(String, HeadWriter.Value)] = [("nextn_predict_layers", .u32(1)), ("full_attention_interval", .u32(7))]
-        #expect(try bytes("qwen35", mamba + drafts) == 2 * 256 * 8_192 + 6 * 19_456)
         let heads: (String, HeadWriter.Value) = ("attention.head_count_kv", .u32s([0, 0, 0, 4, 0, 0, 0, 4]))
         #expect(try bytes("jamba", mamba + [heads]) == 2 * 256 * 8_192 + 6 * 19_456)
         #expect(try bytes("falcon-h1", mamba) == 8 * 256 * 8_192 + 8 * 19_456)
         // Of the six layers without heads two are feed forward parts, which remember nothing.
         let forward: (String, HeadWriter.Value) = ("feed_forward_length", .u32s([0, 256, 0, 0, 0, 256, 0, 0]))
         #expect(try bytes("nemotron_h", mamba + [heads, forward]) == 2 * 256 * 8_192 + 4 * 19_456)
+    }
+
+    // The last of the 8 layers drafts words. The engine gives it neither attention nor a state in these three families, whether the
+    // file says by a number or by a list which layers have a state. With the real numbers of Qwen3.5 4B and a 33rd layer it made
+    // 1,024 MiB of attention in 8 layers and 50.25 MiB of states, just as without that layer.
+    @Test(arguments: ["qwen35", "qwen35moe", "qwen3next"])
+    func aLayerThatDraftsWordsKeepsNothingNextToStates(family: String) throws {
+        let draft: (String, HeadWriter.Value) = ("nextn_predict_layers", .u32(1))
+        #expect(try bytes(family, mamba + [draft, ("full_attention_interval", .u32(7))]) == 256 * 8_192 + 6 * 19_456)
+        for last: UInt32 in [0, 1] {
+            let list: HeadWriter.Value = .u32s([1, 1, 1, 1, 1, 1, 0, last])
+            #expect(try bytes(family, mamba + [draft, ("attention.recurrent_layers", list)]) == 256 * 8_192 + 6 * 19_456)
+        }
+    }
+
+    // src/models/nemotron-h.cpp has a rule of its own, and there such a layer gets attention memory when it has heads.
+    @Test func nemotronGivesALayerThatDraftsWordsItsAttention() throws {
+        let heads: (String, HeadWriter.Value) = ("attention.head_count_kv", .u32s([0, 0, 0, 4, 0, 0, 0, 4]))
+        #expect(try bytes("nemotron_h", mamba + [heads, ("nextn_predict_layers", .u32(1))]) == 2 * 256 * 8_192 + 6 * 19_456)
     }
 
     // src/llama-context.cpp switches flash attention off for this family, and then the values of every layer are stored as wide as

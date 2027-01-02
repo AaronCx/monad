@@ -232,7 +232,7 @@ private struct StateLayers {
     func holds(_ layer: Int, heads: UInt64, hasWindow: Bool) -> Bool {
         switch states {
         case .none: false
-        case .byInterval: listed.map { $0[layer] != 0 } ?? (layer < trunk && !UInt64(layer + 1).isMultiple(of: interval))
+        case .byInterval: layer < trunk && (listed.map { $0[layer] != 0 } ?? !UInt64(layer + 1).isMultiple(of: interval))
         case .withoutHeads: heads == 0
         case .withoutHeadsAndForward: layer < trunk && heads == 0 && forward[layer] == 0
         case .besideAttention, .everywhere: true
@@ -240,12 +240,13 @@ private struct StateLayers {
         }
     }
 
-    /// The layers that draft words keep no memory in a chat. Only where a family mixes attention and states does the engine give
-    /// them one all the same: it asks there whether a layer has a state, and not where it stands.
+    /// The layers that draft words keep no memory in a chat: `get_memory_layers_trunk` in src/models/models.h. Where a family has states
+    /// in the layers without heads, the engine asks only for the heads and not where a layer stands.
     func leavesAttention(_ layer: Int, hasState: Bool) -> Bool {
         switch states {
         case .none: layer < trunk
-        case .byInterval, .withoutHeads: !hasState
+        case .byInterval: layer < trunk && !hasState
+        case .withoutHeads: !hasState
         case .withoutHeadsAndForward: !hasState && forward[layer] == 0
         case .besideAttention, .besideWindow: true
         case .everywhere: false
