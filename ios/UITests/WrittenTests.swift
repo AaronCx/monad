@@ -97,6 +97,7 @@ final class WrittenTests: XCTestCase {
         open("186-written")
         XCTAssert(start.wait(for: \.isEnabled, toEqual: true, timeout: 60) && !next.exists, "it cannot be started")
         XCTAssert(says(Self.hasUnseen) && says("41 lines, 8 are shown"), "nothing is said of the text")
+        XCTAssertFalse(row.label.contains("Forward"), "the sign at its end is read out: \(row.label)")
         picture("the sheet")
         start.tap()
         checkThatItIsShown()

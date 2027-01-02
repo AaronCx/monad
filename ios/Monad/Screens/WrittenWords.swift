@@ -89,7 +89,7 @@ struct WrittenRow: View {
                             if let howLong { Text(verbatim: howLong).foregroundStyle(Look.quiet) }
                         }
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                        Image(systemName: "chevron.right").fontWeight(.bold).foregroundStyle(Look.quiet)
+                        Image(systemName: "chevron.right").fontWeight(.bold).foregroundStyle(Look.quiet).accessibilityHidden(true)
                         if !isLarge { Spacer(minLength: 0) }
                     }
                     .foregroundStyle(Look.ink).frame(minHeight: 44).contentShape(.rect)
