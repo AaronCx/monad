@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { RELAY_PORT } from "@aaroncx/protocol";
@@ -11,7 +11,8 @@ import { caller, computerAt, connectLine, JOINED, newKey } from "./fixtures/rela
  * `monad relay install` for real, and everything that comes after it (decision record 0023, "A server by one command"): the compiled monad,
  * the real script as root, systemd, ufw and npm's Bun, with this machine as the server. Only ssh is made up (fixtures/fake-ssh.ts): what it
  * would run on the server it runs here. So this changes the machine that it runs on, and is for CI, whose machines are thrown away. Each
- * limit of the service is looked at where Linux has it, in /proc, so none stands in the unit that was not seen to hold.
+ * limit of the service is looked at where Linux has it, in /proc, so none stands in the unit that was not seen to hold. The last relay comes
+ * without ssh, by the start script for the order of a server ("A server without ssh").
  *
  *   bun apps/cli/test/relay-on-runner.ts <the compiled monad>
  */
@@ -30,6 +31,8 @@ const [USUAL_PORT, SECOND_PORT, DENIED_PORT] = [443, 8443, 8444];
 const isTaken = (await Bun.$`ss -Hltn sport = :${USUAL_PORT}`.text()).trim() !== "";
 const FIRST_PORT = isTaken ? 444 : USUAL_PORT;
 const AT_FIRST_PORT = isTaken ? ["--port", String(FIRST_PORT)] : [];
+/** What the start script takes, which nobody tells that the other one is taken. */
+const PASTED_PORT = isTaken ? RELAY_PORT : USUAL_PORT;
 /** What was in ufw before monad came, as on a server that somebody uses. */
 const RULES_BEFORE = [`deny ${DENIED_PORT}/tcp comment 'not from outside'`, "allow 22/tcp", `allow ${SECOND_PORT}/tcp comment 'my own page'`];
 
@@ -38,6 +41,8 @@ const home = join(work, "home");
 const sshState = join(work, "ssh");
 mkdirSync(sshState);
 writeFileSync(join(sshState, "host"), "127.0.0.1");
+// The test mode is monadd's and monad's alone: it lets them take 127.0.0.1 for a server. The service on the server knows nothing of it.
+const ENV = { HOME: home, MONAD_HOME: home, MONAD_APP_TEST: "1", MONAD_SSH_BIN: `${process.execPath} ${join(import.meta.dir, "fixtures", "fake-ssh.ts")} --state ${sshState}` };
 
 /** Runs a program in front of whoever reads the log, and hands back what it said. */
 async function run(args: string[], env: Record<string, string> = {}) {
@@ -64,9 +69,7 @@ function check(what: string, seen: unknown, wanted: unknown): void {
 
 async function relay(wanted: number, ...args: string[]): Promise<string> {
   console.log(`\n$ monad relay ${args.join(" ")}`);
-  const ssh = `${process.execPath} ${join(import.meta.dir, "fixtures", "fake-ssh.ts")} --state ${sshState}`;
-  // The test mode is monadd's and monad's alone: it lets them take 127.0.0.1 for a server. The service on the server knows nothing of it.
-  const { code, out, err } = await run([monad as string, "relay", ...args], { HOME: home, MONAD_HOME: home, MONAD_APP_TEST: "1", MONAD_SSH_BIN: ssh });
+  const { code, out, err } = await run([monad as string, "relay", ...args], ENV);
   console.log(out + err);
   check(`it ended with ${wanted}`, code, wanted);
   return out;
@@ -84,7 +87,7 @@ async function traces(): Promise<{ files: string; loaded: string; listens: strin
   return {
     files: await root("sh", "-c", "find /opt /etc /run /var /usr /tmp /home -maxdepth 5 -xdev -name '*monad-relay*' -not -path '/home/runner/work/*' -not -path '/run/systemd/propagate/*' | sort"),
     loaded: await root("systemctl", "list-units", "--all", "--no-legend", "--plain", "monad-relay*"),
-    listens: await root("sh", "-c", `ss -Hltn '( sport = :${FIRST_PORT} or sport = :${SECOND_PORT} )'`),
+    listens: await root("sh", "-c", `ss -Hltn '( ${[...new Set([FIRST_PORT, SECOND_PORT, PASTED_PORT])].map((port) => `sport = :${port}`).join(" or ")} )'`),
   };
 }
 
@@ -130,6 +133,25 @@ async function joins(port: number, key: ReturnType<typeof newKey>): Promise<void
   for (const { socket } of [phone, end, computer.line]) {
     socket.destroy();
   }
+}
+
+/**
+ * Where npm does not answer, the start script tries for five minutes by itself, and that long has the whole step of CI. GitHub would end it
+ * before anything of what the script said was in the log. So it is ended here first, and then it takes back what it did, as after any TERM.
+ */
+const START_S = 100;
+
+/** Runs the start script as cloud-init does on a server that starts for the first time: as root, with no environment, no terminal and no input. */
+async function startsWith(script: string): Promise<string> {
+  const path = join(work, "part-001");
+  writeFileSync(path, script);
+  chmodSync(path, 0o755);
+  console.log(`\n# ${path}, as root, with an empty environment`);
+  const { code, out, err } = await run(["sudo", "-n", "timeout", "--kill-after=20", String(START_S), "env", "-i", "/bin/sh", "-c", 'exec "$0" <&-', path]);
+  console.log(out + err);
+  // 124 is what timeout says where it had to end it.
+  check(`it ended with 0, and by itself within ${START_S} seconds`, code, 0);
+  return out;
 }
 
 async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
@@ -194,8 +216,8 @@ async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
     check("ufw lets the old port in no more, and the rule that somebody else made for the new one is as it was", await ufwRules(), rules);
   }
 
-  const takeOff = async (): Promise<void> => {
-    await relay(0, "uninstall", "--all", "--yes");
+  const takeOff = async (...target: string[]): Promise<void> => {
+    await relay(0, "uninstall", ...target, "--all", "--yes");
     // systemd forgets a unit a moment after its file is gone.
     await waitFor(async () => Bun.deepEquals(await traces(), before), "nothing to be left", 10_000).catch(() => {});
     check("nothing of it is left", await traces(), before);
@@ -205,12 +227,29 @@ async function everything(daemon: TestDaemon, hasUfw: boolean): Promise<void> {
   };
   await takeOff();
 
-  await relay(0, "install", TARGET, ...AT_FIRST_PORT, "--yes");
+  const pasted = await run([monad as string, "relay", "install", "--paste", "--allow", key.name], ENV);
+  console.log(`\n$ monad relay install --paste --allow ${key.name}\n${pasted.err}`);
+  check("what it prints fits into the field of every provider", [pasted.code, pasted.out.startsWith("#!/bin/sh\n"), pasted.out.length < 16 * 1024], [0, true, true]);
+  await startsWith(pasted.out);
+  check("run once more, it does not fetch Bun again", (await startsWith(pasted.out)).includes("Fetching"), false);
+  await answersAt(PASTED_PORT);
+  await limits(PASTED_PORT);
+  await joins(PASTED_PORT, key);
+  if (hasUfw) {
+    check("ufw lets it in as well", await ufwRules(), [...rules, `ufw allow ${PASTED_PORT}/tcp comment 'monad relay'`].sort());
+  }
+  const found = await relay(0, "install", "--address", "127.0.0.1", "--yes");
+  check("the command finds it by the address alone, and its port by itself", found.includes(`The relay runs, and this computer reaches it at 127.0.0.1:${PASTED_PORT}.`), true);
+  await relay(0, "status");
+  await relay(1, "uninstall", "--yes");
+
+  // From here on with ssh, for which that relay is monad's own like any other.
+  await relay(0, "status", TARGET);
   console.log("\nSomebody removes the service's file by hand, and the relay goes on without it.");
   await root("rm", UNIT);
   await root("systemctl", "daemon-reload");
-  await answersAt(FIRST_PORT);
-  await takeOff();
+  await answersAt(PASTED_PORT);
+  await takeOff(TARGET);
   const ways = (await (await fetch(`http://127.0.0.1:${daemon.port}/v1/app/ways`, { headers: { Authorization: `Bearer ${daemon.token}` } })).json()) as { relay?: unknown };
   check("monadd calls no relay", ways.relay, undefined);
   await relay(1, "status", TARGET);

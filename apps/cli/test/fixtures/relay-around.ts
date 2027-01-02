@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { RelayStanding, WaysResponse } from "@aaroncx/protocol";
 import { removeDir } from "../../../../packages/backends/test/fixtures/remove-dir.ts";
 import type { Answer, PairingControl } from "../../src/app-control.ts";
-import type { RelayDeps } from "../../src/relay-install.ts";
+import type { RelayDeps } from "../../src/relay-reach.ts";
 import { Ssh } from "../../src/ssh.ts";
 import { FakeServer } from "./fake-server.ts";
 import { type Answer as Typed, FakeTerminal } from "./fake-terminal.ts";
@@ -38,6 +38,8 @@ export function around(control: PairingControl, { home = newHome(), answers = []
   servers.push(server);
   server.set({ "signed-in-as-root": "" });
   const terminal = new FakeTerminal({ answers, interactive });
+  /** What was put into a clipboard, this computer's or that of whoever sits at the terminal. */
+  const copied: { here?: string; there?: string } = {};
   const deps = (over: FakeTerminal = terminal): RelayDeps => ({
     terminal: over,
     control,
@@ -46,13 +48,21 @@ export function around(control: PairingControl, { home = newHome(), answers = []
     home,
     comesBack: { by: "can-install", here: "this Mac" },
     askForMs: 0,
+    order: { forMs: 0, pauseMs: 20, wordMs: 100 },
+    copyHere: async (text) => {
+      copied.here = text;
+      return true;
+    },
+    copyThere: async (text) => {
+      copied.there = text;
+    },
   });
   const sshCalls = () => {
     const calls = server.get("ssh-calls").split("\n").filter(Boolean);
     server.set({ "ssh-calls": "" });
     return calls;
   };
-  return { server, terminal, deps, home, sshCalls };
+  return { server, terminal, deps, home, sshCalls, copied };
 }
 
 export const nothing = { yes: false, all: false };

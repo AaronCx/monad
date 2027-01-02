@@ -8,7 +8,8 @@ import { type DaemonInfo, relayName, type RelayStanding } from "@aaroncx/protoco
 import { bootDaemon, ownPort, type TestDaemon } from "../../daemon/test/helpers.ts";
 import { daemonPairingControl, type PairingControl } from "../src/app-control.ts";
 import { askRelay, isPublic, placeText } from "../src/relay-ask.ts";
-import { installRelay, parseRelayServerFlags, type RelayDeps, uninstallRelay } from "../src/relay-install.ts";
+import { installRelay, parseRelayServerFlags, uninstallRelay } from "../src/relay-install.ts";
+import type { RelayDeps } from "../src/relay-reach.ts";
 import { createRelay } from "../src/relay.ts";
 import { serverScript } from "../src/relay-server.ts";
 import { isSshTarget, Ssh, sshBin } from "../src/ssh.ts";
@@ -328,7 +329,7 @@ describe.skipIf(process.platform === "win32")("install, behind the yes", () => {
 
 The relay runs, and this computer reaches it at 127.0.0.1:${port}.
 The line to the relay at 127.0.0.1:${port} stands.
-127.0.0.1 is a number and no name. Some mobile networks have trouble with that. With a name of your own that leads to it, run this again with --address <name>.
+127.0.0.1 is a number and no name. Some mobile networks have trouble with that. With a name of your own that leads to it, run: monad relay install ${TARGET} --address <name>
 After a restart of this Mac nobody calls it until monadd runs again. monad daemon install has it start when you sign in.
 
 Your phone is still to try. monad cannot see from here whether it gets to the server.
@@ -502,7 +503,7 @@ describe("ssh", () => {
   test("where it cannot be started, that is said", async () => {
     const ssh = new Ssh(TARGET, false, [join(tmpdir(), "no-ssh-here")]);
     const folder = (ssh as unknown as { folder?: string }).folder;
-    const deps: RelayDeps = { terminal: new FakeTerminal(), control: scripted().control, ssh: () => ssh, isPublic, home: newHome(), comesBack: { by: "by-hand", here: "this computer" } };
+    const deps: RelayDeps = { terminal: new FakeTerminal(), control: scripted().control, ssh: () => ssh, isPublic, home: newHome(), comesBack: { by: "by-hand", here: "this computer" }, copyThere: async () => {} };
     const error = await installRelay(deps, { ...nothing, server: TARGET }).then(() => undefined, (reason: Error) => reason);
     expect(error?.message).toStartWith("there is no ssh on this computer.");
     // And nothing of it stays.

@@ -681,6 +681,10 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   `relay.ts` itself, so it may import nothing that a server has not: `@aaroncx/protocol/keys`, `@aaroncx/protocol/relay` and
   `@aaroncx/engine/sockets` are for that, and have no package behind them. `~/.monad/relay.json` has the server, the relay's address and
   whether somebody named that with `--address`. It is of the relay that monadd calls, so an install on a second server that fails leaves it.
+- `monad relay install` without a server (`relay-order.ts`, decision record 0023, "A server without ssh") leads through the order of one, and
+  `--paste` prints the start script for it (`relay-paste.ts`): `relay-server.sh` again, packed, with its word `start`. What both ways have in
+  common is in `relay-reach.ts`, which has monadd call the relay and sees that it has its line. `relay.json` then has no server, and until the
+  relay answered the address that was ordered (`relay-note.ts`).
 - `monad project add <folder> [--name <text>] [--area]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
   folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
   their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.

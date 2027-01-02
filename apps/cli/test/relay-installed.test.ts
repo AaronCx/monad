@@ -51,6 +51,20 @@ describe.skipIf(process.platform === "win32")("a relay that is there", () => {
     expect(await say(allowComputer, [], { name: other })).toEqual({ code: 0, text: `That computer may use the relay at ${TARGET} already.\n${next}` });
   });
 
+  test("--allow lets other computers in with the same install, which says so before the yes, behind it, and where it has to be run again", async () => {
+    const { server, port, name, say, others } = await installed(2);
+    const [one, two] = [newKey().name, newKey().name];
+    const flags = { server: TARGET, allow: [one, name, two, ...others] };
+    const { code, text } = await say(installRelay, ["y"], flags);
+    const [plan = "", end = ""] = text.split("Go on? [y/N] ");
+    expect({ code, unit: / --port \d+ (.*)/.exec(readFileSync(server.unit, "utf8"))?.[1] }).toEqual({ code: 0, unit: [...others, name, one, two].map((each) => `--allow ${each}`).join(" ") });
+    expect(plan).toContain(`\n  give a line there to ${one} and ${two} too, as you named them\n`);
+    expect(end).toContain(`\nOn each computer that you named with --allow, run: monad device expose --relay 127.0.0.1:${port}\n`);
+
+    server.set({ closed: "" });
+    expect((await say(installRelay, ["y"], { ...flags, allow: [one], port: ownPort() })).text).toEndWith(`When the port is open, run the same again: monad relay install ${TARGET} --allow ${one}\n`);
+  });
+
   test("uninstall takes away this computer alone where others use it, and with --all the whole", async () => {
     const { server, name, others, say, told } = await installed(2);
     const one = await say(uninstallRelay, ["y"]);

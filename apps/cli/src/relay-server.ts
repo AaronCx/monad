@@ -59,6 +59,8 @@ export interface Look {
   freeMb: number;
   /** Those of the ports asked for on which somebody listens. */
   taken: number[];
+  /** The port for a relay that may have any of them: the one that it has, or the first that is free. None where somebody else has all. */
+  use?: number;
   firewall: "ufw" | "other" | "none" | "unknown";
   /** `foreign` is a service of that name that monad did not make, and `foreign-folder` a folder. */
   relay: "none" | "ours" | "foreign" | "foreign-folder";
@@ -86,6 +88,7 @@ const WORDS = new Map<string, RegExp>(
     fetches: /^(?:curl|wget)$/,
     free_mb: /^\d{1,12}$/,
     taken: /^\d{1,5}$/,
+    use: /^\d{1,5}$/,
     firewall: /^(?:ufw|other|none|unknown)$/,
     relay: /^(?:ours|foreign|foreign-folder)$/,
     port: /^\d{1,5}$/,
@@ -122,6 +125,7 @@ export function parseLook(output: string): Look | undefined {
     fetches: one("fetches") as Look["fetches"],
     freeMb: number("free_mb"),
     taken: (said.get("taken") ?? []).map(Number),
+    use: number("use") || undefined,
     firewall: (one("firewall") ?? "unknown") as Look["firewall"],
     relay: (one("relay") ?? "none") as Look["relay"],
     port: number("port") || undefined,
