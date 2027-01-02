@@ -719,6 +719,9 @@ same computer has a different device identity, so pairing anew costs access to t
   - `Render`: Markdown that grows, line diffs, colours for code, and text that shows what it hides.
   - `Fake` supplies signed in-memory computer fixtures for Debug builds.
 - `MonadKit/Sources/MonadModels` holds screen state and actions without SwiftUI.
+- `MonadKit/Sources/PhoneModels` is for AI models that run on the iPhone itself, with Foundation alone: it reads the head
+  of a GGUF file as a stranger's bytes, counts what a chat takes in memory the way llama.cpp v1.3.0 does, and says whether the
+  model fits and with how much room. It also picks the file of a repository and has the short list. Nothing in the app uses it yet.
 - `Monad/` contains the screens, phone integrations, shared visual design and Debug gallery.
   Generate the project from `project.yml`. Never edit a generated `.xcodeproj`.
 
