@@ -1,9 +1,8 @@
 import type { KeyObject } from "node:crypto";
-import { createSocket } from "node:dgram";
 import { connect, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { createServer, type TLSSocket } from "node:tls";
-import { firstOfMost, withOwnPort } from "@aaroncx/engine";
+import { callsWith, firstOfMost, withOwnPort } from "@aaroncx/engine";
 import { DEVICE_HEADER, HOME_LINK_HOSTS_MAX, isHomeAddress } from "@aaroncx/protocol";
 import { ownCertificate } from "./certificate.ts";
 import { ANSWER_STALLED_MS, LAST_READ_MS } from "./http.ts";
@@ -34,19 +33,6 @@ export async function hostsForCode(hosts: readonly string[], calls = callsWith):
     addresses.sort((a, b) => place(a) - place(b));
   }
   return { hosts: addresses.slice(0, HOME_LINK_HOSTS_MAX), leftOut: addresses.slice(HOME_LINK_HOSTS_MAX) };
-}
-
-/** The address with which this computer would call the internet, if it can. Nothing is sent for it, and 192.0.2.1 is nobody's (RFC 5737). */
-export function callsWith(to = "192.0.2.1"): Promise<string | undefined> {
-  const { promise, resolve } = Promise.withResolvers<string | undefined>();
-  const socket = createSocket("udp4");
-  const timer = setTimeout(resolve, 1_000);
-  socket.on("error", () => resolve(undefined));
-  socket.connect(9, to, () => resolve(socket.address().address));
-  return promise.finally(() => {
-    clearTimeout(timer);
-    socket.close();
-  });
 }
 
 /** So many may wait here of whom nobody knows yet who they are. */

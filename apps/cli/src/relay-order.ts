@@ -1,8 +1,27 @@
 import { relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
-import { allIn, hostIn, hostOf, isOnePlace, nameOf, noteRelay, openOrder, type Ordered, perhapsMoved, placeOf, readNote, type Saved, savedOnes, savedThere, seenAt, writeNote } from "./relay-note.ts";
+import {
+  allIn,
+  hostIn,
+  hostOf,
+  isOnePlace,
+  isOnThisMac,
+  nameOf,
+  noteRelay,
+  openOrder,
+  type Ordered,
+  perhapsMoved,
+  placeOf,
+  readNote,
+  type Saved,
+  savedOnes,
+  savedThere,
+  seenAt,
+  writeNote,
+} from "./relay-note.ts";
 import { FIRST_LINE, LAST_LINE, pastedScript, scriptFacts } from "./relay-paste.ts";
 import {
+  aNumber,
   agreed,
   haveItCalled,
   isHost,
@@ -66,15 +85,17 @@ type Named = Partial<Pick<OrderFlags, "port" | "allow">>;
 
 /** What the command was started with goes into each one that it says to run: without it the script would be another one, or the relay not found. */
 const portWords = ({ port }: Named): string => (port === undefined ? "" : ` --port ${port}`);
-const allWords = ({ port, allow = [] }: Named): string => [portWords({ port }), ...allow.map((name) => ` --allow ${name}`)].join("");
+export const allWords = ({ port, allow = [] }: Named): string => [portWords({ port }), ...allow.map((name) => ` --allow ${name}`)].join("");
 
 /** What to run where nobody can be asked. */
-export const withoutTerminal = (named: Named): string => `monad relay install asks some questions, and this is no terminal. Nothing was changed. In its place, for a server that you reach with ssh:
+export const withoutTerminal = (named: Named, isMac = false): string => `monad relay install asks some questions, and this is no terminal. Nothing was changed. In its place, for a server that you reach with ssh:
   monad relay install root@<address>${allWords(named)} --yes
 For one that you still have to order, without ssh:
   monad relay install${allWords(named)} --paste > start-script.sh      the script that goes into the form of the order
   monad relay install --address <address>${portWords(named)} --yes      once the server is there
-`;
+${isMac ? `For none, where this Mac is to be the relay and your router lets one port in:
+  monad relay install --here${allWords(named)} --yes
+` : ""}`;
 
 /** What to look at where the relay of such a server answers no more. Its start script did its work, so that is not the reason. */
 export const ANSWERED_BEFORE =
@@ -101,7 +122,8 @@ export async function howOrdered({ home }: Pick<RelayDeps, "home">, { host, port
 /** Somebody pressed Ctrl-C at a question, or there is no more input. */
 class Stopped extends Error {}
 
-export async function orderRelay(deps: RelayDeps, flags: OrderFlags, bySsh: (server: string) => Promise<number>): Promise<number> {
+/** `bySsh` and `onThisMac` are the other ways to a relay, to which the conversation can lead. Where this is no Mac the last is missing. */
+export async function orderRelay(deps: RelayDeps, flags: OrderFlags, bySsh: (server: string) => Promise<number>, onThisMac?: () => Promise<number>): Promise<number> {
   const { terminal, control, home } = deps;
   const say = (text: string): void => terminal.write(`${text}\n`);
   const now = await control.ways();
@@ -118,7 +140,7 @@ export async function orderRelay(deps: RelayDeps, flags: OrderFlags, bySsh: (ser
     return 1;
   }
   try {
-    return await order.ask(readNote(home).ordered, bySsh);
+    return await order.ask(readNote(home).ordered, bySsh, onThisMac);
   } catch (error) {
     if (!(error instanceof Stopped)) {
       throw error;
@@ -172,7 +194,7 @@ class Order {
 
   // -------------------------------------------------------------- the conversation
 
-  async ask(ordered: Ordered | undefined, bySsh: (server: string) => Promise<number>): Promise<number> {
+  async ask(ordered: Ordered | undefined, bySsh: (server: string) => Promise<number>, onThisMac?: () => Promise<number>): Promise<number> {
     if (ordered !== undefined) {
       const plan = await this.plan(ordered.host);
       if (!plan) {
@@ -194,13 +216,23 @@ class Order {
     this.say("So that your phones reach this computer from anywhere, the two need a place to meet: a small server in the internet, which monad makes a relay.");
     const [present, old] = callsOf(this.atFirst);
     if (present !== undefined) {
-      this.say(`They have one already, at ${present}${old === undefined ? "" : `, and the old one at ${old} until you end that`}. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 you can take another server, and monad says first what becomes of what you have now.`);
+      this.say(`They have one already, at ${present}${old === undefined ? "" : `, and the old one at ${old} until you end that`}. How that stands: monad relay status. ${
+          isOnThisMac(this.deps.home, present) ? "That is this Mac, and 4 renews it. With 1, 2 or 3 you can take a server in its place" : "To renew what runs there takes ssh, so 1. With 2 or 3 you can take another server"
+        }, and monad says first what becomes of what you have now.`);
     }
     this.say("");
     this.say("  1  I have a server, and sign in to it with ssh");
     this.say("  2  I want to order one. That needs no ssh, and monad says each step");
     this.say("  3  I have ordered one with monad's start script in it, and it has an address now");
-    switch (await this.number(["1", "2", "3"])) {
+    if (onThisMac) {
+      this.say("  4  I want no server. This Mac is to be that place itself");
+      this.say(
+        "\nA server is the better place, and some cost little. With 4 you pay nothing. But then your phones are told the address of your home, and the router, the box at home that makes your internet, has to let them in at one port. That you set there yourself, and monad says how. And it works only while this Mac runs and somebody is signed in at it.",
+      );
+    }
+    switch (await this.number(onThisMac ? ["1", "2", "3", "4"] : ["1", "2", "3"])) {
+      case "4":
+        return onThisMac ? await onThisMac() : 1;
       case "1":
         return await bySsh(
           await this.typed("What you write behind ssh to get there, such as root@203.0.113.5: ", (text) => {
@@ -389,6 +421,10 @@ ${scriptFacts(script)}${
     if (!plan) {
       return 1;
     }
+    if (plan.saved?.here) {
+      this.say(`${host} is the address of the relay on this Mac, and no server's. To renew that one: monad relay install --here\nNothing was changed.`);
+      return 1;
+    }
     const { ports, changes, asks, saved, replaces } = plan;
     if (this.flags.address !== undefined && !(isOrdered && terminal.interactive)) {
       this.say(`This has your phones and this computer meet at the server ${host}${saved?.server === undefined ? ", on which monad's start script made a relay" : ""}.`);
@@ -458,7 +494,7 @@ ${scriptFacts(script)}${
         runs: [`The relay runs, and this computer reaches it at ${address}.`],
         refused: `A relay of monad's answers at ${address}, but it does not let this computer in. Either that is another one than yours, or the start script of that server was made without the name of this computer: ${name}.`,
         again: `To try again, run: ${again}`,
-        byName: this.byAddress("<name>", [port]),
+        number: aNumber(address, this.byAddress("<name>", [port])),
         next:
           server === undefined
             ? [

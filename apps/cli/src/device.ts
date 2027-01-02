@@ -1,10 +1,11 @@
 import { appConfigPath, ensureAppConfig, monadStateDir, writeAppConfig } from "@aaroncx/engine";
-import { type DeviceSummary, MachineNameSchema } from "@aaroncx/protocol";
+import { type DeviceSummary, MachineNameSchema, type WaysResponse } from "@aaroncx/protocol";
 import { daemonPairingControl, type PairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { exposeDoor, parseExposeFlags, tailscaleForExpose, unexposeDoor } from "./expose.ts";
 import { exposeHome, homeLine, unexposeHome } from "./home-door.ts";
 import { pairDevice } from "./pair.ts";
+import { isOnThisMac } from "./relay-note.ts";
 import { exposeRelay, relayLines, unexposeRelay, whoHeard } from "./relay-way.ts";
 import { displayText, localTime, nameKey } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
@@ -56,12 +57,15 @@ export function aligned(rows: string[][]): string[] {
   );
 }
 
+/** What is wrong with a relay on this Mac its own command finds out. */
+const moreOnThisMac = ({ relay }: WaysResponse, home: string): string[] => (relay?.state === "unreachable" && isOnThisMac(home, relay.address) ? ["monad relay status says more."] : []);
+
 export async function listDevices(control: PairingControl, terminal: Terminal, home = monadStateDir()): Promise<number> {
   const devices = await control.devices();
   terminal.write(devices.length === 0 ? "No phone is paired. monad device pair pairs one.\n" : `${deviceTable(devices).join("\n")}\n`);
   // An older monadd knows no ways, and says so.
   const now = await control.ways();
-  for (const line of now.ok ? [...homeLine(now.ways), ...relayLines(now.ways), ...(await whoHeard(now.ways, devices, home))] : []) {
+  for (const line of now.ok ? [...homeLine(now.ways), ...relayLines(now.ways, home), ...moreOnThisMac(now.ways, home), ...(await whoHeard(now.ways, devices, home))] : []) {
     terminal.write(`${line}\n`);
   }
   return 0;

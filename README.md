@@ -98,6 +98,7 @@ the place of a newer one, do what is true for you here:
   An older `monadd` can do neither.
 - Switch a relay off with `monad device unexpose --relay`. With one in the settings an older `monadd` lets no phone in, whichever way it comes, and no command of the older monad
   mends that. If you find out only then, start the newer monad once more and run it there, or take the `relay` entry out of `~/.monad/app.json`.
+- If this Mac is the relay itself, run `monad relay uninstall --here` in place of that. An older monad does not know the job, and launchd would start it in vain every ten seconds.
 - A monad that knows one relay and not two calls only the present one. While yours [moves to another server](#pairing-a-phone), end that first: away from home a phone that has only heard of the old one does not find this computer while that monad runs.
 - A phone that was paired without Tailscale is shut out for as long as the older monad runs, unless that computer has Tailscale and the phone is paired anew. With the newer one it gets in as before.
 - A monad from before the door for the network at home refuses the settings with it, so that phones reach nothing. Close it first with `monad device unexpose --home`.
@@ -777,6 +778,7 @@ monad device expose              # publish the app listener inside your tailnet 
 monad device pair                # show a code; type the phone's six digits here, then the four from here on the phone
 monad device expose --home       # or in place of the first: the network at home, without Tailscale
 monad relay install              # and from anywhere: makes a rented server your relay, and says how to get one
+monad relay install --here       # or in place of the server: this Mac, behind one port of your router
 monad device list
 ```
 
@@ -832,7 +834,8 @@ it does not find the computer at home and Tailscale does not answer. It hears of
 it is set up, before you switch Tailscale off. How it chooses, and what it says of that, is in [the app's README](ios/README.md#through-a-relay-of-your-own). No
 iPhone has used it yet.
 
-You need a small server at any provider, with Ubuntu or Debian on it and a public address. The smallest one will do: the relay takes about 50 MB of memory.
+The best place for it is a small server at any provider, with Ubuntu or Debian on it and a public address. The smallest one will do: the relay takes about 50 MB of memory. If you want no server and have a Mac that is always on, that Mac can
+be the relay: see "A Mac at home as the relay" below. It costs nothing, and your router has to let one port in.
 
 **If you have never rented a server,** run this on your computer. It says each step, and waits for you in between:
 
@@ -913,6 +916,47 @@ monad relay uninstall root@203.0.113.5     # the old one, once each of them has,
 - `monadd` calls two at most. With a third one the oldest goes, or the one of now where only the oldest still answers and a phone heard last of that. monad says first which phones lose their way by that.
 - Another `--port` on the same server is no second place, because the relay there has moved. A phone that is out finds your computer again once it was at home or in your tailnet.
 
+**A Mac at home as the relay.** Without a server, a Mac that stays on can be the place where your phones and your computer meet:
+
+```sh
+monad relay install --here
+```
+
+Before you choose it, this is what is worse about it than a small server:
+
+- Your phones are told the address of your home. Whoever runs a network that a phone is in can see that it calls there, and never what.
+- Your router has to let one port in, and you open that yourself. Some providers give a home no address of its own, and then it cannot work at all.
+- It works only while the Mac runs and is awake and you are signed in. After a restart it is back once somebody has signed in at the screen. With FileVault on macOS cannot do that by itself.
+
+The command asks your router which address your home has in the internet, which changes nothing there. Then it says what it would do, and asks. After the yes:
+
+1. macOS runs the relay from now on, each time that you sign in and again after a crash. It runs in Apple's sandbox, in which it can read none of your files, start no program and call nobody. Where that sandbox does not work, monad makes this Mac no relay.
+2. It shows what to set in your router: a fixed address for this Mac, and one open port, TCP, 7334 outside and inside, to this Mac. `--port` takes another one. With two routers, one behind the other, both need it, and it says what to set in which.
+3. Press Enter once that is done. Only then your phones are told of this Mac, and a server that you had goes on alone until then. Ctrl-C leaves it for later: run `monad relay install --here` when the port is open, and it goes on with what you had named. Without a terminal `--yes` says that the port is open too. monad's door for the network at home ("At home without Tailscale", above) is switched on as well, because at home a phone often cannot call your home's own address.
+4. It waits until a phone comes through. Open monad on the phone at home once, until its settings name the relay. Then switch off Wi-Fi and Tailscale there, and open it again. **Only that shows that the port is open:** the Mac itself cannot see it.
+
+| Router | Where the port is opened |
+|---|---|
+| eero | the eero app, "Reservations & port forwarding", then "Open a port" |
+| Google Wifi, Nest Wifi | the Google Home app, the Wi-Fi's "Port management", then "Add" |
+| FRITZ!Box | its page, "Internet", "Permit Access", "Port Sharing" |
+| AT&T's box (BGW320) | its page, "NAT/Gaming", "Custom Services" |
+| any other | your provider's app, or the router's own page, under "Port forwarding" or "Virtual server" |
+
+This is what the makers' own pages said on 2027-01-01, and nobody has tried it on one of these yet. Open that one port by hand, and leave UPnP as it is: with it every program at home can open ports. Open none of 7331, 7332 and 7333 there.
+
+- **Who can knock:** everybody in your network at home at once, and the whole internet once the port is open. A stranger can keep your phones out, by taking all places or filling your line. He can read and change nothing, and he does not get into monad.
+- **The address of your home can change,** for some with each restart of the router. Then a phone that is out finds nobody. `monad relay status` says so where your router answers, and `monad relay install --here`, run again, has your phones told the new one. Where your router says nothing, or is behind another one, look at the page of the first router, and put `--address <address>` behind that command. After that open monad on each phone at home or with Tailscale on. On another computer that uses this relay, run `monad device expose --relay <address>` with the new one. Some routers keep a name that always leads to your home: ASUS for nothing, FRITZ!Box with a MyFRITZ! account, TP-Link with a TP-Link ID. With one of those, run `monad relay install --here --address <name>`.
+- **If your router has an address from 100.64 to 100.127,** your provider shares it among many homes. Ask for an IPv4 address of your own, or take a server. If it has one that begins with 10, with 172.16 to 172.31 or with 192.168, there are most likely two routers at your home, and the command says what helps.
+- **Another computer of yours** can use it too: `monad relay allow <name>` here, with the name that `monad relay status` says there, and `monad device expose --relay <address>` there. While that one is at home, it gets its line only where your router leads a call from inside back in, and many do not. For a computer that stays at home a server is better.
+- **It takes the program that `bun run build` makes,** and not monad from its source, because macOS starts that file by itself.
+- **After an update of monad,** `monad relay status` says that the old one still runs. Run `monad relay install --here` again. Do the same when you moved monad to another folder.
+- **From a server to this Mac, or back:** install the new one, and end the old one once your phones have heard of the new one, as above.
+- **With another `--port`** the relay stays at the old one until you have pressed Enter. Then close the old one in your router. A phone that is out finds your computer again once it was at home or in your tailnet.
+- `monad relay uninstall --here` ends it and takes its files away, also when `monadd` does not run. Close the port in your router yourself then. `monad daemon stop` and `monad daemon uninstall` do not touch the relay.
+
+CI has one of GitHub's Macs do this, without a router. It has not been tried with a real router or an iPhone yet.
+
 **A relay by hand.** On any Linux server, after `bun run --cwd apps/cli build:linux-x64` here (or `build:linux-arm64`):
 
 ```sh
@@ -938,13 +982,13 @@ Restart=always
 WantedBy=multi-user.target
 ```
 
-At home it works without a server: run `monad relay` on the computer itself, have your router lead port 7334 to it, and name your home's public address in
+On a Mac at home `monad relay install --here` does all of this, above. On another computer at home it works by hand: run `monad relay` on the computer itself, have your router lead port 7334 to it, and name your home's public address in
 `expose --relay`, or a name that follows it. Nothing starts it again after a restart but you. Some providers give a home no public address of its own, and then
 only a server will do.
 
 - `monad device list` says how the line stands, and why not when it does not. `monad device unexpose --relay` switches it off.
 - With another address in `expose --relay`, `monadd` calls both, as above. `monad device unexpose --relay <host:port>` ends one of the two, and without an address it ends both.
-- If one of the two runs on this computer, give the new one another port than the old one has. Where your router does not lead back to your own address, `monadd` finds a relay here only by its port, and with one port for both it cannot always tell whose it is. `monad device list` says so then.
+- If one of the two runs on this computer by hand, give the new one another port than the old one has. Where your router does not lead back to your own address, `monadd` finds a relay here only by its port, and with one port for both it cannot always tell whose it is. `monad device list` says so then.
 - `monadd` opens no port in your network for this. It calls the relay while a phone is paired, and again by itself when the line breaks.
 - No phone pairs through a relay. For that it has to be at home (`expose --home`) or in your tailnet.
 - [Before you go back to an older monad](#before-you-go-back-to-an-older-monad), switch it off.

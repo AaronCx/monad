@@ -148,7 +148,7 @@ The relay that Pocket has heard of last is another one than that at ${a.address}
     const { code, text } = await b.install(["y"], { port: next });
     expect(code).toBe(0);
     expect(text).toContain(
-      `\nIt calls the relay at ${b.address} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.\nIt goes on calling the old relay at ${a.address}, so a phone that has heard of no later one finds it there.\n`,
+      `\nmonadd calls the relay at ${b.address} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.\nIt goes on calling the old relay at ${a.address}, so a phone that has heard of no later one finds it there.\n`,
     );
     expect({ places: await places(), note: note() }).toEqual({ places: [`127.0.0.1:${next}`, a.address], note: { ...noted(b), address: `127.0.0.1:${next}`, before: noted(a) } });
     // The port after that is closed from here, so monadd is told nothing.
@@ -175,7 +175,7 @@ The relay that Pocket has heard of last is another one than that at ${a.address}
     b.server.set({ host: "::1" });
     const terminal = new FakeTerminal({ answers: ["n"] });
     expect(await installRelay({ ...b.deps(terminal), isPublic: () => true }, { ...nothing, server: B, address: "::1" })).toBe(1);
-    expect(terminal.output).toContain(`\nIt calls the relay at ${b.address} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.\n`);
+    expect(terminal.output).toContain(`\nmonadd calls the relay at ${b.address} now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once, because it hears of the new one only there.\n`);
     expect(terminal.output).not.toContain("your phones know as");
   });
 

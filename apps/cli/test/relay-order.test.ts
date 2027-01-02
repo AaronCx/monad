@@ -1,20 +1,20 @@
 import { afterAll, beforeAll, describe, expect, mock, setDefaultTimeout, test } from "bun:test";
 import type { LookupAllOptions } from "node:dns";
 import * as dns from "node:dns/promises";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appKeysPath, ensureAppKeys, readAppKeys } from "@aaroncx/engine";
+import { appKeysPath, readAppKeys } from "@aaroncx/engine";
 import { relayName } from "@aaroncx/protocol";
-import { bootDaemon, ownPort, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
-import { askRelay } from "../src/relay-ask.ts";
+import { bootDaemon, ownPort, type TestDaemon } from "../../daemon/test/helpers.ts";
 import { parseRelayServerFlags } from "../src/relay-command.ts";
-import { allowComputer, installRelay, relayStatus, uninstallRelay } from "../src/relay-install.ts";
-import { type OrderFlags, orderRelay, withoutTerminal } from "../src/relay-order.ts";
+import { installRelay, relayStatus, uninstallRelay } from "../src/relay-install.ts";
+import { orderRelay, withoutTerminal } from "../src/relay-order.ts";
 import { pastedScript } from "../src/relay-paste.ts";
 import { atTerminal } from "./fixtures/at-terminal.ts";
 import { type Answer as Typed, FakeTerminal } from "./fixtures/fake-terminal.ts";
 import { around, cleanUp, newHome, nothing, scripted, TARGET } from "./fixtures/relay-around.ts";
 import { newKey } from "./fixtures/relay-ends.ts";
+import { atHome } from "./fixtures/relay-order-around.ts";
 
 /**
  * `monad relay install` without a server (decision record 0023, "A server without ssh"): the conversation that leads through the order of
@@ -33,35 +33,10 @@ mock.module("node:dns/promises", () => ({ ...dns, lookup: async (host: string, o
 
 const CLI_MAIN = join(import.meta.dir, "..", "src", "main.ts");
 const MENU = "1, 2 or 3? ";
+/** What the program itself asks, which has one way more on a Mac. */
+const MENU_HERE = process.platform === "darwin" ? "1, 2, 3 or 4? " : MENU;
 const ADDRESS = "The address, such as 203.0.113.5: ";
 const GO_ON = "Go on? [y/N] ";
-
-/** A computer whose monadd is scripted, and a provider at whom one server can be ordered. */
-function atHome(monadd = scripted(), more: Parameters<typeof around>[1] = {}) {
-  const all = around(monadd.control, more);
-  const ports = [ownPort(), ownPort()];
-  const name = relayName(ensureAppKeys(appKeysPath({ MONAD_HOME: all.home })).signKey);
-  const signedIn: string[] = [];
-  const order = async (answers: Typed[], flags: Partial<OrderFlags> = {}, { interactive = true } = {}) => {
-    const terminal = new FakeTerminal({ answers, interactive });
-    const code = await orderRelay(all.deps(terminal), { ports, allow: [], yes: false, ...flags }, async (server) => {
-      signedIn.push(server);
-      return 7;
-    });
-    return { code, text: terminal.output, asked: terminal.questions };
-  };
-  const say = async (command: typeof allowComputer, answers: Typed[], flags = {}) => {
-    const terminal = new FakeTerminal({ answers });
-    return { code: await command(all.deps(terminal), { ...nothing, ...flags }), text: terminal.output };
-  };
-  const path = join(all.home, "relay.json");
-  const note = () => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined);
-  /** The server starts for the first time, with this in the field of its form. */
-  const starts = async (script: string | undefined): Promise<void> => {
-    expect((await all.server.start(script ?? "")).code).toBe(0);
-  };
-  return { ...all, ...monadd, ports, port: ports[0] as number, name, order, say, note, starts, signedIn };
-}
 
 /** In this order, and none of them missing. */
 function inOrder(text: string, ...parts: string[]): void {
@@ -339,7 +314,7 @@ To try again, run: monad relay install --address 127.0.0.1
       const { code, text } = await order(["3", "127.0.0.1", "y"]);
       // What is left behind stays in the note until somebody ends it, whoever put it there.
       expect({ code, note: note() }).toEqual({ code: 0, note: { address: `127.0.0.1:${ports[0]}`, named: true, before: saved } });
-      inOrder(text, "They have one already, at 198.51.100.7:443. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 you can take another server, and monad says first what becomes of what you have now.\n", "The address of the server", "It calls the relay at 198.51.100.7:443 now, and will not any more.", now, GO_ON, "Looking for the relay", after);
+      inOrder(text, "They have one already, at 198.51.100.7:443. How that stands: monad relay status. To renew what runs there takes ssh, so 1. With 2 or 3 you can take another server, and monad says first what becomes of what you have now.\n", "The address of the server", "monadd calls the relay at 198.51.100.7:443 now, and will not any more.", now, GO_ON, "Looking for the relay", after);
 
       // Who orders a new one reads it before that costs something, and is not asked a second time.
       const next = atHome(scripted({ address: "198.51.100.7:443", state: "connected" }));
@@ -347,7 +322,7 @@ To try again, run: monad relay install --address 127.0.0.1
       await next.starts(pastedScript(next.ports, [next.name]));
       const ordered = await next.order(["2", "1", "127.0.0.1"]);
       expect({ code: ordered.code, asked: ordered.asked }).toEqual({ code: 0, asked: [MENU, MENU, ADDRESS] });
-      inOrder(ordered.text, "It calls the relay at 198.51.100.7:443 now, and will not any more.", now, "  1. Open an account at a provider", "Looking for the relay", after);
+      inOrder(ordered.text, "monadd calls the relay at 198.51.100.7:443 now, and will not any more.", now, "  1. Open an account at a provider", "Looking for the relay", after);
       expect(ordered.text.split("will not any more")).toHaveLength(2);
     }
   });
@@ -457,15 +432,24 @@ describe.skipIf(process.platform === "win32")("against monadd, as somebody types
   });
 
   test("without a terminal and without a server it says what to run", async () => {
-    expect(await monad()).toEqual({ code: 1, out: withoutTerminal({}), err: "" });
-    expect(await monad("--port", "8443")).toEqual({ code: 1, out: withoutTerminal({ port: 8443 }), err: "" });
+    const isMac = process.platform === "darwin";
+    expect(await monad()).toEqual({ code: 1, out: withoutTerminal({}, isMac), err: "" });
+    expect(await monad("--port", "8443")).toEqual({ code: 1, out: withoutTerminal({ port: 8443 }, isMac), err: "" });
+    expect(withoutTerminal({ port: 8443 }, isMac).includes("\n  monad relay install --here --port 8443 --yes\n")).toBe(isMac);
+  });
+
+  test.if(process.platform === "darwin")("on a Mac it can become the relay itself, which a monad from its source says it cannot before it asks a router", async () => {
+    const { code, screen } = await atTerminal(command(), { cwd: home, env: env() }, [MENU_HERE, "4\r"]);
+    expect(code).toBe(1);
+    expect(screen).toContain("This monad runs from its source, and launchd needs the program that is made of it.");
+    expect(screen).not.toContain("monad asks your router");
   });
 
   test("Ctrl-C while it waits loses nothing: the same again goes on with the address, and finds the relay", async () => {
     const port = ownPort();
     const question = "The address of the server, as the provider shows it, such as 203.0.113.5: ";
     const at = { cwd: home, env: env() };
-    const stopped = await atTerminal(command("--port", String(port)), at, [MENU, "3\r"], [question, "127.0.0.1\r"], ["monad relay install goes on with this address.", "\x03"]);
+    const stopped = await atTerminal(command("--port", String(port)), at, [MENU_HERE, "3\r"], [question, "127.0.0.1\r"], ["monad relay install goes on with this address.", "\x03"]);
     expect({ code: stopped.code, end: stopped.screen.endsWith("\nStopped. To go on, run the same again.\n") }).toEqual({ code: 130, end: true });
     expect(JSON.parse(readFileSync(join(home, "relay.json"), "utf8"))).toEqual({ ordered: { host: "127.0.0.1", ports: [port] } });
 
@@ -482,137 +466,9 @@ describe.skipIf(process.platform === "win32")("against monadd, as somebody types
     // The relay runs there, and from here nobody finds it, which is asked for a while.
     server.set({ host: "127.0.0.1", closed: "" });
     const at = { cwd: home, env: { ...env(), MONAD_SSH_BIN: server.ssh.join(" ") } };
-    const { code, screen } = await atTerminal(command("--port", String(ownPort())), at, [MENU, "1\r"], ["such as root@203.0.113.5: ", "root@127.0.0.1\r"], [GO_ON, "y\r"], ["Asking the relay from this computer.", "\x03"]);
+    const { code, screen } = await atTerminal(command("--port", String(ownPort())), at, [MENU_HERE, "1\r"], ["such as root@203.0.113.5: ", "root@127.0.0.1\r"], [GO_ON, "y\r"], ["Asking the relay from this computer.", "\x03"]);
     expect(screen).toEndWith("\nStopped. To go on, run the same again. To have nothing left of it on the server, run monad relay uninstall root@127.0.0.1.\n");
     expect(code).toBe(130);
-  });
-});
-
-describe.skipIf(process.platform === "win32")("a server that monad never signed in to", () => {
-  async function ordered() {
-    const all = atHome();
-    await all.starts(pastedScript(all.ports, [all.name]));
-    expect((await all.order(["3", "127.0.0.1"])).code).toBe(0);
-    all.server.calls();
-    return all;
-  }
-  const NEVER = "monad never signed in to your server at 127.0.0.1, because its relay came there by the start script in the order.";
-  const said = async (run: Promise<unknown>): Promise<string | undefined> => await run.then(() => undefined, (reason: Error) => reason.message);
-
-  test("allow, uninstall and status say what to do without ssh, and call none", async () => {
-    const { say, told, note, server, name, port } = await ordered();
-    const other = newKey().name;
-    expect(await said(say(allowComputer, [], { name: other }))).toBe(
-      `${NEVER} So it can let nobody in there. If you can sign in there with ssh: monad relay allow ${other} root@127.0.0.1. Without ssh the name has to be in the start script: monad relay install --allow ${other} leads through the order of another server that knows both computers, and once your phones know that one, you delete this one at the provider`,
-    );
-    expect(await said(say(uninstallRelay, []))).toBe(
-      `${NEVER} So it can take nothing off there. Delete that server at the provider, which ends the relay and what the server costs, and then run: monad relay uninstall 127.0.0.1 --gone. If you can sign in there with ssh and want to keep the server: monad relay uninstall root@127.0.0.1`,
-    );
-    expect(await say(relayStatus, [])).toEqual({
-      code: 0,
-      text: `This computer's name at a relay: ${name}
-The line to the relay at 127.0.0.1:${port} stands.
-From this computer a relay of monad's answers at 127.0.0.1:${port}.
-${NEVER} So this is all that can be seen from here. If you can sign in there with ssh, it says more: monad relay status root@127.0.0.1
-`,
-    });
-    expect({ told: told.length, note: note(), ssh: server.get("ssh-calls") }).toEqual({ told: 1, note: { address: `127.0.0.1:${port}`, named: true }, ssh: "" });
-  });
-
-  test.each([{}, { server: "127.0.0.1" }, { server: "root@127.0.0.1" }])("once it is deleted, uninstall --gone ends the line to it, without ssh (%j)", async (flags) => {
-    const { say, told, note, server } = await ordered();
-    const { code, text } = await say(uninstallRelay, ["y"], { ...flags, gone: true });
-    expect({ code, told: told.at(-1), note: note(), ssh: server.get("ssh-calls") }).toEqual({ code: 0, told: null, note: undefined, ssh: "" });
-    expect(text).toContain("monadd calls no relay any more.\n");
-  });
-
-  test("beside an order that is still open, uninstall says which server it is about, and --gone ends no relay that nobody named", async () => {
-    const forgets = "monad relay uninstall 127.0.0.1 --gone";
-    for (const [saved, name] of [[{ address: "198.51.100.7:443", named: true }, "198.51.100.7"], [{ server: TARGET, address: "198.51.100.7:443", named: true }, TARGET]] as const) {
-      const { order, say, home, told, note } = atHome(scripted({ address: "198.51.100.7:443", state: "connected" }));
-      writeFileSync(join(home, "relay.json"), JSON.stringify(saved));
-      await order(["3", "127.0.0.1", "y"]);
-      const both = note();
-      expect(both).toMatchObject({ ...saved, ordered: { host: "127.0.0.1" } });
-      expect(await say(uninstallRelay, [], { gone: true })).toEqual({
-        code: 1,
-        text: `This computer has a note of two servers, so name the one that is gone. Nothing was changed.
-For the one with the relay at 198.51.100.7:443: monad relay uninstall ${name} --gone
-For the one that you ordered, whose relay monadd does not call yet: ${forgets}
-`,
-      });
-      if (name === TARGET) {
-        const { code, text } = await say(uninstallRelay, [""], {});
-        expect({ code, says: text.includes(`\nThis is not about the server that you ordered, 127.0.0.1. To have this computer forget that one: ${forgets}\n`) }).toEqual({ code: 1, says: true });
-      } else {
-        expect(await said(say(uninstallRelay, []))).toEndWith(`monad relay uninstall root@198.51.100.7. The server that you ordered, 127.0.0.1, is another one. To have this computer forget that one: ${forgets}`);
-      }
-      expect({ told, note: note() }).toEqual({ told: [], note: both });
-      expect((await say(uninstallRelay, ["y"], { server: "127.0.0.1", gone: true })).code).toBe(0);
-      expect({ told, note: note() }).toEqual({ told: [], note: saved });
-    }
-  });
-
-  test("status asks the relay of an order by itself, and says also where that does not let this computer in", async () => {
-    for (const [has, words] of [
-      [true, "answers now. monad relay install goes on with it."],
-      [false, "answers, but it does not let this computer in: it is another one than yours, or its start script was made without the name of this computer. monad relay install goes on with it."],
-    ] as const) {
-      const { order, say, starts, ports, name } = atHome(scripted(undefined, { stands: { state: has ? "connected" : "refused" } }));
-      await order(["3", "127.0.0.1"]);
-      await starts(pastedScript(ports, [has ? name : newKey().name]));
-      const { code, text } = await say(relayStatus, []);
-      // That monadd calls none yet is what the code says.
-      expect({ code, end: text.trim().split("\n").at(-1) }).toEqual({ code: 1, end: `The relay of the server that you ordered, 127.0.0.1, ${words}` });
-    }
-  });
-
-  test("where the relay answers no more, status and install say where to look without ssh, and not to delete a server that worked", async () => {
-    const { order, say, server, port, control } = await ordered();
-    process.kill(Number(server.get("pid")), "SIGKILL");
-    await waitFor(async () => (await askRelay(["127.0.0.1"], port, { forMs: 0 }))[0]?.why !== undefined, "the relay's end");
-    const look =
-      'It answered before. The server\'s page at the provider shows whether the server runs, and whether a firewall is in front of it. Its "Console" leads into the server, where systemctl status monad-relay says how the relay is. If that cannot be mended, monad relay install leads through the order of another one.\n';
-    const status = await say(relayStatus, []);
-    expect({ code: status.code, end: status.text.endsWith(`${look}If you can sign in there with ssh, it says more: monad relay status root@127.0.0.1\n`) }).toEqual({ code: 1, end: true });
-    const again = await order(["3", "127.0.0.1"]);
-    expect({ code: again.code, script: again.text.includes("The script. It") }).toEqual({ code: 1, script: false });
-    expect(again.text).toEndWith(`${look}monadd goes on trying.\nTo wait again, or when something has changed: monad relay install --address 127.0.0.1\n`);
-
-    // Where monadd calls another one by now, its silence says nothing of this server.
-    await control.setRelay(`127.0.0.1:${ownPort()}`);
-    expect((await say(relayStatus, [])).text).not.toContain("It answered before.");
-  });
-
-  test("an order that never answered is forgotten by it too, and the relay from before stays", async () => {
-    const { order, say, told, note, home } = atHome();
-    const saved = { address: "198.51.100.7:443", named: true };
-    writeFileSync(join(home, "relay.json"), JSON.stringify(saved));
-    await order(["3", "127.0.0.1"]);
-    expect(note()).toMatchObject({ ...saved, ordered: { host: "127.0.0.1" } });
-    expect((await say(uninstallRelay, ["y"], { server: "127.0.0.1", gone: true })).code).toBe(0);
-    expect({ told, note: note() }).toEqual({ told: [], note: saved });
-  });
-
-  test("who has ssh to it after all has all commands there, and its relay is taken as monad's own", async () => {
-    const { say, server, name, port, note, told } = await ordered();
-    server.set({ host: "127.0.0.1" });
-    const there = { server: "root@127.0.0.1" };
-    expect(await say(relayStatus, [], there)).toMatchObject({ code: 0, text: expect.stringContaining(`the service monad-relay is active, on port ${port}, for:\n  ${name}  (this computer)\n`) });
-    const other = newKey().name;
-    expect((await say(allowComputer, ["y"], { ...there, name: other })).text).toContain(`monad device expose --relay 127.0.0.1:${port}\n`);
-    // An update stays at the port that the phones know, and from then on the server has a name for ssh.
-    const update = await say(installRelay, ["y"], there);
-    expect({ code: update.code, note: note(), told }).toEqual({ code: 0, note: { ...there, address: `127.0.0.1:${port}`, named: true }, told: [`127.0.0.1:${port}`, `127.0.0.1:${port}`] });
-    expect(readFileSync(server.unit, "utf8")).toContain(` --allow ${name} --allow ${other}\n`);
-    expect({ code: (await say(uninstallRelay, ["y"], { all: true })).code, files: server.files(), note: note(), told: told.at(-1) }).toEqual({ code: 0, files: [], note: undefined, told: null });
-  });
-
-  test("before its relay is taken off by ssh, the person reads that a start script which runs at each start would bring it back", async () => {
-    const { say, server } = await ordered();
-    server.set({ host: "127.0.0.1" });
-    const words = "If the provider runs the start script at each start of the server, and not only at the first, take it out of the server's settings there first. Or the relay is back after the next restart.\n";
-    expect((await say(uninstallRelay, [""], { server: "root@127.0.0.1" })).text).toContain(words);
   });
 });
 

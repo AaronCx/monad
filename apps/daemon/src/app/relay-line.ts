@@ -60,6 +60,8 @@ export interface RelayLineOptions {
   other?: () => RelayLine | undefined;
   /** Whether a relay on this computer with the port of both is this one's, where neither line stands and so nobody can be asked. Of the two only one says yes. */
   ownsHere?: () => boolean;
+  /** Whether the relay is known to run on this computer, because somebody installed it here as a job (relay-here.ts). Nobody has to guess then. */
+  isHere?: () => boolean;
   /** For tests: the addresses that a name leads to, and the times. */
   addressesOf?: (host: string) => Promise<string[]>;
   firstWaitMs?: number;
@@ -101,6 +103,8 @@ export interface RelayLine {
   readonly state: LineState;
   /** While a line of its own stands. Without one it can be `connected` all the same, where the other line leads to the same relay. */
   readonly stand: Stand | undefined;
+  /** Whether its relay is known to run on this computer. */
+  isHere(): boolean;
   /** Tries at once where it waits for the next time. Resolves when the line stands, or when that failed. */
   tryNow(): Promise<void>;
   /** No line any more, and no new connection. Those that are joined end with the door that they lead to, or shortly after it. */
@@ -113,7 +117,7 @@ async function lookedUp(host: string): Promise<string[]> {
 }
 
 export function openRelayLine(options: RelayLineOptions): RelayLine {
-  const { place, signPrivateKey, doorPort, onChange = () => {}, other = () => undefined, ownsHere = () => true, addressesOf = lookedUp } = options;
+  const { place, signPrivateKey, doorPort, onChange = () => {}, other = () => undefined, ownsHere = () => true, isHere = () => false, addressesOf = lookedUp } = options;
   const { firstWaitMs = FIRST_WAIT_MS, longestWaitMs = LONGEST_WAIT_MS, sayMs = RELAY_SAY_MS, signMs = RELAY_SIGN_MS, goneMs = RELAY_GONE_MS } = options;
   const signKey = publicKeyOf(signPrivateKey);
   /** The connections of phones, and those that ended a moment ago. */
@@ -283,11 +287,16 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
    * relay moves from here to a server. This line would push that one out then, and would pass for one to a server where nobody is.
    */
   async function mayBeHere(): Promise<boolean> {
-    if (place.host === HERE) {
+    if (place.host === HERE || other()?.isHere()) {
       return false;
     }
     if (other()?.place.port !== place.port) {
       return true;
+    }
+    if (isHere()) {
+      // Where the other line leads to the relay here too, by another address, one of the two is enough. One that only guessed has to let go.
+      const stand = other()?.stand;
+      return stand === undefined || stand.address === HERE || (await isMissedHere());
     }
     if (!other()?.stand) {
       if (!ownsHere()) {
@@ -336,6 +345,30 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
     return await here.over;
   }
 
+  /** A line to the address, or to this computer where nobody is at the address and the relay can be here. */
+  async function holdAny(): Promise<Ended> {
+    const there = await hold(place.host).over;
+    if (there.stoodMs !== undefined || closed || !(await mayBeHere()) || closed) {
+      return there;
+    }
+    const here = await holdHere();
+    // What a relay here says counts for more than that nobody was at the address. That nobody is here either is no news.
+    return says(here) ? here : there;
+  }
+
+  /**
+   * A line to the relay that is known to run here. Its address is that of the home, which leads back in at few routers, and to somebody else once the
+   * provider changed it. So it is called only where nobody is here, as when the relay has gone to another computer.
+   */
+  async function holdJob(): Promise<Ended> {
+    const here = (await mayBeHere()) && !closed ? await hold(HERE).over : undefined;
+    if (closed || (here !== undefined && says(here))) {
+      return here ?? { end: state };
+    }
+    const there = await hold(place.host).over;
+    return here === undefined || says(there) ? there : here;
+  }
+
   /** Waits for what `until` brings about, or for somebody who asks for the next try at once. */
   async function pause(until: (next: () => void) => void): Promise<void> {
     await new Promise<void>((resolve) => {
@@ -358,12 +391,7 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
       if (closed) {
         return;
       }
-      let last = await hold(place.host).over;
-      if (last.stoodMs === undefined && !closed && (await mayBeHere()) && !closed) {
-        const here = await holdHere();
-        // What a relay here says counts for more than that nobody was at the address. That nobody is here either is no news.
-        last = here.stoodMs !== undefined || here.end.state === "refused" ? here : last;
-      }
+      const last = isHere() ? await holdJob() : await holdAny();
       if (closed) {
         return;
       }
@@ -398,6 +426,7 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
     get stand() {
       return stand;
     },
+    isHere,
     tryNow() {
       wake?.();
       begins();
@@ -419,6 +448,8 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
   };
 }
 
+/** Whether a relay of monad's was there. */
+const says = ({ stoodMs, end }: Ended): boolean => stoodMs !== undefined || end.state === "refused";
 const unreachable = (error: string): LineState => ({ state: "unreachable", error });
 const NO_RELAY = unreachable("what answers there is no relay of monad's");
 /** What a relay answers to a phone whose computer has no line there. */

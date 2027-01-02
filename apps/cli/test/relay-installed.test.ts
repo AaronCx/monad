@@ -302,7 +302,7 @@ What the server itself says: monad relay status ${TARGET}
     ]) {
       writeFileSync(join(home, "relay.json"), text);
       const error = await say(uninstallRelay, []).then(() => undefined, (reason: Error) => reason);
-      expect({ text, said: error?.message }).toEqual({ text, said: `${join(home, "relay.json")} is not what monad relay install wrote. Remove that file, and name the server in the command` });
+      expect({ text, said: error?.message }).toEqual({ text, said: `${join(home, "relay.json")} is not what monad relay install wrote. Remove that file, and name the server in the command, or pass --here for the relay on this Mac` });
     }
   });
 });

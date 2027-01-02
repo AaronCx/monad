@@ -3,7 +3,7 @@ import { lookup } from "node:dns/promises";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
-import { readAppConfig } from "@aaroncx/engine";
+import { readAppConfig, saveRelayHere } from "@aaroncx/engine";
 import { RELAY_JOINED_MOST, type WaysResponse } from "@aaroncx/protocol";
 import type { RelayOptions } from "../../cli/src/relay.ts";
 import type { AppDoor, AppDoorOptions } from "../src/app/door.ts";
@@ -342,6 +342,24 @@ describe.skipIf(!hasIPv6)("one of them on this computer, and the other one at th
     await waitFor(() => states(door)[0] === "connected", "the line again", 15_000);
     expect(states(door)).toEqual(["connected", "here"]);
     expect(await hosts(near)).toEqual(["::1", "0:0:0:0:0:0:0:1"]);
+  });
+
+  test("one that somebody installed here as a job is this computer's from the start, and a server beside it never", async () => {
+    const home = tempHome();
+    const { port } = await openRelay(home.name);
+    const [job, server] = [named(port), `[::1]:${port}`];
+    home.save({ relay: server });
+    const { door, relayLines } = openDoor(home.dir);
+    const near = await pairedPhone(door);
+    // Until somebody says so it is taken for the one of the two that monadd called first.
+    await waitFor(() => states(door)[0] === "here", "the guess");
+    saveRelayHere({ relay: job }, join(home.dir, "relay-here.json"));
+    await door.setRelay(job);
+    await waitFor(() => states(door).join() === "here,unreachable", "whose relay it is");
+    await Bun.sleep(1_500);
+    expect({ places: places(door), states: states(door) }).toEqual({ places: [job, server], states: ["here", "unreachable"] });
+    expect((await near.overRelay(port, home.name).machine()).json.ways.map(({ host }: { host: string }) => host)).toEqual(["0:0:0:0:0:0:0:1", "::1"]);
+    expect(relayLines()).toContain(`monadd: the line to the relay at ${job} stands. It runs on this computer`);
   });
 
   test("the other way round, from a server that is gone to this computer, the relay that starts here is the new one's", async () => {

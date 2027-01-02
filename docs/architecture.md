@@ -490,6 +490,7 @@ Where the person named a relay (`relay` in `app.json`, none by default), a phone
 to it while a phone is paired, and joins each connection that a phone asks for there to one more TLS door with an app server of its own, on loopback only. The relay is `monad relay`, a program that anybody can run and that cannot read what passes.
 While the relay moves to another server there are two such lines with a door each, until the person ends the old one (record 0023, "When the relay moves"). The old place is in `relay-before.json` (`packages/engine/src/relay-before.ts`), and `DeviceStore` keeps which
 relay each phone was told first, and when it came through each.
+Where the relay runs on this Mac as a job of its own (record 0023, "The Mac at home as the relay"), `relay-here.json` has its address (`packages/engine/src/relay-here.ts`), and `relay-line.ts` calls 127.0.0.1 first.
 
 Phone and computer prove themselves to each other, and there is no token. A phone makes two P-256 keys for each pairing:
 a request key, which signs every request, and an approval key behind the fingerprint, which besides signs what changes
@@ -689,6 +690,13 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   common is in `relay-reach.ts`: what becomes of the relays that monadd calls now, in words for before the yes, and then to have monadd call the
   new one and see that it has its line. `relay.json` then has no server, and until the relay answered the address that was ordered, under `ordered`
   and beside the relays that are there. Both entries for a relay, the present one and `before`, can be of either kind (`relay-note.ts`).
+- `monad relay install --here` (`relay-here.ts`, decision record 0023, "The Mac at home as the relay") makes this Mac the relay, and
+  `status`, `allow` and `uninstall` know that one beside the others: in `relay.json` it has `here` in place of a server. `relay-mac.ts` has what
+  is changed on the Mac and asked of it: the job `sh.monad.relay`, by `launchd.ts` as monadd's own, Apple's sandbox around it with a profile in
+  `~/.monad/relay.sb`, and the firewall and the sign-in, which are only read. `router.ts` reads what macOS's `dns-sd` says of the router's address, and has
+  the words for the port that is opened by hand. `relay-here.json` has the address that is to be told as soon as the relay runs, and the one that is told once the person has said that this port is open. Only then monadd hears of the relay. What launchd starts is `monad relay job` (`relay-job.ts`): `monad relay` with a clock in its log,
+  `~/.monad/relay.log`, which it keeps small. `MONAD_MAC_PROGRAMS` stands in for the programs of the Mac in tests. What the person types behind
+  `monad relay` for all of these is read in `relay-command.ts`.
 - `monad project add <folder> [--name <text>] [--area]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
   folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
   their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.
