@@ -40,13 +40,13 @@ describe("the relay on this computer", () => {
     saveRelayHere({ relay: "203.0.113.5:7334", next: "home.example.net:7334" }, path);
     expect({ relay: readRelayHere(path), note: relayHereNote(path) }).toEqual({ relay: "203.0.113.5:7334", note: { relay: "203.0.113.5:7334", next: "home.example.net:7334" } });
     // Of an address that is a server's monadd is told nothing but that.
-    saveRelayHere({ serverAt: "home.example.net:7334" }, path);
-    expect({ relay: readRelayHere(path), note: relayHereNote(path) }).toEqual({ relay: undefined, note: { serverAt: "home.example.net:7334" } });
     const openedAt = new Date().toISOString();
+    saveRelayHere({ serverAt: "home.example.net:7334", serverSince: openedAt }, path);
+    expect({ relay: readRelayHere(path), note: relayHereNote(path) }).toEqual({ relay: undefined, note: { serverAt: "home.example.net:7334", serverSince: openedAt } });
     saveRelayHere({ relay: "203.0.113.5:7334", openedAt, isTried: true }, path);
     expect(relayHereNote(path)).toEqual({ relay: "203.0.113.5:7334", openedAt, isTried: true });
     // One part that nobody can make anything of takes nothing from the other ones.
-    for (const other of [{ next: 7334 }, { serverAt: "a server" }, { openedAt: "yesterday" }, { openedAt: 1 }, { isTried: "yes" }]) {
+    for (const other of [{ next: 7334 }, { serverAt: "a server" }, { serverSince: "now" }, { openedAt: "yesterday" }, { openedAt: 1 }, { isTried: "yes" }]) {
       writeFileSync(path, JSON.stringify({ relay: "203.0.113.5:7334", ...other }));
       expect(relayHereNote(path)).toEqual({ relay: "203.0.113.5:7334" });
     }

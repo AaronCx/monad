@@ -45,7 +45,7 @@ describe.skipIf(process.platform === "win32")("one address that is led from this
     const { code, text } = await server.order();
     expect({ code, note: s.note(), calls: s.state.calls }).toEqual({ code: 0, note: { address: s.byName, named: true, at: [SERVER], before: mac(s.byName) }, calls: [s.byName] });
     // monadd reads this and calls the address at the server from then on.
-    expect(s.told()).toEqual({ next: s.byName });
+    expect(s.told()).toEqual({ serverAt: s.byName, serverSince: expect.any(String) });
     inOrder(text, `The relay on this Mac is not ended by that: it goes on, open to everybody. ${SAME}end it: ${ENDS}`, "Go on?", `The relay on this Mac still runs, and your phones find the new one at the same address. End it: ${ENDS}`);
 
     const status = await server.run(relayStatus, []);
@@ -73,7 +73,7 @@ describe.skipIf(process.platform === "win32")("one address that is led from this
       code: 0,
       note: { server: target, address: s.byName, at: [SERVER], before: mac(s.byName) },
       calls: [s.byName, "old.example.net:443"],
-      told: { next: s.byName },
+      told: { serverAt: s.byName, serverSince: expect.any(String) },
     });
     expect(text).toContain(`${SAME}end it: ${ENDS}`);
   });
@@ -102,6 +102,49 @@ describe.skipIf(process.platform === "win32")("one address that is led from this
     expect(text).not.toContain("monadd goes on trying");
     // First whose the address is, and then the word to monadd, which looks at that.
     expect(s.then.slice(-2)).toEqual([undefined, s.byName]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("who ends monad while it waits for the line", () => {
+  /** What is done where a process ends. process.exit comes by no `finally`, and Ctrl-C, a closed window and SIGTERM all end monad by that. */
+  const before = new Set(process.listeners("exit"));
+  const ends = (): void => process.listeners("exit").forEach((undo) => before.has(undo) || undo(130));
+
+  test("has the address with the one that had it, so that monadd goes back by itself", async () => {
+    const s = atHomeWithMac();
+    await s.here({ address: NAME });
+    const told = s.told();
+    name.leadsTo = SERVER;
+    const server = s.serverAt();
+    await server.starts();
+    const then: unknown[] = [];
+    s.silent.is = () => {
+      then.push(s.told());
+      ends();
+      then.push(s.told());
+      return true;
+    };
+    await server.order();
+    expect(then.slice(-4)).toEqual([{ serverAt: s.byName, serverSince: expect.any(String) }, told, told, told]);
+
+    // Once the relay is noted there is nothing to give back.
+    s.silent.is = () => false;
+    expect((await server.order()).code).toBe(0);
+    ends();
+    expect(s.told()).toEqual({ serverAt: s.byName, serverSince: expect.any(String) });
+
+    // And the other way round.
+    name.leadsTo = HOME;
+    then.length = 0;
+    s.silent.is = () => {
+      then.push(s.told()?.relay);
+      ends();
+      then.push(s.told()?.relay);
+      return s.told()?.relay === undefined;
+    };
+    await s.here({ address: NAME });
+    const at = then.indexOf(s.byName);
+    expect({ isTold: at >= 0, behind: then[at + 1] }).toEqual({ isTold: true, behind: undefined });
   });
 });
 
@@ -159,7 +202,7 @@ describe.skipIf(process.platform === "win32")("one address that is led from a se
     s.silent.is = () => s.told()?.relay !== undefined;
     const note = s.note();
     const { code, text } = await s.here({ address: NAME });
-    expect({ code, note: s.note(), told: s.told(), calls: s.state.calls }).toEqual({ code: 1, note, told: { next: s.byName }, calls: [s.byName] });
+    expect({ code, note: s.note(), told: s.told(), calls: s.state.calls }).toEqual({ code: 1, note, told: { next: s.byName, serverAt: s.byName }, calls: [s.byName] });
     expect(text).toContain(`monadd calls the relay at ${s.byName} again, as before.\n`);
     expect(text).not.toContain("monadd goes on trying");
   });
@@ -339,11 +382,11 @@ describe.skipIf(process.platform === "win32")("a name that still leads to this h
         await server.starts();
       }
       expect((await install()).code).toBe(0);
-      const note = s.note();
+      const [note, told] = [s.note(), s.told()];
       s.said.asked = 0;
       s.said.outer = { kind: "none" };
       const { code, text } = await install();
-      expect({ code, asked: s.said.asked, note: s.note(), told: s.told() }).toEqual({ code: 0, asked: 0, note, told: { next: s.byName } });
+      expect({ code, asked: s.said.asked, note: s.note(), told: s.told() }).toEqual({ code: 0, asked: 0, note, told });
       expect(text).not.toContain("was the address of the relay on this Mac");
     }
   });

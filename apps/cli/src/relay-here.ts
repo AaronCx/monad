@@ -230,8 +230,9 @@ export async function installHere(deps: RelayDeps, flags: RelayFlags): Promise<n
   const [noted, saved] = [relayHereNote(path), hereIn(note)];
   // That monadd was told of it at a port also means that the person has said that his router has this port open: before that no phone is told.
   const told = addressHere(noted, note);
-  // Where the person went away from the question for the port, this is what he had named, or what the router said then.
-  const last = noted.next ?? told;
+  // Where the person went away from the question for the port, this is what he had named, or what the router said then. Where its address went to a
+  // server, no phone is told one.
+  const last = noted.next ?? told ?? noted.serverAt;
   const port = flags.port ?? job?.port ?? RELAY_PORT;
   say(ASKS_ROUTER);
   const outer = await mac.outer();
@@ -297,8 +298,11 @@ export async function installHere(deps: RelayDeps, flags: RelayFlags): Promise<n
     return 1;
   }
   say(`The relay runs on this Mac, at port ${port}.`);
-  saveRelayHere({ ...noted, next: address }, path);
-  const asBefore = (): void => saveRelayHere({ ...noted, relay: told, next: from === undefined ? address : undefined }, path);
+  // Until monadd is told, the address can be that of a server: its name was led here.
+  const isServers = noted.serverAt !== address && serversIn(note).some((one) => one.address === address);
+  const untold: RelayHere = { ...noted, relay: told, next: address, ...(isServers ? { serverAt: address, serverSince: undefined } : {}) };
+  saveRelayHere(untold, path);
+  const asBefore = (): void => saveRelayHere(from === undefined ? untold : { ...untold, next: undefined }, path);
   /** The address can be a server's until now, as where its name was led here. */
   const wasOfServer = told !== address && calls.includes(address);
   /** Where monadd does not call it after all, what the phones are told is what it was. Where it does not say so, it may still have taken the word. */
@@ -318,14 +322,15 @@ export async function installHere(deps: RelayDeps, flags: RelayFlags): Promise<n
       say(`\n${has === "nothing" || has === "untold" ? "Your phones were not told of the relay" : "For your phones nothing has changed"}. ${again}`);
       return 1;
     }
+    const opened = now.ways.home ? undefined : await control.setHome(true);
     // From here on monadd calls it here, and does not wait for the router.
-    saveRelayHere({ relay: address, openedAt: isOpen ? noted.openedAt : new Date().toISOString(), isTried: isTried || undefined }, path);
+    const { serverAt, serverSince } = untold.serverAt === address ? {} : untold;
+    saveRelayHere({ relay: address, serverAt, serverSince, openedAt: isOpen ? noted.openedAt : new Date().toISOString(), isTried: isTried || undefined }, path);
     if (!isTried && isIP(where.host) !== 0) {
       say(aHomesNumber(where.host, outer));
     }
     // Whatever port it had before, in the last run or in one that the person broke off.
     const left = [job?.port, portOf(told)].find((each) => each !== undefined && each !== port);
-    const opened = now.ways.home ? undefined : await control.setHome(true);
     const others = (mac.job()?.names ?? []).filter((each) => each !== name && (flags.allow?.includes(each) || told !== address));
     const code = await haveItCalled(deps, {
       address,
@@ -529,8 +534,9 @@ export async function statusHere(deps: RelayDeps, ways: WaysResponse, own: strin
     ...whatIsWrong(job, runs !== undefined, answers, mac.lastWord()),
     ...(runs?.isOlder ? [`monad was renewed since then, and the relay is still the one from before. ${AGAIN} renews it too.`] : []),
   ];
-  // Of one whose address is a server's by now the phones were told, and the steps for the router are done.
-  const isLeft = address === undefined && hereIn(note) !== undefined;
+  // Of one whose address is a server's by now the phones were told, and the steps for the router are done. The note has no place for it where an older
+  // server stays beside that one.
+  const isLeft = address === undefined && (hereIn(note) !== undefined || (noted.serverAt !== undefined && noted.next === undefined));
   if (!isLeft && portOf(address) !== port) {
     return {
       answers,
@@ -649,7 +655,8 @@ export async function uninstallHere(deps: RelayDeps, flags: RelayFlags): Promise
   const [path, hasJob, job, { note, damaged }] = [relayHerePath({ MONAD_HOME: home }), await mac.hasJob(), mac.job(), noteOrNot(home)];
   const [noted, saved] = [relayHereNote(path), hereIn(note)];
   const address = addressHere(noted, note);
-  if (!hasJob && address === undefined && noted.next === undefined) {
+  const lastAt = noted.next ?? noted.serverAt;
+  if (!hasJob && address === undefined && lastAt === undefined) {
     say("There is no relay on this Mac that monad made. Nothing was changed.");
     return 1;
   }
@@ -672,7 +679,7 @@ export async function uninstallHere(deps: RelayDeps, flags: RelayFlags): Promise
   if (!(await agreed(deps, flags.yes, "uninstall --here"))) {
     return 1;
   }
-  const ports = [...new Set([job?.port, portOf(address), portOf(noted.next)])].filter((port) => port !== undefined);
+  const ports = [...new Set([job?.port, portOf(address), portOf(lastAt)])].filter((port) => port !== undefined);
   const at = ports.length === 0 ? "its port" : `port ${ports.join(" and port ")}`;
   const removed = await terminal.toTheEnd(() => mac.remove(ports));
   if (!removed.ok) {

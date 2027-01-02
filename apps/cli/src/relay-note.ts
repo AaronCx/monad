@@ -407,10 +407,13 @@ export function goesBackTo({ address, server }: OldRelay): string {
 }
 
 /**
- * What phones are told of the relay on this Mac, by the file of its own (relay-here.json) or else by the note. None where that file only has what they
- * are to be told next: they were told nothing yet, or its address is that of a server by now.
+ * What phones are told of the relay on this Mac, by the file of its own (relay-here.json), or else by the note: that is of a relay of which they were
+ * told. None where they were told nothing yet, or where its address is that of a server by now.
  */
-export const addressHere = ({ relay, next }: RelayHere, note: Note): string | undefined => relay ?? (next === undefined ? addressOf(note, hereIn(note)) : undefined);
+export function addressHere({ relay, serverAt }: RelayHere, note: Note): string | undefined {
+  const noted = addressOf(note, hereIn(note));
+  return relay ?? (noted === serverAt ? undefined : noted);
+}
 
 /** Whether the relay at `address` is the one that runs on this Mac as a job of its own. */
 export const isOnThisMac = (home: string, address: string): boolean => readRelayHere(relayHerePath({ MONAD_HOME: home })) === address;

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { relayHerePath } from "@aaroncx/engine";
 import { ownPort } from "../../daemon/test/helpers.ts";
 import { installRelay, relayStatus, uninstallRelay } from "../src/relay-install.ts";
 import { writeNote } from "../src/relay-note.ts";
@@ -92,6 +93,46 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
     expect(text).not.toContain("is on another server");
     expect((await s.run(uninstallRelay, ["y"], { here: true })).code).toBe(0);
     expect({ calls: s.state.calls, told: s.told() }).toEqual({ calls: [s.byName], told: undefined });
+  });
+
+  test("is called by monadd also where only the note still knows it, and what ends it here ends that line", async () => {
+    const s = atHomeWithMac();
+    await s.here({ address: HOME });
+    writeNote(s.home, { saved: A, before: { here: true, address: byNumber(s) } });
+    s.state.calls = [A.address, byNumber(s)];
+    rmSync(relayHerePath({ MONAD_HOME: s.home }));
+    // He renews it, and goes away at the question for the port.
+    expect((await s.run(installRelay, [undefined], { here: true, port: s.port, yes: true })).code).toBe(1);
+    expect(s.told()).toEqual({ relay: byNumber(s), next: byNumber(s) });
+    expect((await s.run(relayStatus, [])).text).not.toContain("monadd does not call it");
+    const { code, text } = await s.run(uninstallRelay, ["y"], { here: true });
+    expect({ code, note: s.note(), calls: s.state.calls }).toEqual({ code: 0, note: A, calls: [A.address] });
+    expect(text).toContain(`monadd then calls only the relay at ${A.address}`);
+  });
+
+  test("leaves the note once a server took its address and an older one stays beside that, and is still one that the phones were told of", async () => {
+    const s = atHomeWithMac({ calls: [A.address] });
+    writeNote(s.home, { saved: A });
+    expect((await s.here({ address: NAME })).code).toBe(0);
+    expect((await toServer(s)).code).toBe(0);
+    expect({ note: s.note(), calls: s.state.calls }).toEqual({ note: { ...B(s), before: A }, calls: [s.byName, A.address] });
+    const { text } = await s.run(relayStatus, []);
+    inOrder(text, "On this Mac the relay runs as the job", "monadd does not call it, so your phones do not come through it.");
+    expect(text).not.toMatch(/are not told of port|When it is open|Open one port/);
+    const end = await s.run(uninstallRelay, ["y"], { here: true });
+    expect({ code: end.code, note: s.note(), told: s.told(), calls: s.state.calls }).toEqual({ code: 0, note: { ...B(s), before: A }, told: undefined, calls: [s.byName, A.address] });
+  });
+
+  test("is known beside a server at the same port, which monadd never takes for it", async () => {
+    // Told of by its number, and not told of yet: in both the name is the server's.
+    for (const isTold of [true, false]) {
+      name.leadsTo = HOME;
+      const s = atHomeWithMac();
+      await s.run(installRelay, [isTold ? "" : undefined], { here: true, port: s.port, yes: true, address: isTold ? HOME : NAME });
+      const before = s.told();
+      expect((await toServer(s)).code).toBe(0);
+      expect(s.told()).toEqual({ ...before, serverAt: s.byName });
+    }
   });
 
   test("is the present one too where somebody asks how a server stands", async () => {

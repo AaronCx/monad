@@ -20,6 +20,8 @@ export interface RelayHere {
    * own. monadd never takes the relay here for that one.
    */
   serverAt?: string;
+  /** Where that was the address of the relay here before: since when it is the server's, as an ISO time. */
+  serverSince?: string;
   /** When he said so of the port at `relay`, as an ISO time. What a phone did before then shows nothing of it. */
   openedAt?: string;
   /** A phone has come in by that port since, perhaps while the home had another address. */
@@ -31,13 +33,20 @@ export function relayHerePath(env: Record<string, string | undefined> = process.
 }
 
 const addressIn = (word: unknown): string | undefined => RelayAddressSchema.safeParse(word).data;
+const timeIn = (word: unknown): string | undefined => z.iso.datetime().safeParse(word).data;
 
 /** Empty where none is installed, where nobody can make anything of the file, or where another user can have written it: it says where monadd calls. */
 export function relayHereNote(path = relayHerePath()): RelayHere {
   try {
     const file = JSON.parse(readOwn(path));
-    const openedAt = z.iso.datetime().safeParse(file?.openedAt).data;
-    return { relay: addressIn(file?.relay), next: addressIn(file?.next), serverAt: addressIn(file?.serverAt), openedAt, isTried: file?.isTried === true || undefined };
+    return {
+      relay: addressIn(file?.relay),
+      next: addressIn(file?.next),
+      serverAt: addressIn(file?.serverAt),
+      serverSince: timeIn(file?.serverSince),
+      openedAt: timeIn(file?.openedAt),
+      isTried: file?.isTried === true || undefined,
+    };
   } catch {
     // Without it the relay is looked for as any other one, and the command that made it writes it anew.
     return {};

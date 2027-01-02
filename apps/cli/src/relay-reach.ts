@@ -114,8 +114,8 @@ export const ASKS_ROUTER = `monad asks your router which address your home has i
  * another number than it had, and no server was seen at that, only the router knows whether it is the home's. Where it does not say so there is a `doubt`.
  */
 export async function isThisHome({ terminal, home, mac }: RelayDeps, host: string, addresses: readonly string[]): Promise<{ no?: string; doubt?: string }> {
-  const { relay, next } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
-  const [note, told] = [readNote(home), relay ?? next];
+  const { relay, next, serverAt } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
+  const [note, told] = [readNote(home), relay ?? next ?? serverAt];
   const one = hereIn(note);
   const its = one ? { host: hostOf(one), at: one.at } : told === undefined ? undefined : { host: hostOf({ address: told }) };
   const isName = isIP(host) === 0;
@@ -372,25 +372,46 @@ function whyNoLine(relay: RelayStanding | undefined, { address, words }: Answeri
   }
 }
 
+/**
+ * Has monadd know that a server is at the address, where the relay on this Mac has the same port: monadd looks for a relay that does not answer on this
+ * computer too. Where that one had the address, this returns what gives it back. It stays in the note of the relays until somebody ends it.
+ */
+function notesServer(home: string, address: string): (() => void) | undefined {
+  const path = relayHerePath({ MONAD_HOME: home });
+  const here = relayHereNote(path);
+  const isTaken = here.relay === address;
+  const port = (each = ""): number | undefined => relayPlace(each)?.port;
+  if ([here.relay, here.next].some((each) => each !== undefined && port(each) === port(address))) {
+    const since = here.serverAt === address ? here.serverSince : undefined;
+    saveRelayHere({ ...(isTaken ? {} : here), serverAt: address, serverSince: isTaken ? new Date().toISOString() : since }, path);
+  }
+  return isTaken ? () => saveRelayHere(here, path) : undefined;
+}
+
 /** Has monadd call it, sees that it has its line there, and says what there is to say. 0 where all that can be seen from here is right. */
 export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<number> {
-  const path = relayHerePath({ MONAD_HOME: deps.home });
-  const here = relayHereNote(path);
-  if (relay.moving.isHere || here.relay !== relay.address) {
+  const givesBack = relay.moving.isHere ? relay.givesBack : notesServer(deps.home, relay.address);
+  if (givesBack === undefined) {
     return await callIt(deps, relay);
   }
-  // monadd and every command know by this file alone that what is at the address is on this Mac. The note of the relays keeps that one until somebody ends it.
-  const givesBack = (): void => saveRelayHere(here, path);
-  saveRelayHere({ next: here.relay }, path);
-  let code = 1;
-  try {
-    code = await callIt(deps, { ...relay, givesBack });
-  } finally {
-    if (code !== 0) {
+  let isNoted = false;
+  const keep = (): void => {
+    relay.keep();
+    isNoted = true;
+  };
+  const undo = (): void => {
+    if (!isNoted) {
       givesBack();
     }
+  };
+  // Ctrl-C, or a window that is closed while this waits for the line, ends monad by process.exit, and by that no `finally` comes.
+  process.once("exit", undo);
+  try {
+    return await callIt(deps, { ...relay, keep, givesBack });
+  } finally {
+    process.off("exit", undo);
+    undo();
   }
-  return code;
 }
 
 async function callIt(deps: RelayDeps, relay: Answering): Promise<number> {
