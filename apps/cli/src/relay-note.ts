@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
-import { type RelayHere, readRelayHere, relayHerePath, replaceOwnFile } from "@aaroncx/engine";
+import { type RelayHere, readRelayHere, relayHereNote, relayHerePath, replaceOwnFile } from "@aaroncx/engine";
 import { RelayAddressSchema, relayPlace } from "@aaroncx/protocol";
 import { addressesOf, placeText } from "./relay-ask.ts";
 import { isSshTarget, type Ssh } from "./ssh.ts";
@@ -413,6 +413,15 @@ export function goesBackTo({ address, server }: OldRelay): string {
 export function addressHere({ relay, serverAt }: RelayHere, note: Note): string | undefined {
   const noted = addressOf(note, hereIn(note));
   return relay ?? (noted === serverAt ? undefined : noted);
+}
+
+/**
+ * Since when an address is that of the relay that has it now, where it went from this Mac to a server or back. monadd notes by the address alone when a
+ * phone came through a relay, and a phone that came through the one shows nothing of the other.
+ */
+export function hasItSince(home: string, address: string): string {
+  const { relay, openedAt, serverAt, serverSince } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
+  return (address === relay ? openedAt : address === serverAt ? serverSince : undefined) ?? "";
 }
 
 /** Whether the relay at `address` is the one that runs on this Mac as a job of its own. */

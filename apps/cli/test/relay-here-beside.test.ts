@@ -95,6 +95,29 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
     expect({ calls: s.state.calls, told: s.told() }).toEqual({ calls: [s.byName], told: undefined });
   });
 
+  test("counts a phone that came through the server at the same address for the server, and so the other way round", async () => {
+    const s = atHomeWithMac({ calls: [A.address] });
+    writeNote(s.home, { saved: A });
+    expect((await toServer(s)).code).toBe(0);
+    s.came[s.byName] = new Date(Date.now() - 60_000).toISOString();
+    name.leadsTo = HOME;
+    const tries = "Every phone has heard of the new one. Whether they get to it monadd cannot see from here, so try that first";
+    const { code, text } = await s.here({ address: NAME });
+    expect({ code, calls: s.state.calls }).toEqual({ code: 0, calls: [s.byName, A.address] });
+    for (const said of [text, (await s.run(relayStatus, [])).text]) {
+      inOrder(said, "Pocket has heard of the new relay.\n", tries);
+    }
+    // Now one comes in by the port of this Mac, which shows that it is open.
+    s.came[s.byName] = new Date(Date.now() + 1_000).toISOString();
+    inOrder((await s.run(relayStatus, [])).text, "Pocket has heard of the new relay, and last came through it on", "Every phone has heard of the new one, so ");
+
+    await Bun.sleep(1_100);
+    name.leadsTo = SERVER;
+    const server = s.serverAt();
+    expect((await server.order()).code).toBe(0);
+    inOrder((await s.run(relayStatus, [])).text, "Pocket has heard of the new relay.\n");
+  });
+
   test("is called by monadd also where only the note still knows it, and what ends it here ends that line", async () => {
     const s = atHomeWithMac();
     await s.here({ address: HOME });

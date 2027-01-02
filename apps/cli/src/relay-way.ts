@@ -2,7 +2,7 @@ import { monadStateDir } from "@aaroncx/engine";
 import { type DeviceSummary, RELAY_PORT, type RelayPlace, type RelayStanding, relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import type { Beside, PairingControl, Refusal } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
-import { endsOldLine, goesBackTo, isOnThisMac, type OldRelay, oldRelay, stillToEnd } from "./relay-note.ts";
+import { endsOldLine, goesBackTo, hasItSince, isOnThisMac, type OldRelay, oldRelay, stillToEnd } from "./relay-note.ts";
 import { displayText, localTime } from "./render.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -123,7 +123,10 @@ export async function whoHeard({ relay, relayBefore }: WaysResponse, devices: re
   if (!relay || !relayBefore) {
     return [];
   }
-  const through = ({ relays }: DeviceSummary, address: string): string | undefined => relays?.find((one) => one.address === address)?.cameAt;
+  const through = ({ relays }: DeviceSummary, address: string): string | undefined => {
+    const at = relays?.find((one) => one.address === address)?.cameAt;
+    return at !== undefined && at >= hasItSince(home, address) ? at : undefined;
+  };
   const lines = devices.map((device) => {
     const [came, cameBefore] = [through(device, relay.address), through(device, relayBefore.address)];
     const name = displayText(device.name);

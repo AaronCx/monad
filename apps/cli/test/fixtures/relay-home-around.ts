@@ -83,11 +83,15 @@ function aMac() {
   return { mac, said, stops };
 }
 
-/** A person at home, with phones and with what monadd calls. `isSilent` says of an address that monadd gets no line there. */
+/**
+ * A person at home, with phones and with what monadd calls. `silent` says of an address that monadd gets no line there, and `came` when the phones last
+ * came through it.
+ */
 export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = false } = {}) {
   const [home, { mac, said, stops }] = [newHome("monad-relay-home-"), aMac()];
   const monadd = scriptedTwo(calls, { phones, isOlder });
   const silent = { is: (_address: string): boolean => false };
+  const came: Record<string, string | undefined> = {};
   /** What was noted of the relay on this Mac each time that monadd was told something. */
   const then: (string | undefined)[] = [];
   const shown = <T>(answer: T): T => {
@@ -96,6 +100,8 @@ export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = fa
       const one = ways?.[which];
       if (ways && one && silent.is(one.address)) {
         ways[which] = { ...one, state: "unreachable", error: "it takes no connection" };
+      } else if (ways && one && one.address === told()?.relay) {
+        ways[which] = { ...one, state: "here" } as RelayStanding;
       }
     }
     return answer;
@@ -108,6 +114,7 @@ export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = fa
       return shown(await monadd.control.setRelay(...words));
     },
     setHome: async () => shown(await monadd.control.ways()),
+    devices: async () => (await monadd.control.devices()).map((device) => ({ ...device, ...(device.relays && { relays: device.relays.map((relay) => ({ ...relay, cameAt: came[relay.address] })) }) })),
   } as PairingControl;
   const read = (path: string) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined);
   /** What is noted of the relay on this Mac for monadd. */
@@ -135,6 +142,7 @@ export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = fa
     said,
     stops,
     silent,
+    came,
     then,
     port,
     own,
