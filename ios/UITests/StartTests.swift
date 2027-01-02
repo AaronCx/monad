@@ -240,32 +240,34 @@ final class StartTests: XCTestCase {
         }
     }
 
-    /// Somebody writes to Claude Code, with the smallest letters that leave no room for its sentence above the keyboard. Which these are depends on the phone.
+    /// Somebody writes to Claude Code with the largest letters, and its longest sentence has no room above the button, also once the keyboard is gone. That
+    /// goes before anybody reads, or the room that it leaves could be what shows the rest.
     private func openWithoutRoom(_ more: [String]) {
-        for letters in ["L", "XL", "XXL", "XXXL"] {
-            app.launchArguments = ["-gallery", "183-who-claude", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibility\(letters)"] + more
-            app.launch()
-            XCTAssert(place.waitForExistence(timeout: 60), "the sheet did not come")
-            app.write(" Look at the tiles, too.", in: app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch)
-            XCTAssert(app.keyboards.firstMatch.exists)
-            if next.waitForExistence(timeout: 5) { return picture("no room with \(letters)") }
-        }
-        XCTFail("it has room with the largest letters, so nothing here shows what a scroll does")
+        app.launchArguments = ["-gallery", "184-who-usually", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] + more
+        app.launch()
+        XCTAssert(place.waitForExistence(timeout: 60), "the sheet did not come")
+        app.write(" Look at the tiles, too.", in: app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch)
+        XCTAssert(app.keyboards.firstMatch.exists)
+        app.scrollOn()
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "the keyboard stays")
+        XCTAssertFalse(start.waitForExistence(timeout: 5), "it has room for all of it, so nothing here shows what a scroll does")
+        XCTAssert(next.wait(for: \.isEnabled, toEqual: true, timeout: 15), "it would start unread")
+        picture("no room")
     }
 
     /// By a finger on the sentence, which goes down: the lines above the button begin at their end. Nothing opens by it.
     private func readByScrolling() {
         for _ in 0..<12 {
-            if !next.exists { break }
-            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width * 0.4, dy: place.frame.minY - app.frame.minY - 8))
+            guard next.exists, let lines = app.startLines else { break }
+            let from = lines.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.3))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 90)), withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         XCTAssert(start.wait(for: \.isEnabled, toEqual: true, timeout: 15) && !next.exists, "all of it was on screen")
         XCTAssertFalse(notNow.exists, "a page opened")
     }
 
-    /// The lines above the button scroll where they have no room. Whoever read the sentence there needs no page. At the tap the keyboard and what was said of an
-    /// earlier try go, so those lines get another room, and what was read counts all the same.
+    /// The lines above the button scroll where they have no room. Whoever read the sentence there needs no page. At the tap what was said of an earlier try
+    /// goes, so those lines get another room, and what was read counts all the same.
     func testScrollingTheLinesReadsThem() {
         for fails in [false, true] {
             openWithoutRoom(fails ? ["-failsFirst", "YES"] : [])
