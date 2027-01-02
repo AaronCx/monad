@@ -11,9 +11,6 @@ extension NewSessionModel {
         saw(.whole, of: page.id)
         try await eventually("it was read") { self.page?.canSign == true }
     }
-
-    /// All of the sentence above the button was on screen.
-    fileprivate func seeLine() { if let modelLine { saw(.whole, ofLine: modelLine) } }
 }
 
 /// Says of each start that this session has its message, and that something else of it is not as it was.
@@ -47,11 +44,12 @@ private actor Known: Transport {
 /// Who gets a new chat: what stands on the sheet or on a page of its own before the person confirms, and that this is what goes out.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct StartPageTests {
     private typealias Stage = FolderStage
+    private typealias Said = Entry.Said
     private typealias Provider = FakeMachine.Provider
     nonisolated private static let studio = Provider("studio", ["qwen"], address: "one", isHere: true)
     nonisolated private static let pc = Provider("pc", ["llama"], address: "two")
     nonisolated private static let anthropic = Provider("anthropic", ["claude-x"], hasKey: true)
-    private static let changed = "The settings on Studio changed. Read this once more."
+    nonisolated private static let changed = "The settings on Studio changed. Read this once more."
     private static let tooLate = "That did not count: it came too late. Start once more."
     private static let mayRun = "The session may have started all the same. Check the list of sessions."
     private static let earlier = "An earlier try may have started a session. Check the list of sessions."
@@ -84,26 +82,13 @@ private actor Known: Transport {
     @Test func aModelOnThisComputerSaysItOnTheSheet() async throws {
         let (stage, new) = try await open("native:studio/qwen")
         let ask = try #require(ask(stage, "native:studio/qwen"))
-        #expect(!new.needsPage && new.whoGetsIt == Exact.shown(ask) && ask.contains("gets this whole chat"))
-        #expect(await new.start() != nil && new.page == nil)
+        #expect(!new.needsPage && new.whoLine == Exact.shown(ask) && new.whoGetsIt == nil && ask.contains("gets this whole chat"))
+        #expect(await new.startInSight() != nil && new.page == nil)
         let start = try #require(try await stage.starts.first)
         #expect(start.shown?.provider?.ask == ask && start.shown?.provider?.mark.isEmpty == false && start.backend == "native:studio/qwen")
-        #expect(stage.read.reasons == ["Start a session in \u{201C}monad\u{201D} on Studio"])
+        // On the computer itself the name of its server says less than that of the model.
+        #expect(stage.read.reasons == ["Start a session in \u{201C}monad\u{201D} on Studio, with qwen"])
         await stage.app.end()
-    }
-
-    /// Where the computer does not say who gets a chat, the sheet has what it calls the entry. Its id is for no person.
-    @Test func whatNobodyIsNamedForHasItsName() async throws {
-        let (stage, new) = try await open("native:studio/qwen")
-        #expect(new.runsOn == nil)
-        new.model = new.models.first { $0.backend == "native:pc/llama" }
-        #expect(new.needsPage && new.runsOn == nil)
-        new.model = new.models.first { $0.backend == "claude-acp" }
-        #expect(!new.needsPage && new.whoGetsIt == nil && new.runsOn == "Claude")
-        await stage.app.end()
-        let (older, sheet) = try await open("native:pc/llama", capabilities: ["harness-v1", "options-v1"])
-        #expect(!sheet.needsPage && sheet.whoGetsIt == nil && sheet.runsOn == "llama")
-        await older.app.end()
     }
 
     @Test(arguments: [
@@ -111,7 +96,7 @@ private actor Known: Transport {
         ("native:pc/llama", "Start a session in \u{201C}monad\u{201D} on Studio, with pc, on another computer"),
     ]) func nothingIsSignedBeforeThePageWasRead(backend: String, reason: String) async throws {
         let (stage, new) = try await open(backend)
-        #expect(new.needsPage && new.whoGetsIt == nil && new.page == nil && new.canStart)
+        #expect(new.needsPage && new.whoLine == nil && new.whoGetsIt == nil && new.page == nil && new.canStart)
         // The button of the sheet leads there, and signs nothing.
         #expect(await new.start() == nil)
         let page = try #require(new.page)
@@ -147,11 +132,11 @@ private actor Known: Transport {
             new.next()
             try await new.readPage()
         }
-        let start = Task { await new.start() }
+        let start = Task { await new.startInSight() }
         try await eventually("it looks") { await stage.host.isLooking }
         let looks = await stage.asked("GET /machine")
         #expect(new.isBusy && !new.canStart && new.page?.isBusy == (hasPage ? true : nil))
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.next()
         new.notNow()
         await new.lookAgain()
@@ -287,7 +272,7 @@ private actor Known: Transport {
     @Test func whereTheComputerComparesNothingThePhoneDoes() async throws {
         let backend = "native:anthropic/claude-x"
         let (stage, new) = try await open(backend, [Provider("anthropic", ["claude-x"], address: "one", isHere: true)], capabilities: ["harness-v1", "options-v1", "providers-v1"])
-        #expect(new.needsPage && new.whoGetsIt == nil)
+        #expect(new.needsPage && new.whoLine == nil && new.whoGetsIt == nil)
         new.next()
         try await new.readPage()
         #expect(new.page?.sentence.hasPrefix("The server that is set up on Studio under the name anthropic") == true)
@@ -322,10 +307,10 @@ private actor Known: Transport {
     @Test func whatTheSheetSaidWasNotSoAnyMore() async throws {
         let (stage, new) = try await open("native:studio/qwen")
         await stage.host.set(providers: [Provider("studio", ["qwen"], address: "one", isHere: true, hasKey: true)])
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == Self.changed && new.page == nil && stage.read.reasons.count == 1)
         // It is paid now, so there is a page before the next one.
-        #expect(new.needsPage && new.whoGetsIt == nil)
+        #expect(new.needsPage && new.whoLine == nil && new.whoGetsIt == nil)
         new.next()
         try await new.readPage()
         #expect(await new.start() != nil)
@@ -338,7 +323,7 @@ private actor Known: Transport {
     @Test func whatChangedIsNotSaidOfAnotherModel() async throws {
         let (stage, new) = try await open("native:studio/qwen")
         await stage.host.set(providers: [Provider("studio", ["qwen"], address: "two", isHere: true), Self.pc])
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == Self.changed)
         // Nor does it say that this one is gone, so that is heard when it is.
         await stage.host.set(providers: [Self.pc])
@@ -356,7 +341,7 @@ private actor Known: Transport {
         await stage.line.after("POST sessions") { throw URLError(.networkConnectionLost) }
         new.next()
         if new.needsPage { try await new.readPage() }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem?.hasSuffix(Self.mayRun) == true && new.page == nil)
         new.text = "Look at the tests"
         new.next()
@@ -365,7 +350,7 @@ private actor Known: Transport {
             await host.set(providers: [Provider("studio", ["qwen"], address: "three", isHere: true), Provider("pc", ["llama"], address: "four")])
         }
         if isAfterTheTap { await stage.line.before("POST sessions", change) } else { await change() }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect((new.needsPage ? new.page?.note : new.problem) == "\(Self.changed)\n\(Self.earlier)")
         await stage.app.end()
     }
@@ -374,13 +359,13 @@ private actor Known: Transport {
     @Test func whatMayRunIsSaidWhereTheModelIsGoneToo() async throws {
         let (stage, new) = try await open("native:studio/qwen")
         await stage.line.after("POST sessions") { throw URLError(.networkConnectionLost) }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.text = "Look at the tests"
         await stage.line.before("POST sessions") { [host = stage.host] in
             await host.refuse("POST /sessions", 409, "agreement_needed")
             await host.set(providers: [Self.anthropic])
         }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == Self.earlier && new.modelNotice != nil && !new.canStart)
         await stage.app.end()
     }
@@ -404,8 +389,268 @@ private actor Known: Transport {
             await host.refuse("POST /sessions", 409, "agreement_needed")
             await host.set(providers: [Self.anthropic])
         }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.page == nil && new.problem == nil && new.modelNotice != nil && !new.canStart && stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    // MARK: Claude Code and Codex
+
+    nonisolated private static let saysNow = "Studio says now who gets this message. Read it before you start."
+    nonisolated private static let meanwhile = "Something changed meanwhile. Read it once more."
+
+    /// A sheet on Claude Code. Nothing of it was on screen yet.
+    private func claude(_ said: Said) async throws -> (stage: FolderStage, new: NewSessionModel) {
+        let stage = try await Stage()
+        try await say(said, on: stage)
+        let new = await stage.sheet()
+        #expect(new.harness == "claude-code" && new.canStart)
+        return (stage, new)
+    }
+    private func say(_ said: Said, on stage: FolderStage) async throws {
+        await stage.host.set(backends: [said.entry])
+        await stage.machine.refresh()
+    }
+
+    /// It stands above the button, and nobody has to open a page for it. Nothing of it goes to the computer.
+    @Test(arguments: Said.allCases) private func aStartWithClaudeSaysWhoGetsIt(said: Said) async throws {
+        let (stage, new) = try await claude(said)
+        #expect(new.whoLine == said.line && new.whoGetsIt == nil && !new.needsPage && new.changeNotice == nil)
+        #expect(await new.startInSight() != nil && new.page == nil)
+        #expect(stage.read.reasons == [said.reason])
+        let body = try #require(await bodies(stage).first), start = try #require(try await stage.starts.first)
+        #expect(start.shown?.provider == nil && !String(decoding: body, as: UTF8.self).contains("receiver"))
+        await stage.app.end()
+    }
+
+    /// For a frame or two nobody knows whether it has room. The button is pale then, and says neither "Next" nor anything else that is not so.
+    @Test(arguments: ["claude-acp", "native:studio/qwen"]) func anUnmeasuredLineStartsNothing(backend: String) async throws {
+        let (stage, new) = try await open(backend)
+        #expect(new.canStart && !new.isReady && !new.needsPage)
+        #expect(await new.start() == nil)
+        new.next()
+        // Of another line that says nothing.
+        new.saw(.whole, ofLine: "Somebody gets this message.")
+        #expect(!new.isReady && !new.needsPage)
+        #expect(await new.start() == nil)
+        #expect(new.page == nil && new.problem == nil && stage.read.reasons.isEmpty)
+        #expect(await stage.asked("POST /challenge") == 0)
+        new.seeLine()
+        #expect(new.isReady && !new.needsPage)
+        #expect(await new.start() != nil)
+        #expect(stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    /// With large letters not all of it has room, whoever gets the message. Then it is a page for every AI, and one tap there is one finger.
+    @Test(arguments: [(Said.anthropic.entry, Said.anthropic.line, "with Anthropic"), (Entry.codex(), "OpenAI gets this message and all that the session reads.", "with OpenAI")])
+    func whatHasNoRoomHasAPageForEachOfThem(entry: JSONValue, line: String, whom: String) async throws {
+        let stage = try await Stage()
+        await stage.host.set(backends: [entry])
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.saw(Reading(), ofLine: try #require(new.whoLine))
+        #expect(new.needsPage && new.isReady && new.changeNotice == nil)
+        #expect(await new.start() == nil)
+        let page = try #require(new.page)
+        #expect(page.title == "Opus" && page.paragraphs == [line] && page.note == nil && !page.canSign)
+        try await new.readPage()
+        await stage.host.refuse("POST /sessions", 401, "nonce_refused")
+        #expect(await new.start() == nil)
+        #expect(stage.read.reasons.count == 1 && new.page?.note?.isEmpty == false && new.page?.canSign == false)
+        try await new.readPage()
+        await stage.host.refuse("POST /sessions", 502, "start_failed")
+        #expect(await new.start() == nil)
+        // It was read there, so nothing of it is news on the sheet.
+        new.seeLine()
+        #expect(new.page == nil && new.changeNotice == nil && !new.needsPage && new.isReady)
+        #expect(stage.read.reasons == Array(repeating: "Start a session in \u{201C}monad\u{201D} on Studio, \(whom)", count: 2))
+        await stage.app.end()
+    }
+
+    /// The page is for one sentence, also where the other one is of the same company.
+    @Test(arguments: [(Said.nothing, Said.anthropic, saysNow), (.anthropic, .elsewhere, changed), (.anthropic, .nothing, meanwhile)])
+    private func thePageIsAboutTheSentenceOfNow(before: Said, after: Said, notice: String) async throws {
+        let (stage, new) = try await claude(before)
+        new.saw(Reading(), ofLine: before.line)
+        new.next()
+        try await new.readPage()
+        let id = try #require(new.page).id
+        await stage.host.set(backends: [after.entry])
+        #expect(await new.start() == nil)
+        let page = try #require(new.page)
+        #expect(page.id != id && page.note == notice && page.sentence == after.line && !page.canSign && !page.isBusy)
+        #expect(await stage.asked("POST /challenge") == 0)
+        try await new.readPage()
+        #expect(await new.start() != nil)
+        #expect(stage.read.reasons == [after.reason])
+        await stage.app.end()
+    }
+
+    /// Another answer comes after that, right before the finger. One that only got too old says nothing of anybody else.
+    @Test(arguments: [(Said.elsewhere, false), (.nothing, true)]) private func anAnswerRightBeforeTheFinger(after: Said, isAsked: Bool) async throws {
+        let (stage, new) = try await claude(.anthropic)
+        new.saw(Reading(), ofLine: Said.anthropic.line)
+        new.next()
+        try await new.readPage()
+        await stage.line.after("POST challenge") { [host = stage.host, machine = stage.machine] in
+            await host.set(backends: [after.entry])
+            await machine.refresh()
+        }
+        #expect(await (new.start() != nil) == isAsked)
+        #expect(stage.read.reasons == (isAsked ? [Said.anthropic.reason] : []))
+        #expect(isAsked ? new.page == nil : new.page?.note?.hasPrefix("Not confirmed") == true && new.page?.canSign == false)
+        await stage.app.end()
+    }
+
+    /// The fallback and the sentence that names Anthropic are one thing for a person. One takes the place of the other without a word.
+    @Test(arguments: [(Said.nothing, Said.anthropic), (.anthropic, .nothing)]) private func oneCompanyNeedsNoNotice(before: Said, after: Said) async throws {
+        let (stage, new) = try await claude(before)
+        new.seeLine()
+        #expect(new.isReady)
+        try await say(after, on: stage)
+        #expect(new.whoLine == after.line && new.changeNotice == nil && new.spokenChange == nil && !new.needsPage)
+        // It was not on screen yet.
+        #expect(!new.isReady)
+        #expect(await new.startInSight() != nil && new.page == nil)
+        #expect(stage.read.reasons == [after.reason])
+        await stage.app.end()
+    }
+
+    /// Whoever read one sentence does not start under another one without knowing it.
+    @Test(arguments: [
+        ([Said.nothing], Said.elsewhere, saysNow), ([.replaced], .anthropic, saysNow), ([.anthropic], .elsewhere, changed), ([.replaced], .nothing, meanwhile),
+        ([.anthropic], .replaced, meanwhile), ([.elsewhere], .nothing, meanwhile),
+        // The one that names Anthropic was read since, or before.
+        ([.nothing, .anthropic], .elsewhere, changed), ([.anthropic, .nothing], .elsewhere, changed),
+    ]) private func anotherReceiverIsReadOnThePage(before: [Said], after: Said, notice: String) async throws {
+        let (stage, new) = try await claude(before[0])
+        for said in before {
+            try await say(said, on: stage)
+            new.seeLine()
+            #expect(new.changeNotice == nil && new.isReady && !new.needsPage)
+        }
+        try await say(after, on: stage)
+        #expect(new.changeNotice == notice && new.spokenChange == "\(notice) \(after.line)" && new.needsPage && new.isReady)
+        // That it was on screen is not enough, or whoever looks away for a moment would not know of it.
+        new.seeLine()
+        #expect(new.changeNotice == notice && new.needsPage)
+        #expect(await new.start() == nil)
+        #expect(new.page?.sentence == after.line && new.page?.title == "Opus" && new.page?.canSign == false && new.spokenChange == nil)
+        try await new.readPage()
+        await stage.host.refuse("POST /sessions", 502, "start_failed")
+        #expect(await new.start() == nil)
+        // That tap was one under the new sentence.
+        new.seeLine()
+        #expect(new.page == nil && new.changeNotice == nil && !new.needsPage && new.isReady && stage.read.reasons == [after.reason])
+        #expect(await new.start() != nil)
+        await stage.app.end()
+    }
+
+    /// A tap on a row takes the sentence that stands there, also one on the row that is marked.
+    @Test func aTapOnAModelTakesItsSentence() async throws {
+        let (stage, new) = try await claude(.anthropic)
+        new.seeLine()
+        // The line of this one is the same, so nothing measures it anew.
+        new.model = new.models.first { $0.name == "Sonnet" }
+        #expect(new.isReady && !new.needsPage && new.changeNotice == nil)
+        try await say(.elsewhere, on: stage)
+        #expect(new.changeNotice == Self.changed && new.needsPage)
+        // It was not on screen yet, and is not read by this.
+        new.model = new.models.first { $0.name == "Sonnet" }
+        #expect(new.changeNotice == nil && new.spokenChange == nil && !new.needsPage && !new.isReady)
+        new.seeLine()
+        #expect(new.isReady && !new.needsPage)
+        try await say(.anthropic, on: stage)
+        new.seeLine()
+        #expect(new.changeNotice == Self.changed && new.needsPage)
+        new.model = new.models.first { $0.name == "Opus" }
+        #expect(new.changeNotice == nil && !new.needsPage && new.isReady)
+        #expect(await new.start() != nil)
+        #expect(stage.read.reasons == [Said.anthropic.reason])
+        await stage.app.end()
+    }
+
+    // MARK: A model of the computer itself of which it says both
+
+    private static let ollama = "Ollama on Studio gets this message and all that the session reads."
+    /// No computer sends both yet.
+    private static func both(isHere: Bool = true, _ sentence: String = ollama) -> JSONValue {
+        .object((Provider("ollama", ["qwen"], address: "one", isHere: isHere).entry("qwen", on: "Studio").object ?? [:]).merging(["receiver": ["ask": .string(sentence)]]) { $1 })
+    }
+
+    /// The one about the message stands above the button, and what the computer says of its server under the model. Whether there is a page, and what
+    /// the computer compares, goes by the server as ever.
+    @Test func aModelWithBothSaysEachOnce() async throws {
+        let stage = try await Stage()
+        await stage.host.set(backends: [Entry.claude(), Self.both()])
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.choose(harness: "monad")
+        let ask = try #require(ask(stage, "native:ollama/qwen"))
+        #expect(new.whoLine == Self.ollama && new.whoGetsIt == ask && !new.needsPage)
+        #expect(await new.startInSight() != nil && new.page == nil)
+        #expect(try await stage.starts.map(\.shown?.provider?.ask) == [ask])
+        #expect(stage.read.reasons == ["Start a session in \u{201C}monad\u{201D} on Studio, with qwen"])
+        await stage.app.end()
+    }
+
+    @Test(arguments: [(false, ["harness-v1", "options-v1", "providers-v1", "details-v1"], ", with ollama, on another computer"), (true, ["harness-v1", "options-v1", "providers-v1"], ", with qwen")])
+    func aPageHasBothOfThem(isHere: Bool, capabilities: [String], whom: String) async throws {
+        let stage = try await Stage()
+        await stage.host.set(harnessCapabilities: capabilities)
+        await stage.host.set(backends: [Self.both(isHere: isHere)])
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.model = new.models.first
+        let ask = try #require(ask(stage, "native:ollama/qwen"))
+        #expect(new.needsPage && new.isReady && new.whoLine == nil && new.whoGetsIt == nil && new.changeNotice == nil)
+        new.next()
+        #expect(new.page?.title == "qwen" && new.page?.paragraphs == [Self.ollama, ask])
+        try await new.readPage()
+        // The server is the same one, and only the sentence above it is another.
+        await stage.host.set(backends: [Self.both(isHere: isHere, "Somebody else gets this message.")])
+        #expect(await new.start() == nil)
+        #expect(new.page?.note == Self.changed && new.page?.paragraphs == ["Somebody else gets this message.", ask] && stage.read.reasons.isEmpty)
+        try await new.readPage()
+        #expect(await new.start() != nil)
+        #expect(stage.read.reasons == ["Start a session in \u{201C}monad\u{201D} on Studio\(whom)"])
+        await stage.app.end()
+    }
+
+    /// Right above the new sentence stands that it changed, so nothing else says the same once more.
+    @Test func whatChangedAfterTheTapIsSaidOnce() async throws {
+        let stage = try await Stage()
+        await stage.host.set(backends: [Entry.claude(), Self.both()])
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.choose(harness: "monad")
+        await stage.line.before("POST sessions") { [host = stage.host] in
+            await host.set(backends: [Entry.claude(), Self.both("Somebody else gets this message.")])
+            await host.refuse("POST /sessions", 409, "agreement_needed")
+        }
+        #expect(await new.startInSight() == nil)
+        #expect(new.changeNotice == Self.changed && new.problem == nil && new.spokenChange == "\(Self.changed) Somebody else gets this message." && new.needsPage)
+        #expect(stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    /// The same where a model says something too: what stands above the button is what is compared.
+    @Test func theComputerCountsBeforeAModel() async throws {
+        func list(_ sentence: String) -> [JSONValue] { [Entry.claude(), .object((Entry.opencode().object ?? [:]).merging(["receiver": ["ask": .string(sentence)]]) { $1 })] }
+        let stage = try await Stage()
+        await stage.host.set(backends: list("Example gets this message."))
+        await stage.machine.refresh()
+        let new = await stage.sheet()
+        new.choose(harness: "opencode")
+        new.model = new.models.first { $0.name == Self.sol }
+        new.seeLine()
+        #expect(new.whoLine == "Example gets this message." && new.isReady && !new.needsPage)
+        await stage.host.set(backends: list("Somebody else gets this message."))
+        await stage.machine.refresh()
+        #expect(new.changeNotice == Self.changed && new.needsPage)
+        new.next()
+        #expect(new.page?.paragraphs == ["Somebody else gets this message."] && new.page?.title == Self.sol)
         await stage.app.end()
     }
 
@@ -423,19 +668,19 @@ private actor Known: Transport {
         new.choose(harness: "opencode")
         new.model = new.models.first { $0.name == Self.sol }
         #expect(new.model != nil && new.canStart)
-        if isSeen { new.seeLine() }
+        if isSeen { new.seeLine() } else { new.saw(Reading(), ofLine: try #require(new.whoLine)) }
         return (stage, new)
     }
 
     /// It is the one of the tap that counts. The new one is read on the page, or taken by a tap on the row that has it.
     @Test(arguments: [(Entry.plan, Entry.byUse), ("Caf\u{E9} gets it.", "Cafe\u{301} gets it."), (nil, Entry.byUse), (Entry.plan, nil)] as [(String?, String?)])
     func theSentenceChangesWhileTheSheetIsOpen(before: String?, after: String?) async throws {
-        func line(_ sentence: String?) -> String { sentence.map(Exact.shown) ?? "Studio does not say who gets this chat." }
+        func line(_ sentence: String?) -> String { sentence.map(Exact.shown) ?? "Studio does not say who gets this message." }
         let (stage, new) = try await taken(before)
-        #expect(!new.needsPage && new.changeNotice == nil && new.modelLine == line(before) && new.runsOn == nil && new.whoGetsIt == nil)
+        #expect(!new.needsPage && new.changeNotice == nil && new.whoLine == line(before) && new.whoGetsIt == nil)
         await stage.host.set(backends: Self.list(after))
         await stage.machine.refresh()
-        #expect(new.changeNotice == Self.changed && new.modelLine == line(after) && new.problem == nil && new.modelNotice == nil && new.canStart)
+        #expect(new.changeNotice == Self.changed && new.whoLine == line(after) && new.problem == nil && new.modelNotice == nil && new.canStart)
         #expect(new.spokenChange == "\(Self.changed) \(line(after))")
         // That it was on screen is not enough, or whoever looks away for a moment would not know of it.
         new.seeLine()
@@ -447,12 +692,12 @@ private actor Known: Transport {
         await stage.host.set(backends: Self.list(before))
         await stage.machine.refresh()
         new.seeLine()
-        #expect(!new.needsPage && new.changeNotice == nil && new.modelLine == line(before))
+        #expect(!new.needsPage && new.changeNotice == nil && new.whoLine == line(before))
         await stage.host.set(backends: Self.list(after))
         await stage.machine.refresh()
         new.model = new.models.first { $0.name == Self.sol }
         new.seeLine()
-        #expect(!new.needsPage && new.changeNotice == nil && new.modelLine == line(after))
+        #expect(!new.needsPage && new.changeNotice == nil && new.whoLine == line(after))
         #expect(await stage.asked("POST /challenge") == 0)
         #expect(await new.start() != nil && new.page == nil)
         #expect(stage.read.reasons.count == 1)
@@ -479,7 +724,7 @@ private actor Known: Transport {
         await stage.host.refuse("POST /sessions", 502, "start_failed")
         #expect(await new.start() == nil)
         // That tap was one under the new sentence, so nothing is left to be read once more.
-        #expect(new.page == nil && new.changeNotice == nil && new.modelLine == Entry.byUse && stage.read.reasons.count == 1)
+        #expect(new.page == nil && new.changeNotice == nil && new.whoLine == Entry.byUse && stage.read.reasons.count == 1)
         await stage.app.end()
     }
 
@@ -493,7 +738,7 @@ private actor Known: Transport {
         }
         await stage.host.set(backends: backends)
         #expect(await new.start() == nil)
-        #expect(new.page == nil && !new.canStart && new.modelNotice != nil && new.model?.name == Self.sol && new.modelLine == nil && !new.isBusy)
+        #expect(new.page == nil && !new.canStart && new.modelNotice != nil && new.model?.name == Self.sol && new.whoLine == nil && !new.isBusy)
         #expect(await stage.asked("POST /challenge") == 0)
         await stage.app.end()
     }
@@ -544,14 +789,17 @@ private actor Known: Transport {
     /// Folded, or with large letters, there is not always room for all of it above the button.
     @Test func whatIsNotWholeOnScreenHasAPage() async throws {
         let (stage, new) = try await taken(isSeen: false)
-        #expect(new.needsPage && new.changeNotice == nil && new.canStart)
+        #expect(new.needsPage && new.changeNotice == nil && new.isReady)
         var half = Reading()
         half.saw(from: 50, to: 100, of: 100)
         new.saw(half, ofLine: Entry.plan)
         #expect(new.needsPage)
-        // Of the one that stood there before.
+        // Of the one that stood there before. Nobody knows then whether this one has room.
         new.saw(.whole, ofLine: Entry.byUse)
-        #expect(new.needsPage)
+        #expect(!new.needsPage && !new.isReady)
+        #expect(await new.start() == nil)
+        #expect(new.page == nil)
+        new.saw(half, ofLine: Entry.plan)
         #expect(await new.start() == nil)
         let page = try #require(new.page)
         #expect(page.note == nil && page.sentence == Entry.plan && !page.canSign)
@@ -574,7 +822,7 @@ private actor Known: Transport {
     /// Who gets the chat and who pays: whatever would be invisible in it is written out, above the button and on the page.
     @Test func nothingIsInvisibleInTheSentence() async throws {
         let (stage, new) = try await taken("Nobody\u{200B} gets this chat.", isSeen: false)
-        #expect(new.modelLine == #"Nobody\u{200B} gets this chat."#)
+        #expect(new.whoLine == #"Nobody\u{200B} gets this chat."#)
         new.next()
         #expect(new.page?.sentence == #"Nobody\u{200B} gets this chat."#)
         await stage.app.end()
@@ -589,7 +837,7 @@ private actor Known: Transport {
         let new = await stage.sheet()
         new.choose(harness: "opencode")
         new.model = new.models.first { $0.choice?.id.utf8.elementsEqual(id.utf8) == true }
-        #expect(new.modelLine == sentence && new.changeNotice == nil)
+        #expect(new.whoLine == sentence && new.changeNotice == nil)
         await stage.app.end()
     }
 
@@ -636,10 +884,10 @@ private actor Known: Transport {
         new.next()
         if new.needsPage { try await new.readPage() }
         await stage.host.refuse("POST /sessions", 401, "nonce_refused")
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(stage.read.reasons.count == 1 && (new.needsPage ? new.page?.note : new.problem) == Self.tooLate)
         if new.needsPage { try await new.readPage() }
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         // It is the same message still.
         let starts = try await stage.starts
         #expect(starts.count == 2 && starts[0] == starts[1] && stage.read.reasons.count == 2)
@@ -701,14 +949,14 @@ private actor Known: Transport {
     @Test func theSameBodyCanBeTooOld() async throws {
         let (stage, new) = try await open("native:studio/qwen")
         await stage.line.before("POST sessions", times: 2) { throw URLError(.networkConnectionLost) }
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         await stage.line.forget()
         await stage.host.set(providers: [Provider("studio", ["qwen"], address: "two", isHere: true)])
         await stage.machine.refresh()
         let first = try #require(ask(stage, "native:studio/qwen"))
-        #expect(await new.start() == nil)
-        #expect(new.problem == Self.changed && new.whoGetsIt == Exact.shown(first))
-        #expect(await new.start() != nil && new.problem == nil)
+        #expect(await new.startInSight() == nil)
+        #expect(new.problem == Self.changed && new.whoLine == Exact.shown(first))
+        #expect(await new.startInSight() != nil && new.problem == nil)
         let starts = try await stage.starts
         #expect(starts.count == 2 && starts[0].prompt.id != starts[1].prompt.id && starts[0].shown?.provider != starts[1].shown?.provider)
         #expect(try await stage.machine.client.sessions().sessions.count == 1)
@@ -729,7 +977,7 @@ private actor Known: Transport {
         await new.load()
         new.text = "Look at the build"
         await line.begin()
-        let (item, session) = (await new.start(), await line.session)
+        let (item, session) = (await new.startInSight(), await line.session)
         #expect(item?.summary.id == (isReadable ? session : nil))
         #expect(new.problem == (isReadable ? nil : "Studio got this message before and made a session for it. Nothing new was started. Check the list of sessions."))
         #expect(await line.starts == 1)
@@ -745,7 +993,7 @@ private actor Known: Transport {
     ] as [(Place, NewSession.Shown.Folder?)]) func theFolderAsTheSheetHadIt(place: Place, folder: NewSession.Shown.Folder?) async throws {
         let (stage, new) = try await open("claude-acp")
         new.choose(place)
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let body = try #require(await bodies(stage).first), start = try #require(try await stage.starts.first)
         // Claude Code has no provider, and a start that names one there is refused.
         #expect(start.shown == folder.map { NewSession.Shown(folder: $0) })
@@ -759,12 +1007,12 @@ private actor Known: Transport {
         let loglens = Place.folder(PickedFolder(ref: Stage.ref("github", "loglens"), repository: true))
         new.choose(loglens)
         await stage.host.set(areas: [(Stage.developer, [.init("github", [.init("loglens")])])])
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "That folder changed while the session was starting. Nothing was sent. Choose it again." && !new.canStart)
         new.tap(try #require(new.rows.first { $0.isChosen }))
         try await eventually("somebody looked") { new.canStart }
         #expect(new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll(true)])
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let starts = try await stage.starts
         #expect(starts.map(\.shown?.folder?.repository) == [true, false] && starts[0].prompt.id != starts[1].prompt.id)
         await stage.app.end()
@@ -815,7 +1063,7 @@ private actor Known: Transport {
             new.next()
             try await new.readPage()
         }
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let body = try #require(await bodies(stage).first)
         #expect(!String(decoding: body, as: UTF8.self).contains("shown"))
         await stage.app.end()

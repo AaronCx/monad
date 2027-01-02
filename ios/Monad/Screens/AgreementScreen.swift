@@ -22,6 +22,12 @@ struct AgreementScreen<Above: View>: View {
     var isEndFirst = false
     /// Stands in the place of the yes, where this phone cannot give one.
     var whyNoYes: String?
+    /// For a yes that has to bring photos to the computer first. `words`: which one is on its way, and nil before the first and after the last one. `widest`:
+    /// the longest of those words. The button has the room for it from the beginning, so that nothing moves once the page was read.
+    var progress: (words: String?, widest: String, stop: () -> Void)?
+    /// The same for a yes before which the computer is asked who gets the message, more than once if need be. Nothing stops that: it is over by itself. The name
+    /// of a computer can be long, so the button shows two lines of it at most, and the page keeps its room.
+    var asking: (words: String?, widest: String)?
     /// What of the page is on screen, each time that this changes.
     var saw: (Reading, AgreementPage.ID) -> Void
     var notNow: () -> Void
@@ -111,10 +117,23 @@ private struct OnePage<Above: View>: View {
             // The buttons have to stay on the screen, and a part of the text above them.
             .scrolls(above: max(60, height * 0.3), isEndFirst: screen.isEndFirst)
             ButtonPair {
-                Button(ModelWords.notNow, action: screen.notNow).buttonStyle(QuietButton(tint: isOff ? Look.quiet : Look.ink)).disabled(isOff)
+                no
                 if screen.whyNoYes == nil { yes }
             }
         }
+    }
+
+    /// While photos are on their way it ends that, in the same place.
+    private var no: some View {
+        let isStop = page.isBusy && screen.progress != nil, isOff = isStop ? screen.progress?.words == nil : isOff
+        return Button { if isStop { screen.progress?.stop() } else { screen.notNow() } } label: {
+            ZStack {
+                Text(verbatim: ModelWords.notNow).opacity(isStop ? 0 : 1)
+                if screen.progress != nil { Text("Stop").opacity(isStop ? 1 : 0) }
+            }
+        }
+        .buttonStyle(QuietButton(tint: isOff ? Look.quiet : Look.ink)).disabled(isOff)
+        .accessibilityLabel(isStop ? Text("Stop") : Text(verbatim: ModelWords.notNow))
     }
 
     private var yes: some View {
@@ -125,13 +144,23 @@ private struct OnePage<Above: View>: View {
             ZStack {
                 Group { if screen.isSigned { Label(screen.yes, systemImage: "touchid") } else { Text(verbatim: screen.yes) } }.opacity(isYes && !page.isBusy ? 1 : 0)
                 Label(ModelWords.readOn, systemImage: "arrow.down").opacity(isYes ? 0 : 1)
+                if let widest = screen.progress?.widest { Text(verbatim: widest).monospacedDigit().opacity(0) }
+                if let widest = screen.asking?.widest { Text(verbatim: widest).lineLimit(2).opacity(0) }
                 // The button is pale meanwhile.
-                if page.isBusy { ProgressView().tint(Look.ink) }
+                if page.isBusy {
+                    if let words = screen.progress?.words {
+                        Text(verbatim: words).monospacedDigit().foregroundStyle(Look.ink)
+                    } else if let words = screen.asking?.words {
+                        Text(verbatim: words).foregroundStyle(Look.ink).lineLimit(2)
+                    } else {
+                        ProgressView().tint(Look.ink)
+                    }
+                }
             }
         }
         .buttonStyle(MainButton(isQuiet: !isYes)).disabled(isOff || page.isRead && !(page.canSign && screen.canSayYes))
         .accessibilityLabel(Text(verbatim: isYes ? screen.yes : ModelWords.readOn))
-        .accessibilityValue(Text(verbatim: page.isBusy ? "In progress" : isYes ? whom : ""))
+        .accessibilityValue(Text(verbatim: page.isBusy ? screen.progress?.words ?? screen.asking?.words ?? "In progress" : isYes ? whom : ""))
         .id(isYes)
     }
 

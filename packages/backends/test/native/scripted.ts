@@ -6,7 +6,7 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { type Receiver, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { type BackendFactory, type NextAis, type Receiver, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import { type EventRecord, parseBackendId, type SessionMode } from "@aaroncx/protocol";
 import { MockLanguageModelV4 } from "ai/test";
 import {
@@ -127,6 +127,9 @@ export interface Setup {
   /** Reused to start a second daemon on the same log and directories. */
   store?: SessionStore;
   root?: string;
+  /** Who goes on at a limit in a chat of this manager, and what serves the sessions that are not on monad's own loop. */
+  next?: NextAis;
+  others?: BackendFactory;
 }
 
 /** The same session served by a new daemon over the same store and directories. */
@@ -176,7 +179,11 @@ export function daemon(scripts: Script[], setup: Setup = {}) {
     store,
     env,
     receiverOf,
-    createBackend: async (record, hooks) => {
+    ...(setup.next && { next: setup.next }),
+    createBackend: async (record, hooks, signal) => {
+      if (setup.others && parseBackendId(record.backend)?.kind !== "native") {
+        return await setup.others(record, hooks, signal);
+      }
       const backend = await factory(record, hooks);
       backends.push(backend);
       return backend;

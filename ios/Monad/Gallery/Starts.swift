@@ -14,7 +14,10 @@ enum Offered {
     static let haiku: JSONValue = ["id": "haiku", "name": "Haiku 5", "description": "Fastest for quick answers", "efforts": []]
 
     static func claude(_ state: String = "ready", models: [JSONValue]? = [opus, sonnet, haiku], hint: String? = nil) -> JSONValue {
-        entry("claude-acp", "Claude", ["id": "claude-code", "name": "Claude Code"], state, models, hint, modes: ["interactive", "fix"], reads: true)
+        entry(
+            "claude-acp", "Claude", ["id": "claude-code", "name": "Claude Code"], state, models, hint, modes: ["interactive", "fix"], reads: true, sees: true,
+            // Without a version it would be a program in the place of Claude Code.
+            version: state == "not_installed" ? nil : "2.1.341", company: "Anthropic")
     }
 
     static let sol: JSONValue = [
@@ -23,7 +26,7 @@ enum Offered {
     static let gpt: JSONValue = ["id": "gpt-5.5", "name": "5.5", "description": "Legacy coding model.", "efforts": ["low", "medium", "high", "xhigh"]]
 
     static func codex(_ state: String = "ready", models: [JSONValue]? = [sol, gpt], hint: String? = nil) -> JSONValue {
-        entry("codex-acp", "Codex", ["id": "codex", "name": "Codex"], state, models, hint, modes: ["interactive"], reads: false)
+        entry("codex-acp", "Codex", ["id": "codex", "name": "Codex"], state, models, hint, modes: ["interactive"], reads: false, sees: true, company: "OpenAI")
     }
     static let codexIsOff = codex(
         "not_signed_in", models: nil, hint: "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)")
@@ -65,11 +68,11 @@ enum Offered {
         "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins. OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode"
 
     static func opencode(_ state: String = "ready", models: [JSONValue]? = manyOfOpencode(), hint: String? = moreOfOpencode) -> JSONValue {
-        entry("opencode-acp", "opencode", ["id": "opencode", "name": "opencode"], state, models, hint, modes: ["interactive"], reads: true)
+        entry("opencode-acp", "opencode", ["id": "opencode", "name": "opencode"], state, models, hint, modes: ["interactive"], reads: true, sees: true)
     }
 
     static func qwen(_ state: String = "ready", hint: String? = nil) -> JSONValue {
-        entry("native:openai-compatible/qwen", "Qwen3.8 27B", monad, state, [["id": "qwen", "name": "Qwen3.8 27B"]], hint, modes: ["interactive", "fix"], reads: true)
+        entry("native:openai-compatible/qwen", "Qwen3.8 27B", monad, state, [["id": "qwen", "name": "Qwen3.8 27B"]], hint, modes: ["interactive", "fix"], reads: true, sees: false)
     }
 
     /// The server that has it was not started.
@@ -94,14 +97,16 @@ enum Offered {
 
     private static let monad: JSONValue = ["id": "monad", "name": "monad"]
 
-    /// `modes` and `reads`: nil where no session can name it.
+    /// `modes`, `reads` and `sees`: nil where no session can name it. `company`: who gets a message, where the computer says it of the entry.
     private static func entry(
-        _ id: String, _ name: String, _ harness: JSONValue, _ state: String, _ models: [JSONValue]?, _ hint: String?, modes: JSONValue? = nil, reads: Bool? = nil
+        _ id: String, _ name: String, _ harness: JSONValue, _ state: String, _ models: [JSONValue]?, _ hint: String?, modes: JSONValue? = nil, reads: Bool? = nil, sees: Bool? = nil,
+        version: String? = nil, company: String? = nil
     ) -> JSONValue {
         var fields: [String: JSONValue] = ["id": .string(id), "name": .string(name), "harness": harness, "state": .string(state)]
         fields["models"] = models.map(JSONValue.array)
-        (fields["modes"], fields["readsUnasked"]) = (modes, reads.map(JSONValue.bool))
-        fields["hint"] = hint.map(JSONValue.string)
+        (fields["modes"], fields["readsUnasked"], fields["seesPictures"]) = (modes, reads.map(JSONValue.bool), sees.map(JSONValue.bool))
+        (fields["hint"], fields["version"]) = (hint.map(JSONValue.string), version.map(JSONValue.string))
+        if state == "ready" { fields["receiver"] = company.map(FakeMachine.receiver(of:)) }
         return .object(fields)
     }
 }
@@ -209,7 +214,7 @@ enum StartStep: String, CaseIterable {
         case .cannotConfirm: new.keyNotice != nil && new.model != nil && !new.canStart
         case .unfolded: true
         case .providers: new.modelGroups.count == Offered.providers.count && new.model != nil
-        case .localModel: new.harness == "claude-local" && new.modelGroups.count == Offered.servers.count && new.whoGetsIt != nil && !new.needsPage && new.canStart
+        case .localModel: new.harness == "claude-local" && new.modelGroups.count == Offered.servers.count && new.whoLine != nil && !new.needsPage && new.canStart
         }
     }
 }

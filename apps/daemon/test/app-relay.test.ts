@@ -12,11 +12,12 @@ import { createRelay, type RelayOptions } from "../../cli/src/relay.ts";
 import { createDirectDoor, WAITING_MOST } from "../src/app/direct.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
 import { LAST_READ_MS } from "../src/app/http.ts";
+import { PAIRING_KEPT_MS } from "../src/app/pairing.ts";
 import { openRelayLine } from "../src/app/relay-line.ts";
 import { type PhoneResponse, TestPhone } from "./fixtures/proof-phone.ts";
 import { throughRelay } from "./fixtures/through-relay.ts";
 import { shownCertificate, type TlsClient, tlsClient } from "./fixtures/tls-client.ts";
-import { waitFor } from "./helpers.ts";
+import { clockAhead, waitFor } from "./helpers.ts";
 
 /**
  * A phone that comes over a relay (decision record 0023, "The relay"): monad's own relay, monadd's line to it, the door that
@@ -116,8 +117,8 @@ async function openPairing(door: AppDoor): Promise<{ id: string; link: ProofPair
 }
 
 /** Pairs a phone over the listener behind Tailscale. */
-async function pairedPhone(door: AppDoor, name = "Pocket"): Promise<TestPhone> {
-  const { id, link, port } = await openPairing(door);
+async function pairedPhone(door: AppDoor, name = "Pocket", opened = openPairing(door)): Promise<TestPhone> {
+  const { id, link, port } = await opened;
   const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${port}`, name, keyKind: "secure-enclave", login: LOGIN, host: HOST });
   await phone.pair(link);
   await phone.collect();
@@ -325,7 +326,8 @@ describe("what ends a phone's connections", () => {
   });
 
   test("a phone that is removed while its request still comes hears so, also where a pairing keeps the app listener open", async () => {
-    const { door, far, relay } = await paired();
+    // Without the minute that the line has behind the last phone: the answer alone holds it.
+    const { door, far, relay } = await paired({ door: { removedKeptMs: 0 } });
     const request = far.prepare("POST", "/app/v1/search", { body: { q: "zebra" } });
     const rest = Promise.withResolvers<void>();
     cleanups.push(() => rest.resolve());
@@ -339,6 +341,56 @@ describe("what ends a phone's connections", () => {
     rest.resolve();
     expect(said(await answer)).toEqual(refused(401, "device_revoked"));
     await waitFor(() => standing(door) === "nobody_paired" && relay.came.every(({ destroyed }) => destroyed), "the end of the line", 10_000);
+  });
+
+  /** One phone over the relay, which the computer removes while `expose --home` opens a door, before monadd looks at the line again. */
+  async function removedAtExpose(options: Partial<AppDoorOptions> = {}) {
+    const home = tempHome();
+    const relay = await openRelay(home.name);
+    home.save({ relay: relay.address });
+    let remove = (): void => {};
+    const log = (line: string): void => {
+      if (line.startsWith("monadd: the door for the home network")) {
+        remove();
+      }
+    };
+    const { door } = openDoor(home.dir, { ...options, log });
+    const far = (await pairedPhone(door)).overRelay(relay.port, home.name);
+    await waitFor(() => standing(door) === "connected", "the line");
+    const expose = async (): Promise<void> => {
+      remove = () => void door.revoke(far.deviceId as string, "computer");
+      await door.setHome(true);
+      await door.refresh();
+      expect(door.devices.activeCount()).toBe(0);
+    };
+    return { door, far, expose };
+  }
+
+  test("the last phone that the computer removes while the door for the home network opens, or cannot, has its minute over the relay", async () => {
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => other.close());
+    for (const homePort of [0, (other.address() as { port: number }).port]) {
+      const { door, far, expose } = await removedAtExpose({ homePort });
+      await expose();
+      expect({ opened: door.homePort !== undefined, line: standing(door) }).toEqual({ opened: homePort === 0, line: "connected" });
+      expect(said(await far.machine())).toEqual(refused(401, "device_revoked"));
+    }
+  });
+
+  test("and the answer to what it asked before goes out whole there, also without that minute", async () => {
+    const { door, far, expose } = await removedAtExpose({ removedKeptMs: 0 });
+    const request = far.prepare("POST", "/app/v1/search", { body: { q: "zebra" } });
+    const rest = Promise.withResolvers<void>();
+    cleanups.push(() => rest.resolve());
+    const answer = far.deliver(request, { hold: { at: request.headBytes, until: rest.promise } });
+    answer.catch(() => {});
+    await waitFor(() => door.connections.count(far.deviceId as string) === 1, "the request");
+    await expose();
+    expect(standing(door)).toBe("connected");
+    rest.resolve();
+    expect(said(await answer)).toEqual(refused(401, "device_revoked"));
+    await waitFor(() => standing(door) === "nobody_paired", "the end of the line", 10_000);
   });
 });
 
@@ -396,7 +448,9 @@ describe("a flood", () => {
 });
 
 describe("when the line stands", () => {
-  test("not unless the person named a relay, and only while a phone is paired", async () => {
+  test("not unless the person named a relay, and only while a phone is paired, and a minute longer for the last one that the computer removed", async () => {
+    const clock = clockAhead();
+    cleanups.push(clock.restore);
     const home = tempHome();
     const relay = await openRelay(home.name);
     const s = openDoor(home.dir);
@@ -405,15 +459,22 @@ describe("when the line stands", () => {
     s.door.revoke(first.deviceId as string, "computer");
     home.save({ relay: relay.address });
     await s.door.refresh();
+    // That minute is for the ways that were open. This one was not.
+    expect({ port: s.door.port !== undefined, came: relay.came.length }).toEqual({ port: true, came: 0 });
     const { id } = await openPairing(s.door);
     const nobody: WaysResponse = { home: false, ways: [], relay: { address: relay.address, name: home.name, state: "nobody_paired" } };
     expect({ ways: s.door.waysNow(), came: relay.came.length }).toEqual({ ways: nobody, came: 0 });
     s.door.pairings.cancel(id);
     const phone = await pairedPhone(s.door);
     await waitFor(() => standing(s.door) === "connected", "the line");
-    // The last phone goes while a pairing is open: the app listener stays for that, and the line does not.
+    // The last phone goes while a pairing is open: the app listener stays for that, and the line only for the minute of the phone.
     await openPairing(s.door);
     s.door.revoke(phone.deviceId as string, "computer");
+    clock.by(PAIRING_KEPT_MS - 10_000);
+    await s.door.refresh();
+    expect(standing(s.door)).toBe("connected");
+    expect(said(await phone.overRelay(relay.port, home.name).machine())).toEqual(refused(401, "device_revoked"));
+    clock.by(10_000);
     await s.door.refresh();
     expect(s.door.waysNow()).toEqual(nobody);
     expect(s.door.port).toBeDefined();
@@ -592,5 +653,52 @@ describe("what the computer hears when it names one", () => {
     const next = openDoor(dir);
     const { body } = await next.door.setRelay("127.0.0.1:1");
     expect(body).toEqual({ home: false, ways: [], relay: { address: "127.0.0.1:1", state: "unreachable", error: expect.stringContaining("is missing: put it back, or pair every phone again") } });
+  });
+
+  test("with a new file of keys the name is that of the next phone's, also in the minute in which the door still answers with the old ones", async () => {
+    const ends = [
+      async (door: AppDoor) => door.revoke((await pairedPhone(door)).deviceId as string, "computer"),
+      async (door: AppDoor) => door.pairings.cancel((await openPairing(door)).id),
+    ];
+    for (const end of ends) {
+      const { dir, name } = tempHome();
+      const path = appKeysPath({ MONAD_HOME: dir });
+      const { door } = openDoor(dir);
+      await end(door);
+      await door.refresh();
+      expect(door.port).toBeDefined();
+      rmSync(path);
+      const { relay: told } = (await door.setRelay("127.0.0.1:1")).body as WaysResponse;
+      const next = relayName(ensureAppKeys(path).signKey);
+      expect(next).not.toBe(name);
+      expect(told).toEqual({ address: "127.0.0.1:1", name: next, state: "nobody_paired" });
+      // A relay that runs with it lets the computer in once the next phone is paired.
+      await door.setRelay((await openRelay(next)).address);
+      await pairedPhone(door, "Next");
+      await waitFor(() => standing(door) === "connected", "the line");
+    }
+  });
+
+  test("so it is while the line of the last phone still stands, and that one hears of its removal all the same", async () => {
+    const { dir, door, far, relay } = await paired();
+    const path = appKeysPath({ MONAD_HOME: dir });
+    door.revoke(far.deviceId as string, "computer");
+    rmSync(path);
+    const { body } = await door.setRelay(relay.address);
+    expect(body).toMatchObject({ relay: { name: relayName(ensureAppKeys(path).signKey), state: "connected" } });
+    expect(said(await far.machine())).toEqual(refused(401, "device_revoked"));
+  });
+
+  test("a phone that is about to pair knows the keys of its code, so until then the name stays that of these", async () => {
+    const { dir, name } = tempHome();
+    const relay = await openRelay(name);
+    const { door } = openDoor(dir);
+    const opened = openPairing(door);
+    await opened;
+    rmSync(appKeysPath({ MONAD_HOME: dir }));
+    expect((await door.setRelay(relay.address)).body).toMatchObject({ relay: { name, state: "nobody_paired" } });
+    await pairedPhone(door, "Next", opened);
+    await waitFor(() => standing(door) === "connected", "the line");
+    expect(door.waysNow().relay?.name).toBe(name);
   });
 });

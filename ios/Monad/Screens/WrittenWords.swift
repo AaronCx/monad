@@ -1,0 +1,130 @@
+import MonadKit
+import MonadModels
+import SwiftUI
+import UIKit
+
+extension TakesPhotos {
+    /// As a tap on "Remove them" does it, with what tells it to those who do not see it.
+    func takeUnseenOut() {
+        removeUnseen()
+        announce(WrittenWords.removed)
+    }
+}
+
+/// In how many rows a field breaks a text, with an empty one at its end. Its height would not tell: a row with an emoji or with Hebrew is higher.
+private func rows(of text: String, width: CGFloat, font: UIFont) -> Int {
+    let words = NSTextStorage(string: text, attributes: [.font: font]), manager = NSLayoutManager()
+    let box = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+    box.lineFragmentPadding = 0
+    // Nothing else holds the text.
+    return withExtendedLifetime(words) {
+        manager.addTextContainer(box)
+        words.addLayoutManager(manager)
+        // All at once: where each row is asked for by itself, a long log takes half a minute.
+        manager.ensureLayout(for: box)
+        var rows = manager.extraLineFragmentTextContainer == nil ? 0 : 1
+        manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { _, _, _, _, _ in rows += 1 }
+        return rows
+    }
+}
+
+private struct CountsRows: ViewModifier {
+    var text: String
+    @Binding var count: Int?
+    @State private var width: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var type
+
+    private struct Asked: Equatable {
+        var text: String
+        var width: CGFloat
+        var type: DynamicTypeSize
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .task(id: Asked(text: text, width: width, type: type)) {
+                if text.isEmpty { return count = nil }
+                // Nobody who writes waits for it: it begins once they pause, and not on the main thread.
+                guard width > 0, (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
+                let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(type)))
+                let now = await Task.detached { [text, width] in rows(of: text, width: width, font: font) }.value
+                if !Task.isCancelled { count = now }
+            }
+    }
+}
+
+extension View {
+    /// Of a field with these words in the usual font. Nil until they were counted. The screen keeps the number and not the row that says it: that one is made
+    /// anew when it begins to scroll, would be lower without it, have room again, and so on without an end.
+    func countsRows(of text: String, _ count: Binding<Int?>) -> some View { modifier(CountsRows(text: text, count: count)) }
+}
+
+/// What is to be said of the words in the field: that some of their letters cannot be seen, and that the field is too low for all of them. Else nothing.
+struct WrittenRow: View {
+    var photos: any TakesPhotos
+    /// How many the words have. Nil until they were counted.
+    var rows: Int?
+    /// So many the field shows.
+    var most: Int
+    @Environment(\.largePhoto) private var large
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var hasUnseen: Bool { photos.unseenWords != nil }
+    private var howLong: String? { rows.flatMap { $0 > most ? WrittenWords.showsSome($0, most) : nil } }
+    var isEmpty: Bool { !hasUnseen && howLong == nil }
+
+    var body: some View {
+        if !isEmpty {
+            let isLarge = type.isAccessibilitySize
+            let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: Look.Gap.medium))
+            layout {
+                Button { large?.wrappedValue = .words } label: {
+                    HStack(spacing: Look.Gap.small) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if hasUnseen { Text(verbatim: WrittenWords.hasUnseen) }
+                            if let howLong { Text(verbatim: howLong).foregroundStyle(Look.quiet) }
+                        }
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        Image(systemName: "chevron.right").fontWeight(.bold).foregroundStyle(Look.quiet)
+                        if !isLarge { Spacer(minLength: 0) }
+                    }
+                    .foregroundStyle(Look.ink).frame(minHeight: 44).contentShape(.rect)
+                }
+                .accessibilityHint(Text(verbatim: WrittenWords.showsAll)).accessibilityIdentifier("written.shows")
+                if hasUnseen {
+                    Button { photos.takeUnseenOut() } label: {
+                        Text(verbatim: WrittenWords.remove).fontWeight(.semibold).foregroundStyle(Look.act).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                    }
+                    .accessibilityIdentifier("written.remove")
+                }
+            }
+            .font(.footnote).buttonStyle(ChoiceButton()).padding(.horizontal, Look.Gap.hair).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// All of the message, to be read before it goes, with what nobody can see written out. What is changed is changed in the field.
+struct WordsScreen: View {
+    var photos: any TakesPhotos
+
+    var body: some View {
+        let blocks = WrittenWords.blocks(of: photos.written), hasUnseen = photos.unseenWords != nil
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if hasUnseen {
+                    Text(verbatim: WrittenWords.hasUnseen).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink).fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, Look.Gap.large)
+                }
+                ForEach(blocks.indices, id: \.self) { index in
+                    Text(verbatim: blocks[index]).foregroundStyle(Look.ink).withoutHyphens().frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .textSelection(.enabled)
+            }
+            .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).frame(maxWidth: .infinity)
+        }
+        .background { Look.page.ignoresSafeArea() }
+        .bottomBar(isShown: hasUnseen) { Button { photos.takeUnseenOut() } label: { Text(verbatim: WrittenWords.remove) }.buttonStyle(QuietButton()) }
+        .navigationTitle(Text(verbatim: WrittenWords.title)).navigationBarTitleDisplayMode(.inline).closeButton()
+    }
+}

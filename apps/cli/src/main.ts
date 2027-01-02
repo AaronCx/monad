@@ -9,10 +9,10 @@ import {
   ModelIdSchema,
   modelInId,
   parseBackendId,
-  REPLAY_COUNT_META_KEY,
   type SessionMode,
   type SessionRecord,
 } from "@aaroncx/protocol";
+import { cmdBack } from "./back.ts";
 import { writeRunBanner } from "./banner.ts";
 import { cmdChecks } from "./checks.ts";
 import { connectAcp, describeSessionStartError, InteractiveSession } from "./client.ts";
@@ -34,10 +34,11 @@ import { cmdGc } from "./gc.ts";
 import { cmdHarness } from "./harness.ts";
 import { hasJob, loadedJob, startsByItself } from "./launchd.ts";
 import { cmdMixed } from "./mixed.ts";
+import { cmdNext } from "./next.ts";
 import { cmdPermissions } from "./permissions.ts";
 import { cmdProject } from "./project.ts";
 import { cmdRelay } from "./relay.ts";
-import { exitPrinted, Renderer } from "./render.ts";
+import { exitPrinted, Renderer, replayOf } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
 import { processTerminal } from "./terminal.ts";
 
@@ -110,6 +111,12 @@ function usage(): string {
     "                                   (asks which ones, and for a typed word)",
     "  permissions forbid skip|auto     take that back, in every session at once",
     "  permissions ask <id>             one session asks again",
+    "  next                             which AI goes on with a chat where another one has",
+    "                                   reached its limit, and how each of them stands",
+    "  next set <id> ...                make that list, the first one first (shows who",
+    "                                   gets your chats then, and asks for a typed word)",
+    "  next off                         nobody goes on: a chat stops at a limit",
+    "  back <id>                        the AI that a chat began with has it again",
     "  mixed                           route explicit text and view mixed transcripts",
     "                                   see monad mixed --help",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
@@ -195,8 +202,8 @@ function parseRunFlags(argv: string[]): RunFlags {
 async function cmdRun(argv: string[]): Promise<void> {
   const flags = parseRunFlags(argv);
   const handle = await ensureDaemon();
-  const renderer = new Renderer({ thoughts: flags.thoughts, divider: false });
-  const interactive = new InteractiveSession(renderer, process.cwd(), flags.backend);
+  const renderer = new Renderer({ thoughts: flags.thoughts, divider: false, backend: flags.backend });
+  const interactive = new InteractiveSession(renderer, process.cwd());
   const session = await connectAcp(handle, renderer, interactive);
   let created: { sessionId: string; _meta?: Record<string, unknown> | null };
   try {
@@ -288,7 +295,7 @@ async function cmdAttach(argv: string[]): Promise<void> {
   }
 
   const renderer = new Renderer({ thoughts: flags.thoughts, divider: true, backend: record.backend });
-  const interactive = new InteractiveSession(renderer, record.cwd, record.backend);
+  const interactive = new InteractiveSession(renderer, record.cwd);
   const session = await connectAcp(handle, renderer, interactive);
   if (session.init.agentCapabilities?.loadSession !== true) {
     fail("daemon does not advertise loadSession; cannot attach");
@@ -298,9 +305,7 @@ async function cmdAttach(argv: string[]): Promise<void> {
     cwd: record.cwd,
     mcpServers: [],
   });
-  const rawCount = loaded?._meta?.[REPLAY_COUNT_META_KEY];
-  const replayCount = typeof rawCount === "number" && rawCount >= 0 ? rawCount : 0;
-  renderer.beginLive(replayCount);
+  renderer.beginLive(...replayOf(loaded));
   interactive.bind(session, record.id);
   if (flags.prompt !== undefined) {
     // One prompt then exit, matching monad run -p. Without this the flag
@@ -443,7 +448,7 @@ if (command === "--version" || command === "-v") {
 }
 
 /** These have a help of their own. */
-const OWN_HELP = ["harness", "model", "permissions", "mixed"];
+const OWN_HELP = ["harness", "model", "permissions", "next", "back", "mixed"];
 if (command !== undefined && !OWN_HELP.includes(command) && ["--help", "-h"].includes(rest.find((arg) => arg.startsWith("-")) ?? "")) {
   console.log(usage());
   process.exit(0);
@@ -490,6 +495,12 @@ try {
       break;
     case "permissions":
       process.exit(await cmdPermissions(rest, resolveSession));
+      break;
+    case "next":
+      process.exit(await cmdNext(rest));
+      break;
+    case "back":
+      process.exit(await cmdBack(rest, resolveSession));
       break;
     case "mixed":
       if (await cmdMixed(rest) === 130) process.exitCode = 130;

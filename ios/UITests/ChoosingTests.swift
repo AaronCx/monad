@@ -90,6 +90,13 @@ final class ChoosingTests: XCTestCase {
         XCTAssert(app.buttons["who.skip"].firstMatch.isSelected && !app.buttons["who.ask"].firstMatch.isSelected, "the row is not marked")
         XCTAssert(place.isHittable, "it does not stand above the button")
         XCTAssertFalse(app.buttons["start.who"].firstMatch.exists, "it still says that it asks")
+        // With the largest letters who gets the message may have no room above the button. Then it is read on a page first.
+        let next = app.buttons["Next"].firstMatch
+        if !more.isEmpty, next.wait(for: \.isEnabled, toEqual: true, timeout: 5) {
+            next.tap()
+            XCTAssert(notNow.waitForExistence(timeout: 15), "the page did not come")
+        }
+        readToTheEnd("Start")
         start.tap()
         XCTAssert(element("asking.who").waitForExistence(timeout: 60), "the session did not open, or does not say it")
         XCTAssertEqual(element("asking.who").label, "Nothing asks")

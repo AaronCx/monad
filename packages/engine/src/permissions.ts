@@ -167,6 +167,7 @@ const AGAIN: Record<PermissionsReason, string> = {
   model: "This model has no automatic mode in Claude Code. This session asks again.",
   address: "Claude Code may talk to another address than Anthropic's own now. This session asks again.",
   harness: "Claude Code did not decide by itself in the way that monad counts on. This session asks again.",
+  handover: "Another AI goes on here. This session asks again.",
 };
 /** The ends that somebody brings about while something may run. */
 const MEANWHILE: PermissionsReason[] = ["person", "computer", "mode"];

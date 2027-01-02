@@ -71,9 +71,11 @@ private func options(
         #expect(info.backends?.map(\.id) == ["claude-acp", "native:openai-compatible/qwen"])
         #expect(info.backends?.map(\.harness?.id) == ["claude-code", "monad"] && info.backends?.map(\.harness?.name) == ["Claude Code", "monad"])
         #expect(info.backends?.map(\.version) == ["2.1.341", nil] && info.backends?.allSatisfy { $0.state == .ready && $0.hint == nil } == true)
+        #expect(info.backends?.map(\.receiver?.name) == ["Anthropic", nil])
 
         // Whatever a test puts there comes as it is, also what no version of the app knows.
         let examples = try #require(JSONDecoder().decode(JSONValue.self, from: fixture("machine-examples"))["examples"]?.array)
+        await studio.set(takesPhotos: true)
         for backends in examples.compactMap({ $0["answer"]?["backends"]?.array }) + [[["id": "codex-acp", "name": "Codex", "state": "updating", "since": 7]]] {
             await studio.set(backends: backends)
             // What this phone may choose is said of each, and these examples have nothing of that.
@@ -94,7 +96,17 @@ private func options(
         let info = try await client.machine()
         #expect(!info.supportsHarnesses && !info.supportsSessionOptions)
         #expect(info.backends?.map(\.id) == ["claude-acp", "native:openai-compatible/qwen", gemma] && info.backends?.last?.state == .unreachable)
-        #expect(info.backends?.allSatisfy { $0.harness == nil && $0.hint == nil && $0.version == nil && $0.models?.isEmpty == false } == true)
+        #expect(info.backends?.allSatisfy { $0.harness == nil && $0.hint == nil && $0.version == nil && $0.receiver == nil && $0.models?.isEmpty == false } == true)
+    }
+
+    /// Who gets a message, in the words of monadd.
+    @Test func whoGetsAMessageAsMonaddSaysIt() throws {
+        struct Examples: Decodable { struct One: Decodable { var answer: MachineInfo }; var examples: [One] }
+        let said = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples.flatMap { $0.answer.backends ?? [] }.compactMap(\.receiver)
+        let own = try [FakeMachine.receiver(of: "Anthropic"), FakeMachine.receiver(of: "OpenAI"), FakeMachine.receiver(elsewhereOn: "Build box")].map {
+            try JSONDecoder().decode(MachineInfo.Receiver.self, from: JSONEncoder().encode($0))
+        }
+        #expect(Set(said) == Set(own))
     }
 
     /// No phone waits for a look at a harness. It gets what was seen last, and what the look found meanwhile is in the answer after that.

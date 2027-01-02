@@ -70,6 +70,9 @@ the place of a newer one, do what is true for you here:
   older `monadd` refuses the whole file and runs none of [monad's own models](#the-native-loop), also not those of an Ollama that need no entry.
 - Send the messages that wait with a picture or a text file, or take them back. An older `monadd` sends them without it, and one that is only a picture as an empty message.
 - A chat with a [local model in Claude Code](#the-models-it-can-use) can be read there and closed, and not continued. In the newer monad it goes on.
+- Where [another AI has a chat since a limit](#another-ai-goes-on-at-a-limit), wait until the limit of the first one is over. Then run `monad back <session>`
+  and send a message there, so that the first one hears what was done. While the limit holds still, that message goes to the next AI again or fails.
+  An older `monadd` can do neither.
 - Switch a relay off with `monad device unexpose --relay`. With one in the settings an older `monadd` lets no phone in, whichever way it comes, and no command of the older monad
   mends that. If you find out only then, start the newer monad once more and run it there, or take the `relay` entry out of `~/.monad/app.json`.
 - A phone that was paired without Tailscale is shut out for as long as the older monad runs, unless that computer has Tailscale and the phone is paired anew. With the newer one it gets in as before.
@@ -151,7 +154,8 @@ Or start one from your [paired phone](#pairing-a-phone), away from the computer:
 you can pick for a new session. The session then works on the computer, in one of your projects, in a copy of it, or in a folder of its own.
 
 `monad harness` says at any time how Codex stands and what to do next. Without `--backend` a session runs with Claude Code as before.
-A session stays with the program that it began with. For another one, start a new session.
+A session stays with the program that it began with. For another one, start a new session. Only at a limit of your plan
+[another AI can go on](#another-ai-goes-on-at-a-limit) in the same one, if you have a list for that.
 
 **What a yes means.** Codex asks before every command, also one that only reads, and before every change of a file. Nothing happens
 before your yes, and each yes is for that one thing. On the terminal and on the phone you see the command and its folder, or the change line by
@@ -210,6 +214,7 @@ begins, and after your first one the lists have only what your plan has. The wor
 whoever runs the model. With a key you pay for each request, so set a spending limit in your account there: monad counts no money. Or start a session from your
 [paired phone](#pairing-a-phone): its list shows up to 60 models of each company, with who gets the chat and how it is paid. Any other model you start here.
 You can change the model of a session later, but only to one of the same company, because another one would get all that was said. For that start a new session.
+At some limits of your plan the next one of [your list](#another-ai-goes-on-at-a-limit) can go on, if you have made one. "When nobody goes on" there says at which.
 
 **What a yes means.** opencode asks before every command, also one that only reads, and before every change of a file. Nothing happens before your yes, and
 each yes is for that one thing.
@@ -351,6 +356,46 @@ Keep the state directory local and private. Leave the lock files in place and av
 linking them into a project. A missing, unreadable or changed lock, older turns and turns
 started without a lock leave only the process ID: monad recovers the session when no
 process has it, and shows it as busy while one does.
+
+### Another AI goes on at a limit
+
+When the AI of a chat reaches the limit of its plan, another one can go on in the same chat with the message that failed. Nobody
+does until you make a list, the first one first:
+
+```sh
+monad next set codex native:ollama/qwen3:8b
+```
+
+`monad next` shows the list, how each one stands and who else can be on it. After `monad next off` nobody takes over any more.
+
+**A chat that another AI has by then stays with it,** also where you take only that one off the list: each further message goes to it, and
+is paid by use where that is so, until you run `monad back`.
+
+- **You agree once, at the computer.** `monad next set` shows who gets your chats and what that costs, and you type AGREE in a
+  terminal. Another order or a shorter list needs no word. No phone and no request to monadd can put anybody on the list. One that
+  has another address than you agreed to, or costs money now and did not, is passed over until you agree again. Whether Claude, Codex,
+  and xAI in opencode use a plan or an API key monad cannot see: with a key you pay by use.
+- **Who can be on it.** Claude, Codex, a model of opencode's, a model of monad's own loop, and Claude Code on a model of your own. Each
+  program can be there once for each provider, so two models of one Ollama in monad's own loop cannot both be on it. Two programs can
+  share one limit: Codex and opencode signed in with ChatGPT use the same plan, so the second is of no use when the first has reached its limit.
+- **Which chats.** Yours at the top of a registered folder, in a copy of one, and without a folder, older ones too. Left out are chats
+  that you started in a folder below it, such as `app/web`, folders that are not registered or were only picked on a phone, reviews,
+  fixes, pull requests and mixed sessions.
+- **What it gets.** Your messages, the answers, and what the tools read and wrote, files included, but not the private thinking of the
+  first, and no picture or text file that you sent with an earlier message. Keys that monad knows are taken out of that, and any other
+  password goes along. The message that failed goes out as you wrote it, with every key in it. Very long chats are shortened, and a
+  small model of your own can be passed over for one.
+- **It asks before it acts,** also where nothing asked before.
+- **`monad back <session>` brings the first one back,** before its limit is over too. With your next message it gets what it
+  missed: your messages, the answers, and what the tools read and wrote. So its company gets that too, also what you wrote to a model
+  of your own. monad never does that by itself.
+- **When nobody goes on.** While paid extra usage is on in your Claude account and not used up, Claude reports no limit, and you pay.
+  The same goes for Codex while you have credits beside your ChatGPT plan. With an API key nobody goes on for either of them. For
+  opencode another AI goes on only where opencode names the limit of a ChatGPT plan, or a wait of more than five minutes: a used-up
+  plan there, such as one of GitHub Copilot or xAI, can just stop the chat. And where nobody on the list can go on, the chat says why,
+  and you send the message again later.
+
+[Decision record 0026](docs/decisions/0026-the-next-ai-at-a-limit.md) has the rules.
 
 ## How it works
 
@@ -598,7 +643,8 @@ None of these four can prove who it is. monad tells them from other programs by 
 takes its port while it is not running, gets the next message of a chat that is on it. Before you choose one of its models it is only asked for its lists.
 
 A server that is off, asleep on another computer, or too busy to answer ends the turn after a few seconds with a sentence that says so. The
-message stays in the chat, and no other model gets it by itself.
+message stays in the chat, and no other model gets it by itself, unless this one was to take it over [at a limit](#another-ai-goes-on-at-a-limit): then
+the next one of your list does.
 
 **Claude Code on your own model.** A model with tools that holds at least 49,152 tokens is also in the list as "Local model": Claude Code does the work there, with your model in the place of Claude, and your plan is not used.
 monad asks an Ollama or LM Studio for 65,536 tokens there, or for the model's `contextWindow` in `providers.json`, and never for more than the model holds.
@@ -621,7 +667,7 @@ next message on, and the next model gets the whole chat: your messages, the answ
   waits until you agree to that.
 - **A message is not lost** when its provider cannot be used as it is set up: it waits until you choose another model.
 - **A program of a company keeps to its own models.** A chat on Claude Code stays on Claude Code, with every model that it
-  offers. No Claude or ChatGPT subscription is ever used in monad's own loop.
+  offers, unless [another AI goes on at a limit](#another-ai-goes-on-at-a-limit). No Claude or ChatGPT subscription is ever used in monad's own loop.
 - **It can cost more than it looks.** A paid model reads the whole chat again with every message, and often several times for one.
 
 The change is made on a paired iPhone, [below the message field](ios/README.md#the-model-of-a-session) of a conversation. There is
@@ -647,11 +693,12 @@ container; monadd refuses to start with that variable set. Decision record 0011 
 
 The [Swift app](ios/README.md) targets iPhone and iPhone Duo on iOS 27.1 or later. This source
 tree brings the ordinary coding screens and opt-in mixed text sessions into one development app.
-It connects to paired computers over HTTPS inside your Tailscale network.
+It connects to paired computers over HTTPS: inside your Tailscale network, straight to them [at home](ios/README.md#at-home-and-on-the-go), or through
+[a relay of your own](ios/README.md#through-a-relay-of-your-own).
 
 | Where to start | What this source tree supports |
 |---|---|
-| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer, the program that does the work, its model and [the folder](ios/README.md#the-folder-of-a-session), or **No folder**. Under **Permissions**, choose [who says yes](ios/README.md#who-says-yes) before **Start**: every new session asks you unless you change that. Change the model later, in the conversation. Send or queue messages and stop the current turn. |
+| **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer, the program that does the work, its model and [the folder](ios/README.md#the-folder-of-a-session), or **No folder**. Under **Permissions**, choose [who says yes](ios/README.md#who-says-yes) before **Start**: every new session asks you unless you change that. Change the model later, in the conversation. Send or queue messages, also with [photos](ios/README.md#photos-in-a-message) and [text files](ios/README.md#text-files-in-a-message), and stop the current turn. |
 | **Questions** | Read every permission question that waits on a paired computer, and allow it once or deny it, with a reason if you like. Every answer is signed on the phone for the exact text it showed. The first answer counts, at the computer or on a phone, and the others are told whose it was. In a test the app's code answered questions of a real `monadd` with a stand-in for the agent; no iPhone has yet. |
 | **Mixed sessions** | Choose a paired computer and tap **Start mixed session**. Check the destination and role, then enter an instruction for each turn. Review the outgoing text, approve a handoff, follow replies and reported token counts, or stop a specific turn. |
 
@@ -673,7 +720,7 @@ whose model Claude Code no longer offers waits until you choose another one. Whe
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too.
 
-A message can have up to five pictures and text files, once the app sends them, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures, and so does a local model that sees in Claude Code.
+A message from the phone can have up to five pictures and text files, and the computer keeps them [for a while](docs/decisions/0024-pictures-in-a-message.md). Claude Code, Codex, opencode and the models of monad's own that see get the pictures, and so does a local model that sees in Claude Code.
 Every model gets a text file: a log, code, a table, or the text of a PDF. The words and the files of a message can have 256 KB together.
 
 That is more than many a local model holds. monad then does not send the message, and says what helps.
@@ -730,11 +777,11 @@ To withdraw the app listener from the tailnet, run `monad device unexpose`. It e
 
 **At home without Tailscale.** `monad device expose --home` opens another way for your phones: TLS 1.3 on port 7333,
 with the key that the phone has from the pairing's code, so nobody in the network can read along or take the computer's place. It needs no
-account. `monad device pair` then shows a code with this computer's addresses at home in it, for a phone in the same network, and phones that are paired
+account. `monad device pair` then shows a code with this computer's addresses at home in it, for the camera of a phone in the same network, and phones that are paired
 already need no new pairing. It is off until you run that, `monad device list` says how it stands, and `monad device unexpose --home`
-closes it. The app takes this way by itself where it finds the computer, and Tailscale everywhere else. What it says of that, and how
-it chooses, is in [the app's README](ios/README.md#at-home-and-on-the-go). It does not read such a code yet: with Tailscale on too, the link below the code
-works in it as before. No iPhone has used any of this yet. Know this before you open it:
+closes it. The app takes this way by itself where it finds the computer, and Tailscale or a relay (below) everywhere else. What it says of that, and how
+it chooses, is in [the app's README](ios/README.md#at-home-and-on-the-go). With Tailscale on too a link stands below the code. That one can be
+pasted, and the phone can be anywhere then. No iPhone has used any of this yet. Know this before you open it:
 
 - It is open in every private network that the computer joins, also in a cafe. Others there can see that something answers, and can
   know the computer again by it. Whoever is not paired gets nothing else.
@@ -746,7 +793,10 @@ works in it as before. No iPhone has used any of this yet. Know this before you 
 
 **From anywhere without Tailscale: a relay of your own.** Your computer and your phone can both call out, and neither can be called. So both call
 a third place: `monad relay`, a small program that joins the two. It needs no account, and nobody runs one for you. It cannot read, change or answer anything that
-passes. Whoever runs it can see that a computer and a phone talk, when, how much, and both network addresses. The app does not use it yet.
+passes. Whoever runs it can see that a computer and a phone talk, when, how much, and both network addresses. The app takes this way by itself where
+it does not find the computer at home and Tailscale does not answer. It hears of the relay the next time that it reaches the computer, so open it once after
+`expose --relay`, before you switch Tailscale off. How it chooses, and what it says of that, is in [the app's README](ios/README.md#through-a-relay-of-your-own). No
+iPhone has used it yet.
 
 On a small server, after `bun run --cwd apps/cli build:linux-x64` here (or `build:linux-arm64`):
 

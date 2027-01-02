@@ -104,11 +104,12 @@ private struct CloseButton: ViewModifier {
 private struct ComesBack: ViewModifier {
     @Binding var isShown: Bool
     var isOpen: Bool
+    var isLate: Bool
     @Environment(\.phoneCovered) private var isCovered
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: isOpen, initial: true) { isShown = isOpen }
+            .onChange(of: isOpen, initial: true) { isShown = isOpen && !isLate }
             .task(id: isOpen && !isShown && !isCovered) {
                 // The other display is on its way, and nothing can be shown until it is there. An alert with a field brings the keyboard, and that
                 // would be above the cover.
@@ -127,8 +128,11 @@ extension View {
     func closeButton(isOff: Bool = false) -> some View { modifier(CloseButton(isOff: isOff)) }
 
     /// For what only its own buttons end, as an alert with a field. iOS takes it away when the phone is folded shut, as if somebody had tapped
-    /// "Cancel". Until it is over it comes back, with what was typed.
-    func comesBack(_ isShown: Binding<Bool>, while isOpen: Bool) -> some View { modifier(ComesBack(isShown: isShown, isOpen: isOpen)) }
+    /// "Cancel". Until it is over it comes back, with what was typed. `isLate`: it waits before the first time too. Nobody tapped for it, and what was over
+    /// the screen until now can still be on its way out.
+    func comesBack(_ isShown: Binding<Bool>, while isOpen: Bool, isLate: Bool = false) -> some View {
+        modifier(ComesBack(isShown: isShown, isOpen: isOpen, isLate: isLate))
+    }
 }
 
 /// The paint. It is behind no text, no code and no question. Scripts/marble.swift makes it.

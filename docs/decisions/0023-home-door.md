@@ -56,7 +56,8 @@ A stream has a sign of life every 15 seconds.
 
 ### When it is open
 
-`"home": true` in `app.json` switches it on. It is open only while the app listener is (a phone is paired, or pairs), and shut with it. Switching it off cuts what came through it at once,
+`"home": true` in `app.json` switches it on. It is open only while the app listener is (a phone is paired, or pairs), and shut with it. Behind the last phone that the computer removed both stay for one more minute
+(record 0014, "The door"): a phone that is paired only here would otherwise never hear that it was removed. In that minute `monad device list` says that the door is open, because it is, and one that was shut does not open. Switching it off cuts what came through it at once,
 and leaves the connections over Tailscale alone. A port that is taken is logged once and tried again every 30 seconds, and the rest goes on.
 An `app.json` that cannot be read now changes nothing here and is read again as often: without the machine's id in it nobody gets in anyway.
 
@@ -122,7 +123,7 @@ On Bun 1.3.14, macOS:
 - `apps/daemon/test/direct-door.test.ts`: the listener by itself, with a server behind it that counts. The certificate, the addresses as a table, strangers of seven kinds and none of them behind the door, TLS 1.2, silence, long heads, a
   flood, a database that cannot answer, 32 MiB both ways, a slow reader, an answer behind which the server closes, many connections with one id, each end, quiet connections, a door that closes, and the times that hold where nobody names others.
 - `apps/daemon/test/app-home.test.ts`: both ways into one app door with the test phone. A request, a yes, the streams and the failures counted once over both; the filters; every route and none of the master's; when the door is open and where it
-  listens; what a phone is told when the network changes; what a port that is taken leaves behind; and what a revocation and switching off cut.
+  listens; what a phone is told when the network changes; what a port that is taken leaves behind; what a revocation and switching off cut; and the minute behind the last phone, in which nothing opens that was shut.
 - `apps/daemon/test/app-door.test.ts` switches it at a real monadd, and `apps/cli/test/device-home.test.ts` runs the commands against one.
 - **On Windows an agent kept the port.** Bun marks a listener there as something that programs inherit (1.3.14, measured on 2026-12-30 for `node:net`, `node:tls`, `node:http` and `Bun.serve`). An agent
   that had started while the door was open held port 7333 when it was switched off: who connected then heard nothing, and to open it again failed with a port in use, until that agent ended.
@@ -133,7 +134,7 @@ On Bun 1.3.14, macOS:
 ## The relay
 
 Date: 2026-12-30
-Status: accepted. The computer's side is built. The app does not use it yet.
+Status: accepted. Both sides are built. No iPhone has used it yet.
 
 ### Question
 
@@ -206,7 +207,8 @@ monadd keeps one line to the relay (`apps/daemon/src/app/relay-line.ts`) while t
   request to the same process waited for 13 seconds, a relay that cut each connection took every port that the system had for that, and one that sent empty lines without end stopped the process for as long as it went on.
 - **One that left while something still waited for it is cut here at once.** Bun 1.3.14 says that it ended and sends no more to it, but it never says that the connection is over, and its time limit does not come any more
   (measured on macOS and Linux). Without the cut each large answer that a phone broke off took one of the 64 places until monadd started again, more than 50 of 70 on each of the two. The relay joins its connections in the same way.
-- An `app.json` that cannot be read leaves the line as it is. When the last phone goes, it ends behind that phone's last answer.
+- An `app.json` that cannot be read leaves the line as it is. When the last phone removes itself, it ends behind that phone's last answer. When the computer removed it, it ends a minute later, as the door does, so that a phone that is
+  away hears it too. A pairing that is open by then keeps the app listener and not the line.
 
 **Switching it on.** `"relay": "<host>:<port>"` in `app.json`, absent by default. The host is a name, an IPv4 address or an IPv6 address in brackets, and the port has to be named. `PUT /v1/app/ways` on the master listener takes
 `{"relay":"relay.example.net:7334"}` or `{"relay":null}`, one way at a time, and waits up to five seconds for the first try, so that its answer can say how it went. `relay` in the answer has the address, the computer's
@@ -266,13 +268,13 @@ That a computer and a phone talk, when, how much, and the network addresses of b
 - `packages/engine/test/sockets.test.ts`: how two connections become one, and who goes when too many are there.
 - `apps/cli/test/compiled-binary.test.ts` runs the compiled program as a relay. `packages/protocol/test/relay.test.ts` has the name and what is signed.
 - Every test listens on loopback, on a port that the system gives, and calls nobody else. None on 7334.
-- Tried by hand: the compiled program in a Linux container, with no network but loopback, no rights, no environment and nothing that it could write to. Not tried: a server in the internet, a router, a phone on mobile data, and
-  the app.
+- Tried by hand: the compiled program in a Linux container, with no network but loopback, no rights, no environment and nothing that it could write to. Not tried: a server in the internet, a router, and a phone on
+  mobile data. The app came in through monad's own relay to a real monadd in a simulator, all on one Mac (`make realtest`).
 
 ## Pairing at home
 
 Date: 2026-12-30
-Status: accepted. The computer's side is built. The app does not read the new code yet.
+Status: accepted. The computer's side is built, and the app reads the new code. No iPhone has tried it.
 
 ### Question
 
@@ -302,7 +304,7 @@ which is the phone itself. Only a Debug build takes others, for test mode. monad
 - **An app that knows only v2 loses nothing** where the door is shut, and where it is open it takes the link. It says of the new code that it is not one of monad's, so the terminal says beside each such code that it needs a newer app, and what to do without.
 - **Only a camera may take a v3 link.** The app refuses a pasted one, and one that another app opens. A code on the computer's screen is in front of the person. A text can come from anybody, and with this one a stranger would only have to be in
   the same network, where v2 needs a place in the tailnet. So `monad device pair` never prints it as text.
-- **The same pairing can have two texts now.** The app remembers a code that ended (record 0014, "Pairing"), and has to go by the pairing's id in it, not by the text.
+- **The same pairing can have two texts now.** The app remembers a code that ended (record 0014, "Pairing"), and goes by the pairing's id in it, not by the text.
 - **monadd says so when no phone could come:** 503 `home_unavailable` with the reason, a port that is taken or a computer that is in no private network now. That pairing is over at once, so the next try is not told that one is open.
 - **With more than three addresses** the one goes first with which the computer calls others. It asks its own system for the way to an address that is nobody's (192.0.2.1), and nothing is sent. That can be a VPN's, or none, so those of 172.16.0.0/12 go last:
   most of them are of networks that only programs of the computer are in, such as Docker's and WSL's. This is a guess, so what the code has no room for is in the answer (`leftOut`), and the terminal names it and says what to do.
@@ -336,6 +338,16 @@ On Tailscale's way `tailscale serve` says which account a request comes from, an
 
 Who wants the login for such a phone pairs it anew with the link of Tailscale's way.
 
+#### What the app does with it
+
+The app greets all addresses at home at once, and Tailscale a second later where the code has a name there, or at once when nobody at home is left who could say yes. A greeting says nothing of the pairing. At home the first one who shows the key of the code is asked, and the connection that takes the question compares the key once more, so nobody else there gets a byte of it. Through Tailscale the system checks the name and its certificate, as with the link to copy, and what goes there is sealed to the key of the code. In no private network nobody at home is greeted, and nobody is ever asked through a relay.
+
+The screen names whoever answered: at home the address, and what the code calls the computer stands below it as a name that was not checked, because only Tailscale's certificate shows that a name is true. Until somebody has answered it names every place that the code leads to.
+
+The code on the screen and the link to copy are one pairing by its id. Where they differ in more than the addresses at home, one of the two was changed and the code is over, unless this phone had confirmed it already. An unsigned 401, 403 or 429 from whoever showed the key says that the computer does not take the code any more, and ends it.
+
+Once it is paired the phone keeps where it found the computer, and takes no list of `ways` that leaves none, because it could never hear a better one.
+
 #### Attacks
 
 | Who | What he gets | Where it is tried |
@@ -346,10 +358,10 @@ Who wants the login for such a phone pairs it anew with the link of Tailscale's 
 | changes only the addresses in the code | The same: the phone comes to him and says nothing. With a public address it is no link | the same, `pairing-examples.json` |
 | puts his keys into the code too | The phone talks to him, and he can pair a phone of his own with the computer meanwhile. The keys are in the digits, so those on the phone do not fit at the computer, and the four that the person types from the computer do not fit on the phone | the same |
 | passes everything on | Lengths and times. Neither the secret nor whose pairing it is | the same |
-| puts a server of his in the internet into `u` | The app refuses the code | for the app, `testModeLinks` in `pairing-examples.json` |
+| puts a server of his in the internet into `u` | The app refuses the code | for the app, `aReleaseTakesNoneOfTheTestLinks` in `PairingExamplesTests.swift` and `aReleaseSaysThatACodeLeadsAway` in `PairingFlowTests.swift`, with the `testModeLinks` of `pairing-examples.json` |
 | changes `u` otherwise, or signs Tailscale's address for a code without it, or the other way round | `pairing_invalid`, unsigned. The body does not open, so it counts for no wrong secret, and the pairing goes on for the right phone | the same |
 | sends the code to a phone with an app that knows only v2 | That app takes it for no code of monad's. There is no request of v2 that would fit, because what is signed has another address | the same |
-| sends a v3 link in a message | The app does not take it from a text | for the app |
+| sends a v3 link in a message | The app does not take it from a text | for the app, `aCodeOfTheScreenIsNotTakenFromAText` in `PairingFlowTests.swift` and `testTheCodeOfTheScreenIsNotPasted` in `DemoTests.swift` |
 | was paired and is removed | `device_revoked`, signed, and nothing more. The code that he came with is worth nothing, and for a new one he needs the person at the computer | the same |
 | comes over the relay with a code that he saw | Nothing, also behind the request of a phone that the relay's door knows | `app-relay.test.ts` |
 
@@ -380,4 +392,5 @@ some 10 ms on macOS. In a Linux container without a network it says 0.0.0.0, and
 - `apps/daemon/test/app-pairing-examples.test.ts` plays `pairing-examples.json` against a real monadd that has no address. `packages/protocol/test/app-proof.test.ts` has its links and texts.
 - `apps/cli/test/device-pair.test.ts`: what the terminal shows for each code, in windows too narrow and too low, what it says where there is none, and of addresses that are not in it. `device-expose.test.ts` and `device-relay.test.ts` have what the other commands say next.
 - `apps/daemon/test/direct-door.test.ts`: which addresses are in the code, in which order.
+- The app: `PairingExamplesTests`, `PairingTransportTests`, `PairingLineAtHomeTests`, `PairingFlowTests`, `PairingModelTests` and `WaysModelTests` in `ios/MonadKit/Tests`, and three tests of the screens in `ios/UITests/DemoTests.swift`.
 - Every test stays on 127.0.0.1. Not tried: an iPhone, a real network at home, a firewall, a computer in more than three networks, and Windows but by CI.

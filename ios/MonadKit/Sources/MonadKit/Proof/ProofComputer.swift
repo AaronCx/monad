@@ -19,12 +19,13 @@ struct ProofComputer: Sendable, KeptFromLogs {
     var signKey: String { Base64URL.encode(signing.publicKey.x963Representation) }
     var agreeKey: String { Base64URL.encode(agreeing.publicKey.x963Representation) }
 
-    /// Nil when these make no link, or one that would not be read.
-    func link(address: String, pairingId: String, secret: String, machineId: String) -> String? {
+    /// Nil when these make no link, or one that would not be read. With `homes` it is the one that only a camera may take.
+    func link(address: String, pairingId: String, secret: String, machineId: String, homes: [HomeAddress] = []) -> String? {
         let keys = [signing.publicKey.compressedRepresentation, agreeing.publicKey.compressedRepresentation]
         let values = [address, pairingId, secret, machineId] + keys.map(Base64URL.encode)
-        let text = ProofLink.prefix + zip(ProofLink.names, values).map(+).joined(separator: "&")
-        return ProofLink(text) == nil ? nil : text
+        let fields = zip(ProofLink.names, values).map(+).joined(separator: "&")
+        let text = homes.first.map { ProofLink.homePrefix + fields + "&h=" + homes.map(\.host).joined(separator: ",") + ":\($0.port)" } ?? ProofLink.prefix + fields
+        return ProofLink(text)?.homes == homes ? text : nil
     }
 
     /// For a request whose proof fits, which covers `oneOffKey`. Nil when that is no key.

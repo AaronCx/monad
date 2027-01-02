@@ -5,6 +5,9 @@ import Testing
 
 @testable import MonadModels
 
+/// The testing library has one of its own.
+typealias Attachment = MonadKit.Attachment
+
 func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets(), folder: URL? = nil, phoneName: String = "Duo") -> AppEnvironment {
     var environment = AppEnvironment(
         secrets: secrets, folder: folder, transport: { FakeLine(behind: FakeNetwork(machines)) }, newKey: { SoftwareKey() },
@@ -38,6 +41,17 @@ final class Patience: Sendable {
 
 extension FakeSecrets {
     func has(_ name: String) -> Bool { ((try? read(name)) ?? nil) != nil }
+}
+
+extension NewSessionModel {
+    /// All of the line above the button was on screen.
+    func seeLine() { if let whoLine { saw(.whole, ofLine: whoLine) } }
+
+    /// A tap of a person who had that on screen. Before it was measured nothing starts.
+    func startInSight() async -> SessionItem? {
+        seeLine()
+        return await start()
+    }
 }
 
 /// A person who can cancel Face ID.

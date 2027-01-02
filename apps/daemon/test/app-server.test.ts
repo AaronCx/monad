@@ -13,7 +13,7 @@ import { createAppMixedRoutes } from "../src/app/mixed.ts";
 import { PAIRING_KEPT_MS, PAIRING_LIFE_MS } from "../src/app/pairing.ts";
 import { APP_ROUTES, type AppRoute } from "../src/app/routes.ts";
 import { Connection, type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
-import { waitFor } from "./helpers.ts";
+import { clockAhead, waitFor } from "./helpers.ts";
 
 /**
  * The app listener in this process, on a real socket: what exists on it, its filters, its limits, its streams and when
@@ -189,7 +189,7 @@ function raw(port: number, bytes: string | Uint8Array, waitMs = 20_000): Promise
 }
 
 describe("what exists on the app listener", () => {
-  test("exactly twenty-eight routes behind the pairing's first request, each with the authentication it declares", () => {
+  test("exactly thirty-one routes behind the pairing's first request, each with the authentication it declares", () => {
     expect(APP_ROUTES.map(({ method, path, auth }) => `${method} ${path} ${auth}`)).toEqual([
       "POST /app/v1/pair/token pairing",
       "POST /app/v1/challenge device",
@@ -217,6 +217,9 @@ describe("what exists on the app listener", () => {
       "POST /app/v1/sessions/:id/provider device+signature",
       "POST /app/v1/sessions/:id/cancel device",
       "POST /app/v1/sessions/:id/close device",
+      "GET /app/v1/next device",
+      "PUT /app/v1/next device",
+      "POST /app/v1/sessions/:id/back device",
       "GET /app/v1/permissions device",
       "POST /app/v1/sessions/:id/permissions/:key device+signature-on-question",
     ]);
@@ -744,12 +747,9 @@ describe("a route that declares a device signature", () => {
 });
 
 describe("when the listener runs", () => {
-  test("only while a pairing is live, a minute longer for its end, and while a device is paired", async () => {
-    // The clock of this process, so the phone's too, some time ahead.
-    let ahead = 0;
-    const realNow = Date.now;
-    const clock = spyOn(Date, "now").mockImplementation(() => realNow() + ahead);
-    cleanups.push(() => clock.mockRestore());
+  test("only while a pairing is live, a minute longer for its end, while a device is paired, and a minute longer when the computer removed it", async () => {
+    const clock = clockAhead();
+    cleanups.push(clock.restore);
     const s = setup();
     const { door } = s;
     await door.start();
@@ -760,7 +760,7 @@ describe("when the listener runs", () => {
     door.pairings.cancel(cancelled.id);
     await door.refresh();
     expect(door.port).toBe(cancelled.port);
-    ahead += PAIRING_KEPT_MS;
+    clock.by(PAIRING_KEPT_MS);
     await door.refresh();
     expect(door.port).toBeUndefined();
 
@@ -769,24 +769,39 @@ describe("when the listener runs", () => {
     const late = phoneFor(port, "Late");
     await late.pair(link);
     await late.collect();
-    ahead += PAIRING_LIFE_MS;
+    clock.by(PAIRING_LIFE_MS);
     expect(said(await late.collect())).toEqual(refused(410, "pairing_expired"));
     expect(said(await late.pair(link))).toEqual(refused(410, "pairing_expired"));
     expect(door.pairings.status(id)?.state).toBe("expired");
     await door.refresh();
     expect(door.port).toBe(port);
-    ahead += PAIRING_KEPT_MS;
+    clock.by(PAIRING_KEPT_MS);
     await door.refresh();
     expect(door.port).toBeUndefined();
 
-    const phone = await pairedPhone(s);
-    ahead += PAIRING_LIFE_MS + PAIRING_KEPT_MS;
+    // One that was not there when the computer removed it hears it near the end of that minute too.
+    const removed = await pairedPhone(s);
+    const open = door.port;
+    clock.by(PAIRING_LIFE_MS + PAIRING_KEPT_MS);
     await door.refresh();
-    expect(door.port).toBeGreaterThan(0);
+    expect(door.port).toBe(open);
+    door.revoke(removed.deviceId as string, "computer");
+    for (const wait of [0, PAIRING_KEPT_MS - 10_000]) {
+      clock.by(wait);
+      await door.refresh();
+      expect(door.port).toBe(open);
+      expect(said(await removed.machine())).toEqual(refused(401, "device_revoked"));
+    }
+    clock.by(10_000);
+    await door.refresh();
+    expect(door.port).toBeUndefined();
+
+    // And one that removed itself knows it.
+    const phone = await pairedPhone(s);
     expect((await phone.removeSelf()).status).toBe(200);
     await waitFor(() => door.port === undefined, "the listener to close after the last device left");
     await expect(phone.machine()).rejects.toThrow();
-    expect(s.ports.map((open) => open !== undefined)).toEqual([true, false, true, false, true, false]);
+    expect(s.ports.map((port) => port !== undefined)).toEqual([true, false, true, false, true, false, true, false]);
     expect(s.lines.join("\n")).toContain("the app listener closed");
   });
 

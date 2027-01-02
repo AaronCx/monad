@@ -131,6 +131,8 @@ export interface ClaudeBackendOptions {
   isChat?: (sessionId: string) => boolean;
   /** Where monad keeps commandEnv, in a folder of its own. Without it the commands of a Claude that decides by itself get what monad sets for Claude Code alone. */
   commandEnvFile?: string;
+  /** Whether another AI goes on where Claude reaches the limit of its plan, asked at each start. Without it none does. */
+  endsAtLimit?: () => boolean;
   /** What is otherwise in this start than in one with Claude (claude-local.ts). Throws where none may begin. */
   change?: (session: SessionRecord, hooks: BackendHooks, env: Record<string, string | undefined>, signal: AbortSignal) => Promise<ChangedStart>;
 }
@@ -652,11 +654,15 @@ function changesIn(folder: string, home: string, cwd: string): string {
  *   Anthropic's programs can each put another server in its place. Requests to
  *   the vendor's own are the same with it as without. `commandEnvFile` keeps it
  *   from the commands that Claude runs (commandEnv).
+ * - Where `endsAtLimit`, `autoContinueAtUsageLimit: false`, whatever the user's
+ *   own settings say: Claude Code is not to wait for its plan and go on by
+ *   itself with a message that another AI has by then. On 2.1.355 behind the
+ *   adapter that setting did nothing, true or false. It is here for a later one.
  */
 export function vendorSessionMeta(
   session: VendorSessionTraits,
   rules: RefusingRules = NO_RULES,
-  { address = VENDOR_ORIGIN, commandEnvFile }: { address?: string; commandEnvFile?: string } = {},
+  { address = VENDOR_ORIGIN, commandEnvFile, endsAtLimit = false }: { address?: string; commandEnvFile?: string; endsAtLimit?: boolean } = {},
 ): { claudeCode: { options: VendorOptions; emitRawSDKMessages: unknown } } {
   const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
@@ -665,6 +671,7 @@ export function vendorSessionMeta(
     ...(decides ? {} : { disableAutoMode: "disable" }),
     disableAllHooks: true,
     ...(decides ? { useAutoModeDuringPlan: false } : {}),
+    ...(endsAtLimit ? { autoContinueAtUsageLimit: false } : {}),
     env,
   };
   const permissions: RefusingRules = { ...rules, deny: [...rules.deny, ...VENDOR_DENIES] };
@@ -1287,14 +1294,26 @@ export const CLAUDE_HARNESS: AcpHarness = {
 };
 
 /**
+ * What becomes of a session whose conversation could not be restored, as a clause for the log, and the vendor's error where it gave one.
+ * Right behind "what was said before" that error would read as what was said.
+ */
+const startsFresh = (hooks: BackendHooks, error?: unknown): string => {
+  const [clause, leadsTo] = hooks.hearsRecord?.()
+    ? ["starting a fresh session, and monad tells it what was said before", ". The error was: "]
+    : ["previous context was NOT restored, starting a fresh session", ": "];
+  return error === undefined ? clause : `${clause}${leadsTo}${errorMessage(error)}`;
+};
+
+/**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
  * and either creates a fresh vendor session (session/new) or, when the
  * record carries an agentSessionId from before a daemon restart, restores it
  * via vendor session/load. Both carry vendorSessionMeta(record).
  *
  * A failed or unsupported restore is never silent: an error event is
- * appended through hooks.onError saying context was not restored, then a
- * fresh vendor session is started so the user can keep working. Either way
+ * appended through hooks.onError saying context was not restored, or that
+ * monad tells it where another AI had the session too, then a fresh vendor
+ * session is started so the user can keep working. Either way
  * the vendor mode is set next, and a session whose mode cannot be set does
  * not start (the error reaches the caller, which logs it).
  */
@@ -1322,8 +1341,9 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const rules = refusingRules(traits, record.cwd, env);
     const { commandEnvFile } = options;
     const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
+    const endsAtLimit = options.endsAtLimit?.(); // Once for this process: a list that changes is no reason to open the session again.
     const metaOf = (traits: VendorSessionTraits) => {
-      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile });
+      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit });
       return { ...meta, claudeCode: changed ? { ...claudeCode, options: changed.options(claudeCode.options) } : claudeCode };
     };
     const sessionMeta = metaOf(traits);
@@ -1337,6 +1357,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       hasUltracode: (mode) => changed === undefined && vendorHasUltracode({ ...traits, mode }),
       plans: hooks.lastVendorMode?.() === CLAUDE_HARNESS.decides?.planMode,
       command,
+      program: "Claude Code",
       cwd: record.cwd,
       env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined, signal)), ...changed?.env },
       monadSessionId: record.id,
@@ -1395,15 +1416,13 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
               throw error;
             }
             hooks.onError({
-              message: `vendor session/load failed; previous context was NOT restored, starting a fresh session: ${errorMessage(error)}`,
+              message: `vendor session/load failed; ${startsFresh(hooks, error)}`,
               agentSessionId: record.agentSessionId,
             });
           }
         } else {
           hooks.onError({
-            message:
-              "vendor agent does not support session/load; previous context was NOT " +
-              "restored, starting a fresh session",
+            message: `vendor agent does not support session/load; ${startsFresh(hooks)}`,
             agentSessionId: record.agentSessionId,
           });
         }

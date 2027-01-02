@@ -339,6 +339,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       return;
     }
     const signatureDue = route.auth === "device+signature" || conditional;
+    const taken = signatureDue ? services.devices.numbersDropped() : undefined; // First, so that nothing comes before the number is spent.
     if (device && signatureDue) {
       const refusal = signedRequestRefusal(request, { machineId, subjectId: device.id, publicKey: device.publicKey }, services.nonces);
       if (refusal) {
@@ -397,6 +398,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
         machineId,
         ...asked,
         signed: signatureDue || keepReply !== undefined,
+        stillCounts: () => taken === undefined || services.devices.numbersDropped() === taken,
         keepReply,
       });
     } catch (error) {

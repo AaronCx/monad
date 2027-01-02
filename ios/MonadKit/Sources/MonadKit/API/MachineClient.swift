@@ -40,6 +40,8 @@ public struct Credentials: Codable, Hashable, Sendable {
     /// Which computer this is. Its id does not say it: that is in every link, and whoever changes one can put keys of his own beside it
     /// (decision record 0014, "Proof on both sides").
     public var computerKeys: String { "\(proof.signKey) \(proof.agreeKey)" }
+    /// Its host in Tailscale when this phone was paired. Nil for a computer that had none then.
+    public var tailnetHost: String? { ProofForm.host(of: address).flatMap { $0 == ProofForm.nowhereHost ? nil : $0 } }
     public func hasOtherKeys(than link: ProofLink) -> Bool { proof.signKey != link.signKey || proof.agreeKey != link.agreeKey }
 }
 
@@ -266,9 +268,17 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         try await readQueue(of: session, signatures: signatures).queue
     }
 
-    /// One waiting message, whole, for whoever takes it back: a queue has only the beginning of each. Nil when it does not wait there.
-    public func text(ofWaiting prompt: String, in session: String) async throws(MachineFailure) -> String? {
-        try await readQueue(of: session, signatures: false).wire["prompts"]?.array?.first { $0["id"]?.string == prompt }?["text"]?.string
+    /// One waiting message, whole, for whoever takes it back: a queue has only the beginning of each. Nil when it does not wait there. `files`: what the
+    /// computer says of its text files. A message does not say which of its hashes are some.
+    public func message(ofWaiting id: String, in session: String) async throws(MachineFailure) -> (prompt: NewPrompt, files: [String: KnownFile])? {
+        let rows = try await readQueue(of: session, signatures: false).wire["prompts"]?.array
+        guard let row = rows?.first(where: { $0["id"]?.string == id }), let text = row["text"]?.string else { return nil }
+        // Without its photos and files it would be another message, so then it stays where it is, and so does one with a file of a kind that is not known here.
+        let all = row["attachments"]?.array ?? []
+        guard all.allSatisfy({ Picture.Kind($0["kind"]) != .other }) else { throw .unreadable("Invalid waiting queue response.") }
+        let photos: [Attachment]? = try row["attachments"].map { list throws(MachineFailure) in try read(encode(list) ?? Data()) }
+        let files = all.filter { Picture.Kind($0["kind"]) == .text }.compactMap { one in one["sha256"]?.string.map { ($0, KnownFile(size: one["size"]?.integer)) } }
+        return (NewPrompt(id: id, text: text, attachments: photos ?? []), Dictionary(files) { first, _ in first })
     }
 
     private func readQueue(of session: String, signatures: Bool) async throws(MachineFailure) -> (queue: WaitingQueue, wire: JSONValue) {
@@ -328,6 +338,25 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// Both sides of one file. `refused` with "changes_moved" when the list has changed since: get it again.
     public func contents(of index: Int, in list: ChangeList, of session: String) async throws(MachineFailure) -> FileContents {
         try await get(["sessions", session, "changes", String(index)], ["version": list.version])
+    }
+
+    // MARK: Photos and text files
+
+    /// Brings one to the computer. Nobody sees a change by it there, and the same bytes twice are one, so it may go out again.
+    public func upload(_ one: any Attached) async throws(MachineFailure) {
+        struct Kept: Decodable { var sha256: String }
+        let kept: Kept = try read(try await ask("POST", target(["attachments"]), one.bytes, ifItRan: .nothing))
+        guard kept.sha256 == one.sha256 else { throw .unreadable("the hash of another file") }
+    }
+
+    /// The bytes of a photo or a text file of a conversation, as they were sent. Whoever asks knows which of the two it is, and here it does not matter.
+    /// `refused` with "not_found" when the computer does not have it any more.
+    public func attachment(_ sha256: String) async throws(MachineFailure) -> Data {
+        // The hash is in the body, because a target is not sealed.
+        let bytes = try await ask("POST", target(["attachments", "read"]), encode(["sha256": sha256]), ifItRan: .nothing)
+        guard SHA256.hex(bytes) == sha256 else { throw .unreadable("another file") }
+        guard bytes.count <= Photo.most else { throw .unreadable("a file that is too large") }
+        return bytes
     }
 
     // MARK: Writing

@@ -109,6 +109,8 @@ gives back what the person had set for `NO_PROXY`.
 - **It always asks.** "Nothing asks" and "Claude decides" are refused with a sentence (record 0018). A small model does odd things, and the judge of "Claude decides" is Claude.
 - **It keeps its model.** A chat with Claude does not go to a local model or back, because the first message of a chat has the person's address and what their settings say, and Claude Code signs the thoughts in it. It does not go to another local
   model either: Claude Code is told a size as it starts.
+  Since 2027-01-01 such a model can go on for an AI that is at its limit, where the person has put it on their list (record 0026). That is a new conversation with
+  monad's record of the chat in it: neither that first message of Claude Code's nor a signed thought goes along.
 - It is not there on Windows yet: nothing of it was measured there.
 - `/usage`, `/cost` and `/stats` are refused in it. They show a price that Claude Code makes up.
 

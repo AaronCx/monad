@@ -8,7 +8,7 @@ import { GateError } from "./gate.ts";
 import { requireNode } from "./harness.ts";
 import { codexHome, machineFolder } from "./home.ts";
 import { type CodexPair, codexUnavailable, resolveCodexPair } from "./pair.ts";
-import { killGroup } from "../process-tree.ts";
+import { isRunning, killGroup } from "../process-tree.ts";
 import { CODEX_GATE_ENV, endedIn, type GateFile, readReport, sayNothingAsks } from "./run.ts";
 
 type Env = Record<string, string | undefined>;
@@ -80,15 +80,6 @@ const LAUNCHER = {
 
 /** The gate gives Codex a second and a half to end by itself (run.ts). */
 const GONE_LIMIT_MS = 3_000;
-
-export function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** Takes a folder away. On Windows it is in use for a moment after the last program in it has ended, and no session fails for that. */
 async function takeAway(folder: string): Promise<void> {

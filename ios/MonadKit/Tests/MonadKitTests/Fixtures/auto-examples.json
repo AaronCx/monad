@@ -389,6 +389,13 @@
       "by": "monad",
       "reason": "harness",
       "message": "Claude Code did not decide by itself in the way that monad counts on. This session asks again."
+    },
+    {
+      "from": "auto",
+      "to": "ask",
+      "by": "monad",
+      "reason": "handover",
+      "message": "Another AI goes on here. This session asks again."
     }
   ],
   "reasons": [

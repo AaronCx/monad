@@ -80,8 +80,9 @@ struct FakeHarnesses: Sendable {
         backends = [
             [
                 "id": "claude-acp", "name": "Claude", "state": "ready", "harness": ["id": "claude-code", "name": "Claude Code"], "version": "2.1.341",
+                "receiver": FakeMachine.receiver(of: "Anthropic"),
                 "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
-                "modes": FakeMachine.Provider.modes(), "readsUnasked": true,
+                "modes": FakeMachine.Provider.modes(), "readsUnasked": true, "seesPictures": true,
             ],
             .object((local.object ?? [:]).merging(["name": "On this computer", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]]) { $1 }),
         ]
@@ -108,13 +109,25 @@ struct FakeHarnesses: Sendable {
     var listed: [JSONValue] {
         let known = backends.map { one -> JSONValue in
             guard var fields = one.object else { return one }
-            if !capabilities.contains("providers-v1") { for name in ["provider", "modes", "readsUnasked"] { fields[name] = nil } }
+            if !capabilities.contains("providers-v1") { for name in ["provider", "receiver", "modes", "readsUnasked"] { fields[name] = nil } }
             if let models = fields["id"]?.string.flatMap({ catalog[$0] }) { fields["models"] = models.isEmpty ? nil : .array(models.map(Self.fields)) }
             return .object(fields)
         }
         if capabilities.contains("harness-v1") { return known }
         return known.filter { $0["state"]?.string != "not_installed" }.map { one in
             .object((one.object ?? [:]).filter { !["harness", "hint", "version", "modes", "readsUnasked"].contains($0.key) })
+        }
+    }
+
+    /// So many answers to a phone do not say that a company gets the messages to Claude Code: the last look is too old for that, and the new one is not over.
+    var answersWithoutWho = 0
+    /// The list as the next answer has it.
+    mutating func answered() -> [JSONValue] {
+        guard answersWithoutWho > 0 else { return listed }
+        answersWithoutWho -= 1
+        return listed.map { one in
+            guard one["id"] == "claude-acp", one["receiver"]?["name"] != nil, let fields = one.object else { return one }
+            return .object(fields.filter { $0.key != "receiver" })
         }
     }
 
@@ -136,9 +149,10 @@ struct FakeHarnesses: Sendable {
 
     private static func models(_ list: JSONValue?) -> [ModelChoice]? {
         list?.array?.map { one in
-            ModelChoice(
+            let sees: Bool? = if case .bool(let sees)? = one["seesPictures"] { sees } else { nil }
+            return ModelChoice(
                 id: one["id"]?.string ?? "", name: one["name"]?.string ?? "", description: one["description"]?.string,
-                efforts: one["efforts"]?.array?.compactMap(\.string), seesPictures: one["seesPictures"].map { $0 == true })
+                efforts: one["efforts"]?.array?.compactMap(\.string), seesPictures: sees)
         }
     }
 

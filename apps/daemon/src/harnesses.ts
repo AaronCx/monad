@@ -3,6 +3,7 @@ import {
   addressMark,
   type Found,
   GET_A_MODEL,
+  goesThroughProxy,
   isCloudName,
   LEAST_FOR_CLAUDE,
   nameOf,
@@ -57,19 +58,20 @@ function providerOf(place: ProviderPlace, { machine, secret }: Computer, inClaud
 }
 
 /**
- * Who gets a chat on this model of monad's own loop now, or in Claude Code on it, for the engine (SessionManagerOptions.receiverOf), in the
- * words of the list. Undefined for anything else, and where the settings give its provider no address. An id with an address of its
- * own is nobody's to choose (decision record 0011).
+ * Who gets a chat on this model of monad's own loop now, or in Claude Code on it, in the words of the list. Undefined for anything else,
+ * and where the settings give its provider no address. An id with an address of its own is nobody's to choose (decision record 0011).
  */
-export function receiverOf(backend: string, env: Record<string, string | undefined>, computer: Computer): Receiver | undefined {
+export function providerNow(backend: string, env: Record<string, string | undefined>, computer: Computer): ModelProvider | undefined {
   const spec = parseBackendId(backend);
   const isLocal = spec?.kind === "claude-local";
   const place = isLocal || (spec?.kind === "native" && spec.baseURL === undefined) ? providerPlace(spec.provider, env) : undefined;
-  if (!place) {
-    return undefined;
-  }
-  const { mark, ask } = providerOf(place, computer, isLocal);
-  return { mark, ask };
+  return place && providerOf(place, computer, isLocal);
+}
+
+/** The same for the engine (SessionManagerOptions.receiverOf). */
+export function receiverOf(backend: string, env: Record<string, string | undefined>, computer: Computer): Receiver | undefined {
+  const provider = providerNow(backend, env, computer);
+  return provider && { mark: provider.mark, ask: provider.ask };
 }
 
 /** An entry that a phone can get too. Its `detail` is for the computer alone. */
@@ -248,7 +250,7 @@ const isStranger = ({ kind }: ProviderPlace, seen: ServerLook | undefined) =>
 class Kept<T> {
   seen: T | undefined;
   private until = 0;
-  private readonly looks = new SharedReadings<T>();
+  private readonly looks = new SharedReadings<{ seen: T; isNew: boolean }>();
 
   constructor(
     private readonly look: () => Promise<T>,
@@ -268,11 +270,17 @@ class Kept<T> {
   }
 
   /** After a look that ends from now on; one that is under way is not begun twice. */
-  fresh(): Promise<T> {
+  async fresh(): Promise<T> {
+    return (await this.nextLook()).seen;
+  }
+
+  private nextLook(): Promise<{ seen: T; isNew: boolean }> {
     return this.looks.get("", async () => {
-      this.seen = await this.look();
-      this.until = Date.now() + this.counts(this.seen);
-      return this.seen;
+      const before = this.seen;
+      const seen = await this.look();
+      this.seen = seen;
+      this.until = Date.now() + this.counts(seen);
+      return { seen, isNew: seen !== before };
     });
   }
 
@@ -280,6 +288,12 @@ class Kept<T> {
   anew(): Promise<T> {
     this.looks.outdate();
     return this.fresh();
+  }
+
+  /** Whether such a look heard anything. One at a server gives the very answer of the look before, once, where it did not (lookAtServer). */
+  async hears(): Promise<boolean> {
+    this.looks.outdate();
+    return (await this.nextLook()).isNew;
   }
 
   /** The end of a look that is under way. */
@@ -305,7 +319,10 @@ export interface HarnessesOptions {
   /** What providers.json sets up, and with `found` what servers have, read each time, so a change shows at once. */
   native: (found: Found) => NativeSetup;
   isListening: (baseURL: string) => Promise<boolean>;
-  /** Makes the look at a server that monad may ask for its models (lookAtServer), or at `only` one kind. It never throws. */
+  /**
+   * Makes the look at a server that monad may ask for its models (lookAtServer), or at `only` one kind. It never throws. Where it hears
+   * nothing in time it can give what it gave before, once: the very same object.
+   */
   lookAtServer: (baseURL: string, only?: ServerKind) => (stop: AbortSignal) => Promise<ServerLook>;
   /** What the sessions that are not closed run on and agreed to (SessionStore.providersInUse). */
   used: Found["used"];
@@ -354,11 +371,16 @@ export class Harnesses {
     return this.listed(this.native((server) => server.now()), computer);
   }
 
+  /** The same, and no look begins for whoever asks next: for somebody who has just looked. */
+  seen(computer: Computer): ListedHarness[] {
+    return this.listed(this.native((server) => server.seen), computer, (kept) => kept.seen);
+  }
+
   /**
    * The list for the computer's own person, after a new look at everything: Codex and opencode are always in it, with the reason, and
-   * without their models and what a list of them says.
+   * without their models and what a list of them says. `isPatient` waits for a port where nobody was the last time as for any other server.
    */
-  async look(computer: Computer): Promise<HarnessEntry[]> {
+  async look(computer: Computer, { isPatient = false }: { isPatient?: boolean } = {}): Promise<HarnessEntry[]> {
     // Somebody can have signed in just now, or wants to know why no session starts.
     const gated = GATED_KINDS.map(async (kind): Promise<HarnessEntry> => {
       const { models: _models, hint, ...seen } = await this.tryIt(kind);
@@ -370,7 +392,7 @@ export class Harnesses {
       (isStranger(place, server.seen) ? strangers : asked).push(server.fresh());
       return server.seen;
     });
-    await Promise.all([...asked, ...[...this.serversOf(native).values()].map((kept) => kept.fresh()), atMost(CATCH_UP_MS, Promise.all(strangers))]);
+    await Promise.all([...asked, ...[...this.serversOf(native).values()].map((kept) => kept.fresh()), atMost(isPatient ? SERVER_LOOK_BEFORE_MS : CATCH_UP_MS, Promise.all(strangers))]);
     const [claude, ...rest] = this.listed(this.native((server) => server.seen), computer).filter(({ id }) => !isGatedKind(id)) as [ListedHarness, ...ListedHarness[]];
     return [claude, ...(await Promise.all(gated)), ...rest];
   }
@@ -415,6 +437,54 @@ export class Harnesses {
       return server.seen;
     });
     await atMost(LOOK_FOR_MS, looking);
+  }
+
+  /**
+   * Waits for a look that begins now at what a session on this backend needs, whatever that is, and says whether it heard anything in
+   * time. It is for one that is to go on with a chat: whoever is not there shall not be tried, and no phone's list waits for this, so a server
+   * may take longer. What a list keeps of a server that is slow this one time is no answer here. A company is not asked, since only a
+   * request with a key could do that. Any other server that wants a key, or whose models are those of the file, is knocked at, which sends nothing:
+   * it can be a computer that sleeps. Where a proxy is between, only a request could tell.
+   */
+  async lookBefore(backend: string): Promise<boolean> {
+    if (backend === "claude-acp") {
+      return await atMost(GATED_LOOK_FOR_MS, this.claude.anew());
+    }
+    if (isGatedKind(backend)) {
+      await this.lookFor(backend); // What it says of one that hangs is in the list then.
+      return true;
+    }
+    const name = providerName(backend);
+    const looks: Promise<boolean>[] = [];
+    const native = this.native((server, { id }) => {
+      if (id === name) {
+        looks.push(server.hears());
+      }
+      return server.seen;
+    });
+    const place = native.providers?.find(({ id }) => id === name);
+    const knockedAt = this.serversOf(native).get(place?.baseURL ?? "");
+    if (knockedAt) {
+      looks.push(knockedAt.hears());
+    } else if (looks.length === 0 && place && place.company === undefined && !goesThroughProxy(place.baseURL)) {
+      looks.push(this.options.isListening(place.baseURL));
+    }
+    const heard = Promise.all(looks);
+    return (await atMost(SERVER_LOOK_BEFORE_MS, heard)) && !(await heard).includes(false);
+  }
+
+  /**
+   * Whether the server of this model of monad's own loop, or of Claude Code on one, has it, by what it said last. The list does not say it
+   * of a model that it has not. Undefined where the server did not: it gave no list, or one that was cut.
+   */
+  hasModel(backend: string): boolean | undefined {
+    const spec = parseBackendId(inOwnLoop(backend));
+    const look = this.native((server) => server.seen).servers?.find(({ provider }) => provider === providerName(backend))?.look;
+    if (spec?.kind !== "native" || !look || !("models" in look) || look.loading) {
+      return undefined;
+    }
+    const isThere = look.models.some(({ name }) => wholeName(name) === wholeName(spec.model));
+    return isThere || (look.more ? undefined : false);
   }
 
   /**
@@ -472,11 +542,12 @@ export class Harnesses {
     await Promise.all([this.claude.idle(), ...GATED_KINDS.map((kind) => this.gated[kind].idle())]);
   }
 
-  private listed(native: NativeSetup, computer: Computer): ListedHarness[] {
-    const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, kept.now() ?? UNKNOWN]));
+  /** `of` gives what is known of one, and can begin a look for whoever asks next. */
+  private listed(native: NativeSetup, computer: Computer, of: <T>(kept: Kept<T>) => T | undefined = (kept) => kept.now()): ListedHarness[] {
+    const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, of(kept) ?? UNKNOWN]));
     const here = GATED_KINDS.filter((kind) => this.options.gated[kind].isHere);
-    const gated = Object.fromEntries(here.map((kind) => [kind, this.gated[kind].now() ?? GATED[kind].unknown]));
-    return harnessList(this.claude.now() ?? UNKNOWN, native, computer, (server) => lookAt(server, seen), gated);
+    const gated = Object.fromEntries(here.map((kind) => [kind, of(this.gated[kind]) ?? GATED[kind].unknown]));
+    return harnessList(of(this.claude) ?? UNKNOWN, native, computer, (server) => lookAt(server, seen), gated);
   }
 
   /** What there is for monad's own loop, with what `seen` gives of each server that is asked. Any other is forgotten. */
@@ -531,6 +602,8 @@ const CATCH_UP_MS = 500;
 /** For a port where nobody was the last time. A server that was started there a moment ago answers in less. */
 const STRANGER_MS = 100;
 const LOOK_FOR_MS = 2000;
+/** More than a look at a server takes until it gives up (lookAtServer), and than a knock at a computer that sleeps. */
+const SERVER_LOOK_BEFORE_MS = 6000;
 /** A start of a session takes some seconds too, and a look at Codex or opencode three at most, but where it hangs. */
 const GATED_LOOK_FOR_MS = 20_000;
 /** Whether it was done by then. */

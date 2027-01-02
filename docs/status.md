@@ -62,14 +62,57 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Nothing asks, with opencode too | `feat/nothing-asks` | built on the computer's side, its own pull request: see below. The app has the choice since #117 |
 | Claude Code on a local model | `feat/claude-local` | built on the computer's side, its own pull request: see below. The app's side is the next row |
 | Claude Code on a local model, in the app | `feat/phone-local-models` | its own pull request: such a chat keeps its model, and agrees once more when the computer wants that. Tried with a stand-in for the computer, not with a real `monadd` and not on an iPhone |
-| Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app does not read the new code yet, and no iPhone has tried it |
-| Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app does not use it yet |
-| A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one. The app does not use it yet: see below |
-| Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app does not use it yet |
+| Pairing without Tailscale | `feat/pair-at-home` | built on the computer's side, its own pull request: see below. The app's side is the next row |
+| Pairing without Tailscale, in the app | `feat/phone-pair-at-home` | its own pull request: see below. Its screens were tried in a simulator with a stand-in for the computer, and what is behind them with a real `monadd` on one Mac. Not on an iPhone |
+| Pictures in a message, milestone 9 | `feat/photos` | built on the computer's side (`photos-v1`): see below. The app's side is the next row |
+| Photos in a message, in the app | `feat/phone-photos-app` | its own pull request, the app's half of milestone 9: chosen with the picker of iOS, sent before their message, shown in the conversation. See below. Tried in a simulator, also with a real `monadd` and a made-up model, not on an iPhone |
+| A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
+| The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried in a simulator with monad's own relay and a real `monadd`, all on one Mac, not on an iPhone |
+| Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app's side is the next row |
+| Text files in a message, in the app | `feat/phone-files` | its own pull request: text files and PDFs, chosen in the browser of iOS, read before they are sent, and made shorter where they are too long. See below. Not on an iPhone yet |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
 | A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
-| 5, the rest | | what an agent changed, and the limits of a plan: studied, not built |
+| The next AI goes on at a limit | `feat/typed-limit`, `feat/story-for-the-next-ai`, `feat/who-answers`, `feat/the-takeover`, `feat/next-list`, `feat/own-loop-goes-on`, `feat/first-ai-back`, `feat/phone-next`, joined in `feat/next-ai` (PR #142, merged); `feat/next-says` | built on the computer's side, for a phone too (`next-v1`, and then `next-v2`): see below. The app has no screen for it yet |
+| The last phone hears that it was removed | `fix/last-phone-hears-it` | built on the computer's side, its own pull request: see below. The app needs nothing new for it |
+| 5, the rest | | what an agent changed, and how much of a plan is left: studied, not built |
 | 7, 8 and 10 | | not started |
+
+## The last phone hears that it was removed
+
+Built 2027-01-01 on `fix/last-phone-hears-it`. When `monad device revoke` removed the last phone, monadd closed its door at once. A phone that was not connected in that
+moment then saw a computer that is not there, and one that is paired only at home never heard of its removal: seen with a real monadd.
+
+- The door stays for one more minute, on every way that was open: Tailscale, the door for the home network, the relay. Whoever asks in it gets the signed
+  `device_revoked`, and then all closes as before. Nobody else hears more than with another phone paired, and nothing opens that was shut.
+- A phone that removed itself knows it, so behind that one the door closes at once. So it does when monadd is shut down. One that is started again does not open for it.
+- A phone that asks nothing in that minute hears it when the door opens for the next pairing, as before. Decision record 0014, "The door", has the rest.
+- Tried with test phones at a real monadd on loopback. Not tried: an iPhone.
+
+## The next AI goes on at a limit
+
+Built 2026-12-31 and 2027-01-01 on `feat/next-ai`. Where the AI of a chat reaches the limit of its plan, the next one of the person's list
+goes on in the same chat with the message that failed. Until somebody makes a list nothing changes. Decision record 0026 has the design, what
+was measured and what the owner can still decide otherwise. It is built on the computer's side, and the app has no screen for it yet.
+
+- **`monad next`** shows the list and who can be on it, `monad next set <id> ...` makes it, with a typed word in a terminal, and `monad next off` ends it.
+  Claude, Codex, a model of opencode's, a model of one's own and Claude Code on one of those can be there. A chat that another AI has by then stays with
+  that one, also where only that one is taken off the list.
+- **What counts as a limit** is the plan of Claude or Codex that is used up, and no short rush, no overload and no account without money. With opencode it is
+  only what opencode names as the limit of a ChatGPT plan, or a wait of more than five minutes: any other used-up plan there stops the chat. monadd's log
+  has a line for each, without the vendor's words.
+- **The chat moves only as the next AI takes the message**, so a Stop, a close or the end of monadd before that leaves it where it was. The next one
+  asks before it acts, and gets a record of the chat that no model wrote.
+- **Nobody can:** one error says of each why not, and the message stays in the chat.
+- **`monad back <session>`** gives the chat to its first AI again. With the next message that one gets what was written, answered, read and done meanwhile.
+  monad never does that by itself.
+- **A paired phone** can read the list, sort it, shorten it and switch it off (`GET` and `PUT /app/v1/next`), and bring the first AI back
+  (`POST /app/v1/sessions/:id/back`). A session's summary says who stands in for whom (`standsIn`). Only the computer puts somebody on the list.
+  With `next-v2` a phone can say which list it had shown, and changes no other one, and the error at a limit says in one word why nobody went on.
+- It is for chats at the top of a registered folder, in a copy of one and without a folder. A review, a fix, a pull request and a mixed session stop at a limit as before.
+- **No real limit was seen yet.** It was tried with the real programs of the vendors against made-up servers on the same computer.
+- Not tried either: a takeover by or from the real opencode, of which only the limit was measured, what a real model makes of the record, paid extra usage
+  of Claude in use and used up, credits beside a ChatGPT plan, Windows and Linux with the real programs, and an iPhone. An app of today should show the line in the chat as something that the computer says: read in its code, and not seen on a screen.
+- What is missing: the app's screens for the list, for the way back and for who stands in.
 
 ## A trial with real models
 
@@ -128,8 +171,37 @@ Built 2026-12-30 on `feat/pair-at-home`, on top of the door for the home network
 - **The other commands say what comes next now:** `expose` that a paired phone needs no new pairing, `expose --relay` that nobody pairs through a relay, and `unexpose` which ways are still on, also without Tailscale.
 - A phone that paired at home has no Tailscale login, and none is compared for it later. The others are checked as before.
 - **Nobody pairs through a relay, now also not behind another request.** Its door reads only the first of a connection, and whoever named a known phone there first could ask for a pairing next.
-- `pairing-examples.json` is for the app's tests, also with links that only a Debug build may take. The app comes next: it reads the code with the camera only, and asks the addresses in it.
+- `pairing-examples.json` is for the app's tests, also with links that only a Debug build may take. The app's side is the next section.
 - Not tried: an iPhone, a real network at home, and a firewall.
+
+## Pairing without Tailscale, in the app
+
+Built 2026-12-31 on `feat/phone-pair-at-home`, on top of the way home, the photos and the way through a relay. The app reads the code of a computer without Tailscale and pairs with it in the network that both are in. `ios/README.md`,
+"Pair a computer", says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 2,543 pass, 0 fail: 1,063 of the engine (`MonadKit`), 1,480 of what the screens know and do (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and of the code in the place of a camera is in the release |
+| the UI tests and the pictures of it | in a simulator of the iPhone Duo with iOS 27.1, folded: the three new screen tests passed, and three older ones of a pairing. The new pictures were looked at in light, not in dark. The other screen tests were only compiled, and so were all of them after the last changes to what the app says |
+| what is behind the screens, with a real `monadd` and a real `monad device` on one Mac | a program that drives the app's own models: ended before and after each step of a pairing, 26 times, and each time the computer had exactly one phone. Whoever showed another key got no byte of a request, and nothing connected to `monad.invalid` or asked for that name |
+| `make realtest`, an iPhone | not tried: the made-up computer of that test has Tailscale |
+
+- **At home nobody hears of the pairing before he has shown the key of the code.** The phone greets all addresses there at once, and Tailscale a second later where the code has a name there. The first one who says yes is asked, and at home the
+  connection that takes the question compares the key once more. Through Tailscale the system checks the name and its certificate, as with a pasted link, and what goes there is sealed to the key of the code. A pairing never goes through a relay.
+- **The screen names whoever answered by what was proved.** At home that is an address. What a code calls its computer stands below it, as a name that was not checked. Only Tailscale's certificate shows that a name is true.
+  Until somebody has answered, also after a new start of the app, it names every place that the code leads to.
+- **Such a code is for the camera only.** A pasted one is not taken, and nothing else can open one in the app. A code is known by the id of its pairing, because the screen and the link to copy have different texts for the same one. Where they
+  differ in more than the addresses at home, one of the two was changed. The code is over then, unless this phone had already confirmed it.
+- **The phone keeps where the pairing found the computer**, and hears at home when the computer gets Tailscale or a relay. No new pairing is needed for either. A list of ways that leaves none is not taken, because the phone could never hear a better one.
+- **Words for everything that can be in the way:** nobody there, no permission of iOS, no network, and somebody who was there a moment ago. Nobody is told to switch on a Tailscale that he does not have.
+
+Limits that remain:
+
+- The simulator has no camera, and it does not ask about the local network. So no one has seen when iOS asks during a pairing, what a no does to it and whether it goes on by itself after a yes. Guest networks, a firewall, two routers and the phone's
+  own hotspot were not tried either, nor whether a camera reads the longest code from a terminal.
+- A phone in no private network greets nobody at home, so a VPN into the house is not enough for a pairing.
+- When the router gives the computer another address while the phone is away, the name in `.local` or a new pairing helps. A router with another range of addresses is another network to the phone. It does not ask for that name there, and says to add the computer once more.
 
 ## Pictures in a message
 
@@ -141,6 +213,112 @@ the rules, what gets worse and what was measured.
 - **The log has a name and no bytes.** The pictures are in a folder of monad's for a while: the oldest go when 2 GB are full, and a sentence stands for one that is gone.
 - `photos-examples.json` is for the app's tests. An older app shows such a message as a link, and sends none.
 - Not tried: a real model, an iPhone, and a slow line.
+
+## Photos in a message, in the app
+
+Built 2026-12-31 on `feat/phone-photos-app`. A person chooses up to five photos, in a conversation or for a new session, and the agent sees them. The computer's half is
+`photos-v1`, in a pull request of its own. [The iPhone guide](../ios/README.md#photos-in-a-message) says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 2,332 pass, 0 fail: 899 of the engine (`MonadKit`), 1,433 of what the screens know and do (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the drawn photos is in the release |
+| the UI tests, in a simulated iPhone Duo with iOS 27.1 at GitHub | 131 pass, 0 fail, 7 skipped: six turn the phone, which does nothing in this simulator, and one opens the photo picker of iOS |
+| the pictures of the gallery | drawn there, and the new ones looked at in light and dark |
+| `make realtest`, `testPhotosInAMessage` | passes, at GitHub and with the relay in the app on top of this: two photos go from the app in a simulator to a real `monadd` before their message, and the app that is started anew has them from the computer. The model behind it is made up |
+| an iPhone | not tried |
+
+- **What goes out is drawn anew**: at most 2,000 pixels on its longest edge and at most 1,500,000 bytes, the right way up, without anything that the camera wrote. The same file
+  gives the same bytes, and with them the same hash.
+- **The photos go first, one after the other, and then their message.** Its number and its finger come after the last photo. A break of the line is tried once more by itself,
+  and "Again" sends only what is missing. What was sent behind such a message stays on the phone with it, also when that one is taken back.
+- **Nothing goes to a model that cannot see**, to one of which that is not known, or to somebody else than at the tap. That is asked again before each photo and before the message.
+  Who gets a chat goes by what the computer says of it, not by its title. While another model is being chosen the message waits, and can be taken back. When no answer comes to that
+  choice, nobody knows who would get the photos, so the message stays on the phone until somebody taps "Again".
+- **Nobody signs a message in a conversation before each of its photos was to be seen.** Each photo tells what stands in its place: a spinner, a sign, the picture, or the picture with
+  at least half of it on screen. The app asks for the finger once each was there that last way, and while at least half of the place of all of them is on screen. They need not be there
+  at the same time, because five do not fit above the keyboard of a folded phone. Each screen of a conversation counts for itself, and what it saw goes with it and with the message.
+  Without that the app asks for no finger, and says which it is: the photos are not on screen, one is not there yet, one did not come through, or not each was looked at. What did
+  not come is loaded again by a tap on it, and the app says that too. A photo that this app cannot show, or that is neither on the phone nor on the computer, is said before the finger,
+  with what to do: take the message back and that photo out. A session in which nothing is signed waits for none of this.
+- **There is room to see them.** Long words below them scroll in a box of their own, and the keyboard closes when a message with photos is sent that needs a finger. For a start the
+  sheet in which they were chosen has to be open, and the photos can be scrolled away there or behind the page that says who gets the chat.
+- **The photos of what was not sent are on the phone's disk** beside the draft and the outbox, and are written in one transaction with them. Where the disk has no room for
+  the photos, the words are kept without them, and the photos stay in memory until the app ends or the session is archived. After that such a message does not go out alone: it says
+  that a photo of it is gone. They go with the message, and are wiped from the file. Those of a conversation are not kept there.
+- **A new session has its photos in memory only.** Its sheet cannot be pulled away while there are some, and "Stop" ends the start before anything has begun.
+
+Measured in a simulator with iOS 26.5, in a small app of its own:
+
+- The app stays active while the picker is open, with its search and without, so the lock of the app does not cover it there.
+- iOS can take a row away and put it back without saying again that it is on screen. So a row says its last word again when it comes back.
+- iOS puts the copy that it hands over into the caches of the app, in the folder with the name of the app, and one stays there when the app ends in the middle of that. So
+  pictures there are deleted at each start.
+
+Measured on a Mac with macOS 27.2, in a small Catalyst app with those parts of the views that tell what is on screen:
+
+- "To the newest" makes the rows anew, and an old one can speak after the new one has. So each row has an identity, and takes back only what it said itself.
+- A photo is told as seen when its picture comes after its place is on screen, when it comes before that, when a sheet over it goes, and in the new row after "To the newest".
+- With 200 points above the keyboard two of five photos were seen, and all five once the keyboard had gone, also where somebody had scrolled up by 30 points before.
+
+What only an iPhone can show:
+
+- The lock and its cover with the picker open: after a minute elsewhere, and while it is folded and unfolded.
+- A photo that is only in iCloud, with a connection and without one. RAW, Live Photos, HDR and 48 megapixels: colours, time and memory.
+- That the copy which iOS hands over is in the same folder there and none is left in it, and whether it is encrypted while the phone is locked.
+- A signed message with five photos and long words on the outer screen, upright and on its side, and with the largest letters: whether each photo and "Again" can be reached there.
+- Five photos on the go and in weak Wi-Fi: how long they take, and whether the conversation goes on meanwhile. One that takes longer than 30 seconds, through Tailscale.
+- Leaving the app, or locking the phone, right after "Send". Face ID after a long upload.
+- VoiceOver on a photo in the field. And whether a photographed screen can still be read at 2,000 pixels, by a person and by the model.
+
+Limits that remain:
+
+- Photos that went up before a "Take back" stay on the computer until their room is needed: there is no request that deletes them.
+- Whoever goes back to an app of before loses the photos of messages that were not sent, and "Again" sends their words alone.
+- There is no camera button, no pasting, and no bar that shows how much of a photo has gone. Mixed sessions and the words of a no have no photos.
+
+## Text files in a message, in the app
+
+Built 2027-01-01 on `feat/phone-files`, on top of the photos and of the way through a relay. A person chooses logs, code, tables and PDFs in the browser of iOS, in a conversation or for a new
+session, and every model reads them. The computer's half is `files-v1`, above. [The iPhone guide](../ios/README.md#text-files-in-a-message) says what a person sees.
+
+| Command | Result |
+|---|---|
+| `make test` | 2,707 pass, 0 fail: 1,115 of the engine (`MonadKit`), 1,592 of what the screens show (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the made-up files is in the release |
+| the UI tests of files and photos, the pictures of the gallery | on the simulator of the iPhone Duo 19 pass, and 5 skip: the picker and the browser of iOS, which run only when asked for, and the end of 3 that turn the phone, which that simulator did not do. The 92 pictures of files are drawn and looked at |
+| `make realtest` | its two tests with files and photos pass, against a real monadd with pretend models. A local model got the name and the text of a file, and after a new start of the app a photo and a file that went to Claude Code came back from the computer |
+| an iPhone | not tried |
+
+- **A file in UTF-8 goes out as it is, byte for byte.** A few broken places get a sign each, and the app counts them. UTF-16 is known by its mark, and of anything else the encoding is guessed, which the
+  app says for as long as the file is in the field. The rules of the computer are asked before anything goes up, so nothing comes back for its form.
+- **Of a PDF the text goes, page after page, until the room is full.** Where most pages have less than 40 letters the app asks whether the pages should go as photos. White letters on white are text too, and
+  an agent follows them where nobody has seen them, so the screen of the file says that all the text in the PDF is there.
+- **The app asks what a file is before anything of it is loaded.** One of more than 20 MB that is not on the phone needs a yes, and a large film or an archive is not fetched at all. While iOS
+  lends a file only its bytes are taken, because iOS ends an app that keeps one for long in the background. All else comes after it was given back, apart from a picture, which is made into a photo in
+  that time.
+- **The 256 KB are of the words and the files together.** The app says how much room is left once that is less than half, and sends nothing that is too much. A file that is longer by itself goes as its
+  beginning or its end, cut at a line near there, and its name says so. Of a PDF, and of a file of more than 512 KB that is not in UTF-8 or whose end cannot be read, only the beginning goes, and a shorter one with zero bytes in it is not taken. A model
+  can have room for less, so a file of 2 KB or more can be cut in half, also more than once.
+- **Where a message is signed the card of each file has to have been on screen.** It has the whole name, the size and the first lines that have something in them, and it is so low that half of it always fits. Of
+  the cards one has to be there at the finger: five can be higher than the screen, and then nobody could ever sign. A tap shows all of the file, and those are the bytes that are signed.
+- **What is known of a file stays with its message**, on the phone's disk too. A message has only hashes and names, and with the name alone a file that was taken back would return as a photo.
+- **A message for which the model has no room can come back into the field** with its words, photos and files. Until now another model was the only way on. The old one stays where it was.
+
+What only an iPhone can show:
+
+- The browser of iOS: whether folders are grey in it, whether it loads a file from iCloud before the app is asked, and what other places say of a file that is not here.
+- The browser while the phone is folded, and its keyboard when the lock of the app comes.
+- What PDFKit makes of papers with two columns and of tables, and the memory and time for a PDF of 100 MB.
+- A file from iCloud over a slow line, and one that a program is still writing.
+- A signed message with five files on the outer screen with the largest letters, and VoiceOver on the menu, the cards and a long text.
+
+Limits that remain:
+
+- A document of a word processor or a spreadsheet is no text for the app. It can be saved as a PDF first, and the app says so.
+- Files do not come by pasting, by dragging or from the share sheet of another app. Mixed sessions and the words of a no have none.
+- Files that went up before a "Take back" stay on the computer until their room is needed, as photos do.
+- Whoever goes back to an app of before loses the files of messages that were not sent.
 
 ## Claude Code on a local model
 
@@ -204,7 +382,7 @@ Limits that remain:
 
 - No iPhone has used it. Not known: what a person sees when iOS asks about the local network, how long the first knock takes after a long sleep, which error comes
   first when the phone leaves the house, and a firewall.
-- Pairing needs Tailscale still.
+- Pairing needed Tailscale still. "Pairing without Tailscale, in the app" above ended that.
 - In a house with two routers the phone takes the way at home only when nobody can be reached through Tailscale: it cannot see that both are in one house.
 - A conversation that comes through on neither way takes the other open ones along while the phone tries both in turn. Each of them goes on from its last event.
 
@@ -244,9 +422,32 @@ Built 2026-12-30 on `feat/relay`, on top of the door for the home network. `mona
 phone calls it, and it joins the two. It cannot read what passes, and it needs neither monadd nor a state directory there. Decision record 0023, "The relay", has what is said on the wire, the limits, and what whoever runs one can see.
 
 - `monad device expose --relay <host:port>` has monadd keep a line to one while a phone is paired, and prints the line that starts it. What comes through leads to a TLS door of its own on loopback, so nothing listens in the home network for it.
-- `ways` in the machine's answer has one more kind, `relay`. The app comes next: it asks the relay with CONNECT, which iOS can do by itself, and an app that does not know the kind leaves it out.
+- `ways` in the machine's answer has one more kind, `relay`. The app asks the relay with CONNECT, which iOS can do by itself (next section), and an app that does not know the kind leaves it out.
 - The relay's tests also ran on Linux, in a container, and so did the compiled program without rights and without a file that it could write. Not tried: a real server, a router, an iPhone, and a Mac's question about the local network.
 - Nobody pairs through it. A phone pairs over Tailscale, or since "Pairing without Tailscale" above at home.
+
+## The way through a relay, in the app
+
+Built 2026-12-31 on `feat/phone-relay`, on top of the way home and of the photos. On the go without Tailscale the phone reaches the computer through the relay that the computer named. Nobody chooses that by
+hand, and a conversation that is open goes on when the way changes. `ios/README.md`, "Through a relay of your own", has the rules.
+
+- `AwayTransport` stands in the place of Tailscale below `WaysTransport`, which knows nothing of it. It knocks at Tailscale and at the relay before anything goes out, because what goes out into silence is lost,
+  and nobody can tell then whether it arrived. A message goes out again by itself only when no connection was made.
+- What the relay passes on is TLS 1.3 with the computer itself, with the same look at its key as at home. The relay hears the computer's name and nothing else.
+- With a computer that names no relay nobody knocks, and everything goes as before. Only Settings, while it is open, asks a computer that it has reached every five seconds for all its ways, because at home nobody would notice that one of the others is new or gone.
+- Photos go that way too, up and down. Settings names the way that is used, and says what to look at where neither Tailscale nor the relay answers.
+- Tried by hand on a Mac, with monad's own relay and a real `monadd` of the same source on loopback and the app's own model without its screens: paired, Tailscale gone in the middle of an answer of 4000 pieces, each of which came once and in order,
+  a message, a photo of 1.5 MB up and down, 30 requests at once, the relay gone and back, Tailscale back, the relay switched off at the computer, and the phone taken off there while it came through the relay. Tailscale was a stand-in in that.
+- `make realtest`, `testThroughARelay`, passes: the whole app in a simulated iPhone Duo with iOS 27.1, with the same relay and `monadd` on the same Mac, and nobody at the place of Tailscale. Settings names the relay, a session starts, a
+  question is asked and allowed, a photo arrives, the app says that it is not connected while the relay is gone, and finds it again by itself. Each of the three messages is in the computer's log once. The model behind it is made up.
+
+Limits that remain:
+
+- No iPhone has used it. A simulator has the network of its Mac, so it is not known whether an iPhone says as reliably that no connection was made, how long Tailscale takes to wake up there, and how mobile data does. A real
+  server and a router were not tried either.
+- Nobody pairs through a relay, and a phone hears of one only when it reaches the computer in another way first.
+- A phone that is signed in to Tailscale with another account than at the pairing is refused there and does not try the relay by itself.
+- After a longer stop of `monadd` the phone can stay on the relay until its next reason to look, also when Tailscale works.
 
 ## monadd starts by itself
 
@@ -438,7 +639,8 @@ record 0021, from "Picking it" to "The sign-in", has the design and what was mea
 - **The list of models** says of each who gets the chat and how it is paid. It has at most 60 of a provider, and the entry's hint says of whom there are more.
   For a Copilot plan it has what GitHub gave the last session, and until the first one the hint says that some can be missing.
 - **A look that reaches nobody**: a proxy of monad's own on this computer is all that opencode finds.
-- **One provider for each chat.** A session's opencode has only that one, and a change to another provider's model is refused.
+- **One provider for each chat.** A session's opencode has only that one, and a change to another provider's model is refused. (Since 2027-01-01 a chat can go to
+  another one of the person's list at a limit: record 0026.)
 - **`opencode-examples.json`** for the app's tests, and six more states in `machine-examples.json`.
 
 ### What a user of monad will notice
@@ -457,7 +659,7 @@ record 0021, from "Picking it" to "The sign-in", has the design and what was mea
 
 - No real account, model or phone, and no key was ever checked: opencode does not ask the provider about one. The first real sign-in shows whether the device codes come through to the end.
 - `ready` says that a session starts, and not that the provider takes the key or that the plan has something left.
-- A chat cannot go to another provider's model. The record says what that would take in the app's requests.
+- A chat cannot go to another provider's model by a choice of the person's. The record says what that would take in the app's requests.
 - An app that shows the hint only of an entry that is not ready does not say that models are left out, or that a Copilot plan can lack some.
 - That GitHub gives a smaller Copilot plan a shorter list was tried with a made-up GitHub only. After a change of the plan the list is right again with the next session on Copilot or the next sign-in.
 - What a command prints comes with its end: opencode sends nothing of it before.
@@ -489,7 +691,7 @@ started one. Decision record 0020, "On a phone" and "What a command prints", has
   an hour, after a new sign-in, after a no and after a session that did not start. A session's start tries it again in its own folder, as before.
 - **A start from a phone** goes through the code for Claude Code: a project, its own copy, a folder of an area, a plain chat, the same start sent twice. It
   waits for a new look, and one on a Codex that is not ready is refused with the sentence of the list, before anything is made.
-- **A chat stays with its harness**, and the refusal says so.
+- **A chat stays with its harness**, and the refusal says so. (Since 2027-01-01 a limit can move it to the next AI of the person's list: record 0026.)
 - **What a command prints is in the log while it runs**, in pieces. The end has the whole text for whoever reads it, and the database has it once.
 - **`codex-examples.json`** for the app's tests, and six more answers in `machine-examples.json`.
 
@@ -2339,9 +2541,9 @@ Measured on the development Mac, beside other work.
 - Not tried with a real monadd: a turn of a mixed session, with its preview, its confirmation and its stop, and a session
   in fix mode as the screens use it. Only single requests that the app's engine signed and sealed went there: the start of
   a session in fix mode, a message to it, and the start of a mixed session. The tests of both use the stand-in.
-- When the only paired phone is revoked, monadd closes its door. That phone hears that it was removed only when it asks
-  something at that moment, as it can with the app open. Otherwise it reads that the computer cannot be reached, or that
-  monadd does not answer there, and hears of the removal when the door opens for the next pairing.
+- When the only paired phone is revoked, monadd closes its door a minute later (at once until 2027-01-01). That phone hears that it
+  was removed only when it asks something by then, as it does with the app open. Otherwise it reads that the computer cannot be
+  reached, or that monadd does not answer there, and hears of the removal when the door opens for the next pairing.
 - Nothing in CI runs the app's code against a real monadd. Each side is tested with the shared examples and with a stand-in
   for the other.
 

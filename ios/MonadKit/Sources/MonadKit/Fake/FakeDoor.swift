@@ -20,6 +20,8 @@ struct FakeDoor: Sendable, KeptFromLogs {
         var taken: Taken?
         /// Somebody else is logged in to Tailscale than when it was paired.
         var hasOtherLogin = false
+        /// The computer's address as the code of the pairing had it, which stands in all that this phone signs, for good. Nil: the one of the door.
+        var address: String?
     }
 
     /// What a pairing was taken with. It is used for whoever comes with anything else.
@@ -59,7 +61,8 @@ struct FakeDoor: Sendable, KeptFromLogs {
     }
 
     let computer: ProofComputer
-    let address: String
+    /// The one that the computer has now.
+    var address: String
     let machineId: String
     private(set) var id: String
     /// By the id that a request names.
@@ -74,8 +77,9 @@ struct FakeDoor: Sendable, KeptFromLogs {
 
     // MARK: Who comes in
 
-    /// Nil when anything is missing or not of its form. Nothing of it is proven yet.
-    func read(_ request: URLRequest) -> Asked? {
+    /// Nil when anything is missing or not of its form. Nothing of it is proven yet. `named`: the address that whoever sent it signs.
+    func read(_ request: URLRequest, at named: String? = nil) -> Asked? {
+        let address = named ?? address
         guard let url = request.url?.absoluteString, url.utf8.starts(with: address.utf8) else { return nil }
         func value(_ header: ProofHeader) -> String { request.value(forHTTPHeaderField: header.rawValue) ?? "" }
         let method = request.httpMethod ?? "GET"
@@ -97,8 +101,8 @@ struct FakeDoor: Sendable, KeptFromLogs {
     /// of this. Whoever has not shown who he is gets an answer that nobody signed, and so does a body that is too much, or not the one of
     /// its headers. `now` is the computer's clock in milliseconds, and `sender` who has an id.
     mutating func admit(_ request: URLRequest, now: Int64, _ sender: (String) -> Sender?) -> Admission {
-        guard let asked = read(request) else { return unsigned(401, "unauthorized") }
-        let sender = sender(asked.id)
+        let sender = sender(request.value(forHTTPHeaderField: ProofHeader.device.rawValue) ?? "")
+        guard let asked = read(request, at: sender?.address) else { return unsigned(401, "unauthorized") }
         if asked.fields.request.method == "POST", asked.fields.request.target == "/app/v1/pair" { return admitPairing(asked, now: now, sender) }
         guard let sender, let key = sender.requestKey, asked.fields.isProven(by: key, proof: asked.proof) else { return unsigned(401, "unauthorized") }
         if ![id, ProofForm.noDoor].contains(asked.fields.request.door) { return refused(asked, "door_changed") }
@@ -155,7 +159,7 @@ struct FakeDoor: Sendable, KeptFromLogs {
     private static func largestBody(_ request: RequestFields) -> Int {
         let larger = [
             "POST /app/v1/sessions": 2_097_152, "POST /app/v1/sessions/:id/prompt": 2_097_152, "POST /app/v1/sessions/:id/permissions/:key": 2_097_152,
-            "POST /app/v1/mixed/:id/preview": 300_000,
+            "POST /app/v1/mixed/:id/preview": 300_000, "POST /app/v1/attachments": 1_500_000,
         ]
         let asked = "\(request.method) \(request.target.prefix { $0 != "?" })".split(separator: "/")
         return larger.first { route, _ in

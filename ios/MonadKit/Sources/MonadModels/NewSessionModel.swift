@@ -4,10 +4,29 @@ import Observation
 
 /// What a new session will be.
 @Observable @MainActor
-public final class NewSessionModel: OffersModels {
+public final class NewSessionModel: OffersModels, TakesPhotos {
     public var text = "" {
-        didSet { if text != oldValue { forget(.command) } }
+        didSet {
+            if text != oldValue { forget(.command) }
+            // By its bytes: for Swift two spellings of an accent are one text.
+            guard !text.utf8.elementsEqual(oldValue.utf8) else { return }
+            unseenWords = Self.unseen(in: text)
+            if unseenWords == nil { saidUnseen = nil }
+        }
     }
+    public private(set) var unseenWords: Unseen?
+    public var saidUnseen: String?
+    /// The photos and text files beside it. They stay when another computer is chosen.
+    public let tray = PhotoTray()
+    /// Those themselves. In memory only, as the text is.
+    @ObservationIgnored var chosenPhotos: [String: any Attached] = [:]
+    /// Which of them is on its way to the computer. A start goes out only after the last one.
+    public internal(set) var onItsWay: PhotoOnItsWay?
+    /// From the first one that goes there until the start is answered: what is said of that must not go before the finger, or lines would move then.
+    var hasSentPhotos = false
+    @ObservationIgnored var upload: Endable<MachineFailure?>?
+    /// How many screens show it. After folding the new one can be there before the old one goes.
+    @ObservationIgnored var screens = 0
     private var selectedMachine: MachineModel?
     public var machine: MachineModel? {
         get { selectedMachine }
@@ -82,8 +101,10 @@ public final class NewSessionModel: OffersModels {
                 if model.saysWhoGetsIt, let harness { taken[harness] = model }
             }
             dropFix()
+            // A tap on a row takes the sentence that stands there, also one on the row that is marked. One that is not there yet is taken as it comes.
+            firstWho = isLineSeen == true ? newestWho : nil
             guard model?.id != oldValue?.id else { return }
-            // It says who gets a chat on the other one.
+            // It says who gets a message on the other one.
             page = nil
             refusedWords = [:]
             forget(.choice, .agent, .command, .start, .word)
@@ -211,6 +232,8 @@ public final class NewSessionModel: OffersModels {
     /// The ids of those that may have started a session, although no answer said so. What is written now can be another one. With who was to say yes
     /// there, where that was not a person: a later try with the same id does not take that back.
     private var unsure: [String: SessionSummary.Permissions] = [:]
+    /// An earlier try can have started a session.
+    var mayHaveStarted: Bool { !unsure.isEmpty }
     /// The start that is under way went out. Before that nothing can have started.
     @ObservationIgnored private var isSent = false
     private static let earlier = "An earlier try may have started a session. Check the list of sessions."
@@ -222,6 +245,8 @@ public final class NewSessionModel: OffersModels {
         wordOpen = OpenPage(pause: app.environment.pause)
         // The sheet awaits the initial load. Only a subsequent computer selection schedules another one.
         selectedMachine = machine ?? app.machines.first { $0.id == app.filter } ?? app.machines.first { $0.reach.isOnline } ?? app.machines.first
+        tray.made = { [weak self] in self?.chosenPhotos[$0.sha256] = $0 }
+        tray.changed = { [weak self] in self?.photosChanged() }
     }
 
     public var machines: [MachineModel] { app.machines }
@@ -294,7 +319,7 @@ public final class NewSessionModel: OffersModels {
 
     /// The chosen one as the computer has it now. While the sheet is open it can learn the models of a backend that named none, or what else
     /// one of them offers, as from the first session. `model` stays as it was chosen, or the same start would be another request.
-    private var chosen: ModelItem? { model.flatMap(offer.find) }
+    var chosen: ModelItem? { model.flatMap(offer.find) }
     var modelUnavailable: Bool { model != nil && chosen == nil }
     /// Where nobody knows what the model has, nothing speaks against an effort.
     private var effortUnavailable: Bool { effort.map { chosen?.choice?.efforts?.contains($0) == false } ?? false }
@@ -446,21 +471,22 @@ public final class NewSessionModel: OffersModels {
     }
 
     /// Now and 2 s later: monadd answers with what it saw last, and looks only then. After that only while nobody can say that the chosen one
-    /// can be started, and while the sheet says of one why it cannot be chosen: that is perhaps being put right.
+    /// can be started, and while the sheet says of one why it cannot be chosen: that is perhaps being put right. And every 2 s for as long as the
+    /// next answer can say who gets a message to Claude Code: a look takes longer on a busy computer.
     private func look() async {
         isDue = false
         var answers = 0
         var pauses: [Duration] = [.seconds(5), .seconds(15)]
         while !Task.isCancelled {
-            var isFirst = false
+            var isMoreToCome = false
             // An older computer does not say how its harnesses stand, so there is nothing to wait for.
             let isOlder = machine?.info?.supportsHarnesses == false
-            if isOlder ? answers == 0 : answers < 2 || !explained.isEmpty || picked == nil && chosen?.isUnchecked != false {
+            if isOlder ? answers == 0 : answers < 2 || !explained.isEmpty || picked == nil && chosen?.isUnchecked != false || isWhoToCome {
                 if !canRead {
                     isDue = true
                 } else if await machine?.readOffer() == true {
                     answers += 1
-                    isFirst = answers == 1
+                    isMoreToCome = answers == 1 || isWhoToCome
                     if answers == 2 {
                         isSeen = true
                         chooseFirst()
@@ -468,7 +494,7 @@ public final class NewSessionModel: OffersModels {
                     }
                 }
             }
-            await app.environment.pause(isFirst ? .seconds(2) : pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
+            await app.environment.pause(isMoreToCome ? .seconds(2) : pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
         }
     }
 
@@ -527,12 +553,13 @@ public final class NewSessionModel: OffersModels {
     public var canStart: Bool {
         guard let machine, app.machine(machine.id) === machine, !machine.isKeyGone, model != nil, !modelUnavailable, !effortUnavailable, whyNoUltracode == nil, named != nil
         else { return false }
-        return !isBusy && machine.reach.isOnline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard tray.making == 0, whyNotThese == nil, !tray.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return !isBusy && machine.reach.isOnline
     }
 
     // MARK: Who gets it
 
-    /// The page that says who gets the chat, while it is open. It covers the sheet, on which everything stays. What came meanwhile stands there
+    /// The page that says who gets the message, while it is open. It covers the sheet, on which everything stays. What came meanwhile stands there
     /// once it is gone.
     public private(set) var page: AgreementPage? {
         get { asking.page }
@@ -550,62 +577,92 @@ public final class NewSessionModel: OffersModels {
         newRound()
     }
 
-    /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.
-    private var entry: MachineInfo.Backend? { model.flatMap { model in machine?.info?.backends?.entry(model.backend) } }
+    /// As the computer has it now. By that the sheet says who gets the message, and the same goes out with the start.
+    var entry: MachineInfo.Backend? { model.flatMap { model in machine?.info?.backends?.entry(model.backend) } }
     /// The same, or that of the tapped harness while none of its models is chosen.
     var agent: MachineInfo.Backend? {
         guard let picked, let info = machine?.info else { return entry }
         return info.backends?.first { info.harness(of: $0.id)?.id == picked }
     }
 
-    /// Whether the button of the sheet leads to the page, and only the one there starts. Where the model says who gets the chat, the sheet says it
-    /// itself: right above that button, if there is room for all of it, and if it is what stood at the tap on the model.
+    /// Whether the button of the sheet leads to the page, and only the one there starts. The sheet says it itself, right above that button, where the
+    /// provider allows it, if there is room for all of it, and if it is what the person read there.
     public var needsPage: Bool {
-        if decider != nil { return changeNotice != nil || !isLineSeen }
-        return entry?.provider?.needsPage(isCompared: machine?.info?.supportsDetails == true) == true
+        // That no model is chosen is for no page.
+        !isModelMissing && (changeNotice != nil || isLineSeen == false || providerNeedsPage)
     }
+    private var providerNeedsPage: Bool { entry?.provider?.needsPage(isCompared: machine?.info?.supportsDetails == true) == true }
+    /// Whether that button does something: it opens the page, or starts.
+    public var isReady: Bool { canStart && (needsPage || isLineSeen == true) }
 
-    /// The chosen one by the newest answer, where it says who gets the chat.
-    private var decider: ModelItem? { chosen.flatMap { $0.saysWhoGetsIt ? $0 : nil } }
-    /// Who gets the chat, where the model says it, or that none is chosen. Nil for any other model.
-    public var modelLine: String? {
-        if isModelMissing { return ModelWords.noModelYet }
-        return machine.flatMap { machine in decider.map { ModelWords.whoGetsIt($0, machine.name) } }
+    /// The sentence that was read, for as long as the start is under way: what stands above the button is what the finger is asked for. Only `isStillSo`
+    /// puts another one in its place.
+    private var readWho: WhoGetsIt?
+    private var who: WhoGetsIt? { readWho ?? newestWho }
+    /// By the newest answer. Nil where nothing can be started on what is chosen: the sheet says why then.
+    private var newestWho: WhoGetsIt? {
+        guard let machine, let entry, let chosen else { return nil }
+        return WhoGetsIt(entry, chosen, on: machine.name)
     }
-    /// Above it, where the person tapped the model under another sentence. A tap on the one of now takes it.
+    /// The fallback stands there, and the next answer can say it for sure.
+    private var isWhoToCome: Bool { newestWho?.source == .usually && machine?.saysWhoSoon == true }
+    /// The chosen one by the newest answer, where nobody but the model says who gets the message.
+    private var decider: ModelItem? { entry.flatMap { entry in chosen.flatMap { $0.decides(on: entry) ? $0 : nil } } }
+
+    /// Who gets the message, right above the place, or that no model is chosen. Nil where the provider needs a page, for that says it.
+    public var whoLine: String? {
+        if isModelMissing { return ModelWords.noModelYet }
+        return providerNeedsPage ? nil : who?.sentence
+    }
+    /// What the computer says of the provider besides. Under the chosen model.
+    public var whoGetsIt: String? { whoLine == nil ? nil : who?.more }
+
+    /// The sentence that the person had on screen since they chose this model. By it the sheet knows what is news. Where the model says it, `model`
+    /// has the one of the tap.
+    private var firstWho: WhoGetsIt?
+    /// Above the line, where the person read or tapped another one. That the new one was on screen is not enough: whoever looks away for a moment would
+    /// not know of it. A tap on the row of the model takes it. Nil while a start is under way: the line is the one that was read then.
     public var changeNotice: String? {
-        guard let machine, let model, let decider, !decider.isSaid(as: model) else { return nil }
-        return ModelWords.changedBeforeTheStart(machine.name)
+        guard readWho == nil, whoLine != nil, let machine, let model else { return nil }
+        if let decider { return decider.isSaid(as: model) ? nil : ModelWords.changedBeforeTheStart(machine.name) }
+        guard let firstWho, let newestWho, newestWho != firstWho, !newestWho.isSameCompany(as: firstWho) else { return nil }
+        return newestWho.notice(after: firstWho, on: machine.name)
     }
     /// Both, for VoiceOver to say by itself. Not while the page is open: VoiceOver goes to what that says of it.
     public var spokenChange: String? {
-        guard page == nil, let changeNotice, let modelLine else { return nil }
-        return "\(changeNotice) \(modelLine)"
+        guard page == nil, let changeNotice, let whoLine else { return nil }
+        return "\(changeNotice) \(whoLine)"
     }
+
     /// The last line that was measured, and whether all of it was on screen.
     private var seenLine: (line: String, isWhole: Bool)?
-    private var isLineSeen: Bool { seenLine.map { $0.isWhole && $0.line.isSameId(modelLine) } ?? false }
-    /// What of `modelLine` is on screen, each time that this changes. Until it was measured nobody has seen it.
+    /// Nil until this line was measured. Then nothing starts, and the button does not say "Next" for a blink.
+    private var isLineSeen: Bool? { seenLine.flatMap { $0.line.isSameId(whoLine) ? $0.isWhole : nil } }
+    /// A part of the line, measured while the start is under way, after all of it was seen.
+    @ObservationIgnored private var lateReading: (line: String, reading: Reading)?
+    /// What of `whoLine` is on screen, each time that this changes.
     public func saw(_ reading: Reading, ofLine line: String) {
+        // What was seen at the tap stays seen. The keyboard goes by it, and so does what was said of an earlier try, so the box gets another size, and with
+        // very large letters only the end of the line is in it then. Nothing at all is another thing: something covers the line.
+        let isLate = readWho != nil && isLineSeen == true && line.isSameId(whoLine) && !reading.isComplete && !reading.isEmpty
+        lateReading = isLate ? (line, reading) : nil
+        if isLate { return }
         // Whoever watches would hear of it each time.
         if seenLine.map({ $0.isWhole == reading.isComplete && $0.line.isSameId(line) }) != true { seenLine = (line, reading.isComplete) }
+        guard isLineSeen == true, let who else { return }
+        // Of the fallback and the sentence that names Anthropic the second one counts: with any other one after it, two of the computer differ.
+        if firstWho.map({ $0.source == .usually && who.isSameCompany(as: $0) }) ?? true { firstWho = who }
     }
-    /// Under the chosen model, whole, where there is no page for it. Nil also where the computer does not say it, and for Claude Code on its own models.
-    public var whoGetsIt: String? { needsPage ? nil : (entry?.provider?.ask).map(Exact.shown) }
-
-    /// What the computer calls the entry that it runs on, where it does not say who gets the chat. The id of one is for no person.
-    public var runsOn: String? { model?.saysWhoGetsIt == true ? nil : entry.flatMap { $0.provider == nil ? Exact.shown($0.name) : nil } }
 
     /// Opens the page. Nothing is sent.
     public func next() {
-        guard canStart, !isCovered, needsPage, let machine else { return }
-        (page, isOpen) = (whoGetsItNow(on: machine), false)
+        guard !isUnseenUnsaid, canStart, !isCovered, needsPage else { return }
+        (page, isOpen) = (whoGetsItNow(), false)
     }
     /// Nil where nothing can start with what is chosen. Why stands on the sheet then.
-    private func whoGetsItNow(on machine: MachineModel, note: String? = nil) -> AgreementPage? {
-        guard let entry, chosen != nil, !effortUnavailable else { return nil }
-        if let decider { return AgreementPage(decider, of: entry, on: machine.name, note: note) }
-        return entry.provider == nil ? nil : AgreementPage(entry, note: note)
+    private func whoGetsItNow(note: String? = nil) -> AgreementPage? {
+        guard let entry, let chosen, let newestWho, !effortUnavailable else { return nil }
+        return AgreementPage(newestWho, chosen, of: entry, note: note)
     }
 
     /// Back to the sheet. Nothing was sent, and nothing is remembered.
@@ -617,29 +674,71 @@ public final class NewSessionModel: OffersModels {
     private func backToTheSheet(_ words: String? = nil) {
         (page, outcome) = (nil, words.map { Outcome(words: $0) } ?? whatStays)
     }
+    /// Where the person is. `isFinal`: another tap there would bring the same.
+    func nothingStarted(_ words: String, isFinal: Bool = false) {
+        if page == nil || isFinal { backToTheSheet(withEarlier(words)) } else { page?.stays(withEarlier(words)) }
+    }
 
     /// What of the sentence on the page is on screen, each time that this changes: also when something covers it, and then it is nothing. `page` is
     /// the id for which it was measured.
     public func saw(_ reading: Reading, of page: AgreementPage.ID) { asking.saw(reading, of: page) }
 
-    /// Asks once more who gets the chat, right before the person confirms. Where it is not what they read, nothing is signed. `read`: the model with
-    /// what it said on the page or on the sheet, where it is the one that says it.
+    /// On the button that starts, while the phone waits for a better answer. It is none of `sending`: nothing can be stopped by that.
+    public private(set) var askingWho: String?
+    /// The same before it is there. The button has the room for it before anybody reads above it, so that nothing moves then.
+    public var longestAsking: String? { (page?.entry ?? entry)?.id == "claude-acp" ? machine.map { ModelWords.asking(Exact.shown($0.name)) } : nil }
+
+    /// Asks once more who gets the message, right before the person confirms. Where it is not what they read, nothing is signed. `read`: the model with what
+    /// it said there, where it is the one that says it.
     private func isStillSo(_ read: ModelItem?, on machine: MachineModel) async -> Bool {
-        if let failure = await machine.askForOffer() {
-            let words = withEarlier(machine.words(for: failure))
-            if page == nil { outcome = Outcome(words: words) } else { page?.stays(words) }
-            return false
+        let begin = app.environment.now()
+        while true {
+            if let failure = await machine.askForOffer() {
+                // The photos and files are on the computer already, so it cannot say that nothing was sent.
+                let words = withEarlier((tray.isEmpty ? nil : whyNotWithPhotos(failure, on: machine)) ?? machine.words(for: failure))
+                if page == nil { outcome = Outcome(words: words) } else { page?.stays(words) }
+                return false
+            }
+            // With an effort that is gone nothing starts, whoever gets the message.
+            guard isWhoToCome, !effortUnavailable else { break }
+            guard app.environment.now().timeIntervalSince(begin) < 10 else {
+                machine.nobodyWaitsForWho()
+                break
+            }
+            askingWho = ModelWords.asking(Exact.shown(machine.name))
+            await app.environment.pause(.seconds(2))
         }
-        let now = whoGetsItNow(on: machine)
-        if let read, now?.model?.isSaid(as: read) == true { return true }
-        if read == nil, let read = page?.entry, let now = now?.entry, Agreement(now) == Agreement(read) { return true }
-        showWhoGetsItNow(on: machine)
+        askingWho = nil
+        let was = readWho, now = whoGetsItNow()
+        if let read {
+            if now?.model?.isSaid(as: read) == true { return true }
+        } else if let page {
+            // Of a provider its settings count too, and nobody can read those.
+            if let before = page.entry, let entry = now?.entry, page.who == now?.who, Agreement(entry) == Agreement(before) { return true }
+        } else if let was, let who = now?.who {
+            if who == was { return true }
+            if who.isSameCompany(as: was) {
+                // It says for sure what the other one supposes, or only got too old. So it stands there for a second, and the finger follows, if all of it
+                // has room, and if nothing else came in that second.
+                readWho = who
+                await app.environment.pause(.seconds(1))
+                if isLineSeen == true, isWhoAsRead { return true }
+            }
+        }
+        showWhoGetsItNow(after: was, on: machine)
         return false
     }
 
+    /// Whether the newest answer says what was read, or what is the same company for a person.
+    private var isWhoAsRead: Bool {
+        guard let readWho, let newestWho else { return false }
+        return newestWho == readWho || newestWho.isSameCompany(as: readWho)
+    }
+
     /// It is another one than what was read. What is said now is read before anything is signed, also when it reads the same.
-    private func showWhoGetsItNow(on machine: MachineModel) {
-        guard let now = whoGetsItNow(on: machine, note: withEarlier(ModelWords.changedBeforeTheStart(machine.name))) else { return backToTheSheet() }
+    private func showWhoGetsItNow(after read: WhoGetsIt?, on machine: MachineModel) {
+        let notice = read.flatMap { newestWho?.notice(after: $0, on: machine.name) } ?? ModelWords.changedBeforeTheStart(machine.name)
+        guard let now = whoGetsItNow(note: withEarlier(notice)) else { return backToTheSheet() }
         page = now
     }
 
@@ -657,36 +756,49 @@ public final class NewSessionModel: OffersModels {
 
     // MARK: The start
 
-    /// Asks for a fingerprint, and gives the session that began. Where it has to be read first who gets the chat, this opens the page for that, and
+    /// Asks for a fingerprint, and gives the session that began. Where it has to be read first who gets the message, this opens the page for that, and
     /// counts only once it was read there.
     public func start() async -> SessionItem? {
-        guard page != nil || !needsPage else {
+        guard !isUnseenUnsaid else { return nil }
+        guard page != nil || isReady && !needsPage else {
             next()
             return nil
         }
         // What stands on the sheet at the tap. The person confirms the words of this one, and the same one is sent.
         guard canStart, wordPage == nil, page?.canSign != false, let machine, let model, let named else { return nil }
+        let photos = tray.attachments
         let provider = page == nil ? entry?.provider : page?.entry?.provider
-        // What the person read, on the page or on the sheet, where the model says who gets the chat.
-        let read = page?.model ?? decider
+        // What the person read, on the page or on the sheet, where the model says it.
+        let read = page == nil ? decider : page?.model
+        readWho = page?.who ?? newestWho
         (isBusy, isOpen, outcome) = (true, false, nil)
         // It was read there. At a model without efforts nothing said it, and the start can be in vain.
         if showsEfforts { isEffortLost = false }
         (isFixLost, lostWord) = (false, nil)
         page?.isBusy = true
         defer {
-            isBusy = false
+            (isBusy, hasSentPhotos, readWho, askingWho) = (false, false, nil, nil)
             page?.isBusy = false
+            // From now on what is on screen counts again.
+            if let lateReading { saw(lateReading.reading, ofLine: lateReading.line) }
             takeHeld()
             lookIfDue()
         }
-        if page != nil || read != nil, await !isStillSo(read, on: machine) { return nil }
+        guard await bring(photos, to: machine) else { return nil }
+        // Of a provider that stands above the button the computer compares what was shown, and of everything else nothing.
+        if page != nil || provider == nil, await !isStillSo(read, on: machine) { return nil }
+        // The computer can have said meanwhile that this model sees none, and the sheet says that.
+        if whyNotThese != nil {
+            backToTheSheet()
+            return nil
+        }
         // A tap on the page is one under the sentence there.
         if let read { self.model = read }
+        firstWho = readWho
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var new = NewSession(
             projectId: named.place.project?.id, folder: named.place.picked?.ref, backend: model.backend, model: model.choice?.id, effort: effort,
-            mode: named.isFix ? .fix : .interactive, ownCopy: named.isInCopy, prompt: NewPrompt(text: text), shown: seen(named.place, provider))
+            mode: named.isFix ? .fix : .interactive, ownCopy: named.isInCopy, prompt: NewPrompt(text: text, attachments: photos), shown: seen(named.place, provider))
         if let attempt, attempt.computer == ObjectIdentifier(machine) {
             var retry = new
             retry.prompt.id = attempt.request.prompt.id
@@ -698,17 +810,20 @@ public final class NewSessionModel: OffersModels {
         attempt = (ObjectIdentifier(machine), new)
         isSent = false
         let isRead: @MainActor @Sendable () -> Bool = {
-            // The computer compares a provider with what was shown, and not what a model said.
-            if let read, self.decider?.isSaid(as: read) != true { return false }
+            // The computer compares a provider with what was shown, and nothing of anybody else.
+            if let read {
+                guard self.decider?.isSaid(as: read) == true else { return false }
+            } else if provider == nil {
+                guard self.isWhoAsRead else { return false }
+            }
             // And of who says yes there it compares nothing with what was read.
-            return self.word == named.word && self.page?.isRead ?? !self.needsPage
+            return self.word == named.word && self.page?.isRead ?? (self.isLineSeen == true)
         }
-        let isOneTry = provider != nil || read != nil || named.word != .ask
-        let whom = read?.name ?? (page == nil ? nil : provider?.inWords(on: named.machine))
+        // Until the last photo or file is there somebody can have gone to something else, and a finger counts for what was in sight.
+        let mayAsk: @MainActor @Sendable () -> Bool = { (photos.isEmpty || self.isInSight(on: machine)) && isRead() }
         // What a person read of who gets it counts for one question.
         let answer = await machine.start(
-            new, word: named.word, reason: FolderWords.reason(named, with: whom), isOneTry: isOneTry, mayAsk: page == nil && read == nil && named.word == .ask ? nil : isRead,
-            onSending: { self.isSent = $0 })
+            new, word: named.word, reason: FolderWords.reason(named, with: readWho?.whom), isOneTry: true, mayAsk: mayAsk, onSending: { self.isSent = $0 })
         switch answer {
         case .success(let summary): return began(summary, named, new.prompt.id, on: machine)
         case .failure(.startedBefore(let session)): return await startedBefore(session, named, new.prompt.id, on: machine)
@@ -764,7 +879,7 @@ public final class NewSessionModel: OffersModels {
         // That it was not agreed to is said of what was shown, and never of a start whose message went out.
         let isRecorded = [
             "start_failed", "project_rules_unreadable", "folder_changed", "agreement_needed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed",
-            "queue_full", "permissions_refused", "permissions_changed",
+            "queue_full", "permissions_refused", "permissions_changed", "attachment_missing",
         ].contains(code)
         let isUnsure = failure.mayHaveRun && isSent && !isRecorded
         var about: Outcome.About? =
@@ -789,7 +904,8 @@ public final class NewSessionModel: OffersModels {
             unsure[id] = nil
         }
         if isUnsure { mayHaveBegun(id, named.word) }
-        var words = words(for: failure, machine, inDoubt: isUnsure ? unsure[id] : nil)
+        let ofPhotos = tray.isEmpty ? nil : whyNotWithPhotos(failure, on: machine)
+        var words = ofPhotos.map(withEarlier) ?? words(for: failure, machine, inDoubt: isUnsure ? unsure[id] : nil)
         if isWordRefused, named.word != .ask {
             // It stands at the row too, for whoever goes there next.
             let why = machine.words(for: failure)
@@ -797,11 +913,13 @@ public final class NewSessionModel: OffersModels {
         }
         // Without an answer the words of the computer have to do.
         if failure.needsAgreement, await machine.readOffer() {
-            if page != nil { return showWhoGetsItNow(on: machine) }
-            if modelUnavailable { return backToTheSheet() }
+            if let page { return showWhoGetsItNow(after: page.who, on: machine) }
+            // This start is over, so the line is the one of now. Right above another sentence stands that it changed.
+            readWho = nil
+            if modelUnavailable || changeNotice != nil { return backToTheSheet() }
             outcome = Outcome(words: withEarlier(ModelWords.changedBeforeTheStart(machine.name)), about: .choice)
         // It did not go out, or was too late. Whoever is on the page can tap once more there.
-        } else if page != nil, code == "nonce_refused" || !isSent && !failure.isFinal {
+        } else if page != nil, ["nonce_refused", "attachment_missing"].contains(code) || !isSent && !failure.isFinal {
             page?.stays(words)
         } else {
             // A local model in Claude Code has no entry that could say why it is off.
@@ -813,15 +931,15 @@ public final class NewSessionModel: OffersModels {
 
     /// The same with that an earlier try may have started a session, where one may. On a line of its own: the words of the computer can end with a
     /// command, and nothing may be put to that.
-    private func withEarlier(_ words: String) -> String { unsure.isEmpty ? words : "\(words)\n\(Self.earlier)" }
+    func withEarlier(_ words: String) -> String { !mayHaveStarted ? words : "\(words)\n\(Self.earlier)" }
 
     /// Whoever reads only that this try failed would start a second session beside one that runs. `inDoubt`: this one may have started one, in which this
     /// one says yes.
     private func words(for failure: MachineFailure, _ machine: MachineModel, inDoubt: SessionSummary.Permissions?) -> String {
         let isTooLate = if case .refused(_, "nonce_refused", _) = failure { true } else { false }
         // Where something else than the time can be the reason, the other words say both.
-        let isOneTry = (entry?.provider != nil || decider != nil) && word == .ask
-        let words = isTooLate && isOneTry ? ModelWords.tooLateToStart : machine.words(for: failure)
+        let isOnlyLate = (entry?.provider != nil || decider != nil) && word == .ask
+        let words = isTooLate && isOnlyLate ? ModelWords.tooLateToStart : machine.words(for: failure)
         if unsure.isEmpty { return words }
         if case .notConfirmed = failure {
             return "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions."

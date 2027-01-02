@@ -52,7 +52,7 @@ enum StartPage: String, CaseIterable {
     private static let many = [
         FakeMachine.Provider("studio", ["qwen3.8-27b", "gpt-oss-20b"], address: "here", isHere: true), FakeMachine.Provider("pc", pc, address: "there"),
         FakeMachine.Provider("lab", ["llama-5-405b"], address: "far", isRunning: false),
-        FakeMachine.Provider("anthropic", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5"], hasKey: true),
+        FakeMachine.Provider("anthropic", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5"], hasKey: true, sees: ["claude-sonnet-5-5": true]),
     ]
     private static let few = [
         FakeMachine.Provider("studio", ["qwen3.8-27b"], address: "here", isHere: true), FakeMachine.Provider("anthropic", ["claude-opus-5-5", "claude-sonnet-5-5"], hasKey: true),
@@ -93,6 +93,7 @@ enum StartPage: String, CaseIterable {
             await demo.studio.set(isReachable: false)
             try await reach { new.machine?.reach.isHopeful == false }
         case .underWay:
+            try await reach { new.isReady && !new.needsPage }
             await demo.studio.hold("/sessions")
             Task { await new.start() }
             try await reach { await demo.studio.isHolding && new.isBusy }
@@ -112,7 +113,7 @@ enum StartPage: String, CaseIterable {
         case .next, .pageUnfolded, .away: new.needsPage && new.allModels == nil
         case .thirty, .thirtyUnfolded, .thirtyLarge: new.allModels == ModelWords.all(30) && !new.trail.isEmpty
         case .fromTheList: true
-        case .all, .allUnfolded, .allLarge, .underWay: new.allModels == ModelWords.all(30) && !new.needsPage && new.whoGetsIt != nil
+        case .all, .allUnfolded, .allLarge, .underWay: new.allModels == ModelWords.all(30) && !new.needsPage && new.whoLine != nil
         }
     }
 

@@ -260,7 +260,7 @@ struct AskingExamples: Decodable {
 
     @Test(arguments: words) func everyChangeIsRead(word: SessionSummary.Permissions) throws {
         let events = try AskingExamples.read(word).events
-        #expect(events.count == (word == .auto ? 16 : 8))
+        #expect(events.count == (word == .auto ? 17 : 8))
         for payload in events {
             let change = try #require(PermissionsChanged(payload: payload))
             #expect([change.from, change.to] == (payload["from"] == "ask" ? [.ask, word] : [word, .ask]))

@@ -10,6 +10,8 @@ public struct ConversationItem: Identifiable, Equatable, Sendable {
     public var printed: [String] = []
     /// One for each changed file of a call.
     public var diffs: [LineDiff] = []
+    /// What nobody can see of the words of a person. Nil where there is nothing of it.
+    public var unseen: Unseen?
 
     public var id: Int64 { row.position }
     public var added: Int { diffs.reduce(0) { $0 + $1.added } }
@@ -24,6 +26,7 @@ actor Renderer {
         rows.map { row in
             var item = ConversationItem(row: row)
             switch row.content {
+            case .prompt(let text, _): item.unseen = Unseen(text)
             case .agent(let text, _), .thought(let text, _):
                 item.blocks = blocks(of: text, at: row.position)
             case .tool(let call):

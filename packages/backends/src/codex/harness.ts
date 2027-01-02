@@ -58,6 +58,7 @@ export const CODEX_HARNESS: AcpHarness = {
     return [codex];
   },
   options: { model: "model", effort: "reasoning_effort" },
+  planPool: "codex",
   signInState: askSignIn,
 };
 

@@ -3,8 +3,8 @@ import MonadKit
 import Observation
 
 extension MachineInfo.Provider {
-    /// Whether who gets a new chat stands on a page of its own, and only a tap under that starts it. Of any other the sheet says it under the
-    /// chosen model. The one place that decides this. In a chat that is there already the page comes when the computer asks for it.
+    /// Whether who gets a new chat stands on a page of its own, and only a tap under that starts it. Of any other the sheet says it right above
+    /// its button. The one place that decides this. In a chat that is there already the page comes when the computer asks for it.
     ///
     /// `isCompared`: the computer takes what was shown and starts nothing where that is not so any more. An older one starts with whatever its
     /// settings say by then, and only the page looks at them once more before anything is signed.
@@ -20,16 +20,18 @@ extension [MachineInfo.Backend] {
     func entry(_ id: String) -> MachineInfo.Backend? { first { $0.id.isSameId(id) } }
 }
 
-/// Who gets a whole chat, in the computer's words, and whether the person has read that. It is the same for a chat that is there and for a new one: a
-/// tap counts only under this.
+/// Who gets a whole chat or the first message of a new one, and whether the person has read that. It is the same for both: a tap counts only under
+/// this.
 public struct AgreementPage: Identifiable, Equatable, Sendable {
     /// Another one each time that all of it has to be read again. Whatever measures the text on the screen begins anew with it.
     public private(set) var id = UUID()
     /// The model as the computer had it when the page opened. Nothing that comes later changes it under the eyes of the person: the computer
     /// compares what is signed with what holds by then. Nil where nobody gets anything: then the page is a text of this app.
     public let entry: MachineInfo.Backend?
-    /// The same, where the model says who gets the chat and not the entry.
+    /// The same, where the model says who gets the message and not the entry.
     let model: ModelItem?
+    /// Who gets the message of a new session. Nil in a chat that is there, and where nobody gets anything.
+    let who: WhoGetsIt?
     /// Which model, or what is chosen.
     public let title: String
     /// Who gets the chat, in whole. Nothing of the app stands beside it. A text of the app can have more than one paragraph.
@@ -48,15 +50,19 @@ public struct AgreementPage: Identifiable, Equatable, Sendable {
     public var sentence: String { paragraphs.joined(separator: "\n\n") }
 
     init(_ entry: MachineInfo.Backend, note: String? = nil) {
-        (self.entry, model, title, paragraphs, self.note) = (entry, nil, Exact.shown(entry.name), [Exact.shown(entry.provider?.ask ?? "")], note)
+        (self.entry, model, who, title, paragraphs, self.note) = (entry, nil, nil, Exact.shown(entry.name), [Exact.shown(entry.provider?.ask ?? "")], note)
     }
 
-    init(_ model: ModelItem, of entry: MachineInfo.Backend, on machine: String, note: String? = nil) {
-        (self.entry, self.model, title, paragraphs, self.note) = (entry, model, Exact.shown(model.name), [ModelWords.whoGetsIt(model, machine)], note)
+    /// Before a new session. `model`: the chosen one as the computer has it now.
+    init(_ who: WhoGetsIt, _ model: ModelItem, of entry: MachineInfo.Backend, note: String? = nil) {
+        (self.entry, self.model, self.who, self.note) = (entry, model.decides(on: entry) ? model : nil, who, note)
+        (title, paragraphs) = (Exact.shown(entry.provider == nil ? model.name : entry.name), [who.sentence, who.more].compactMap(\.self))
     }
 
     /// A text of the app's own, about nobody who gets anything.
-    init(title: String, paragraphs: [String], note: String? = nil) { (entry, model, self.title, self.paragraphs, self.note) = (nil, nil, title, paragraphs, note) }
+    init(title: String, paragraphs: [String], note: String? = nil) {
+        (entry, model, who, self.title, self.paragraphs, self.note) = (nil, nil, nil, title, paragraphs, note)
+    }
 
     fileprivate mutating func saw(_ reading: Reading) { (self.reading, canSign) = (reading, false) }
 

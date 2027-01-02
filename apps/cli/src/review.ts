@@ -2,7 +2,6 @@ import { diffBetween, execFile } from "@aaroncx/checks";
 import { onlyTalks, SAFE_GIT_ARGS } from "@aaroncx/engine";
 import { methods } from "@agentclientprotocol/sdk";
 import {
-  REPLAY_COUNT_META_KEY,
   ReviewStreamLineSchema,
   type EventRecord,
   type ReviewFinding,
@@ -17,7 +16,7 @@ import { connectAcp, InteractiveSession } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon, setSessionMode } from "./daemon.ts";
 import { fetchPrMetadata, ghBin, resolveTrust } from "./gh.ts";
 import { postReview } from "./post.ts";
-import { displayLine, displayProse, exitPrinted, Renderer } from "./render.ts";
+import { displayLine, displayProse, exitPrinted, Renderer, replayOf } from "./render.ts";
 
 /**
  * monad review <pr>: the CLI half of the review playbook. The playbook lives
@@ -319,8 +318,7 @@ export async function enterFixLoop(
     cwd: record.cwd,
     mcpServers: [],
   });
-  const rawCount = loaded?._meta?.[REPLAY_COUNT_META_KEY];
-  renderer.beginLive(typeof rawCount === "number" && rawCount >= 0 ? rawCount : 0);
+  renderer.beginLive(...replayOf(loaded));
   interactive.bind(session, record.id);
   const told = await interactive.sendPrompt(FIX_MODE_PROMPT);
   if (options.prompt !== undefined) {

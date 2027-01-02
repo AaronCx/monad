@@ -127,8 +127,10 @@ import Testing
 
     @Test func theFingerIsForThisWordAndThisPlace() {
         #expect(AskingWords.reason(ofAStartIn: "monad", on: "Mac mini", .auto) == "Start a session in which Claude decides, in \u{201C}monad\u{201D} on Mac mini")
-        #expect(AskingWords.reason(ofAStartIn: "monad", on: "Mac mini", .skip, with: "Anthropic, paid by use")
+        #expect(AskingWords.reason(ofAStartIn: "monad", on: "Mac mini", .skip, with: .init(name: "Anthropic, paid by use"))
             == "Start a session in which nothing asks, in \u{201C}monad\u{201D} on Mac mini, with \u{201C}Anthropic, paid by use\u{201D}")
+        #expect(AskingWords.reason(ofAStartIn: "monad", on: "Mac mini", .auto, with: .init(how: "maybe not with", name: "Anthropic"))
+            == "Start a session in which Claude decides, in \u{201C}monad\u{201D} on Mac mini, maybe not with \u{201C}Anthropic\u{201D}")
         #expect(AskingWords.reason(ofChoosing: .auto, title: "Build fix", folder: "monad", on: "Mac mini") == "Let Claude decide in \u{201C}Build fix\u{201D}, in \u{201C}monad\u{201D} on Mac mini")
         #expect(AskingWords.reason(ofChoosing: .skip, title: "Build fix", folder: "monad", on: "Mac mini") == "Let nothing ask in \u{201C}Build fix\u{201D}, in \u{201C}monad\u{201D} on Mac mini")
         #expect(AskingWords.reason(ofChoosing: .auto, title: nil, folder: "monad", on: "Mac mini") == "Let Claude decide in a session in \u{201C}monad\u{201D} on Mac mini")
@@ -145,7 +147,7 @@ import Testing
             for words in [
                 AskingWords.reason(ofAStartIn: long, on: computer, word), AskingWords.reason(ofChoosing: word, title: long, folder: long, on: computer),
                 AskingWords.reason(ofChoosing: word, title: nil, folder: long, on: computer), AskingWords.reason(ofChoosing: word, title: "Build fix", folder: long, on: computer),
-                AskingWords.reason(ofAStartIn: long, on: "Mac mini", word, with: "Anthropic, paid by use"), AskingWords.reason(ofAStartIn: long, of: long, on: computer, word),
+                AskingWords.reason(ofAStartIn: long, on: "Mac mini", word, with: .init(name: "Anthropic, paid by use")), AskingWords.reason(ofAStartIn: long, of: long, on: computer, word),
             ] {
                 #expect(words.count < 100 && chosen.allSatisfy(words.contains) && words.contains("\u{201C}ww") && words.contains("...\u{201D}"), "\(words.count) \(words)")
                 #expect(words.contains("on \(computer)") || words.contains("on Mac mini, with \u{201C}Anthropic, paid by use\u{201D}"), "\(words)")

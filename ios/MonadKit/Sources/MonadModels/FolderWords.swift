@@ -24,14 +24,16 @@ public enum FolderWords {
         }
     }
 
-    /// What a person reads before the finger. A chat is named as one: had the folder got lost on the way, it is noticed here. `whom`: who gets it,
-    /// where that stood on a page of its own, or the model where that decides it.
-    static func reason(_ start: NamedPlace, with whom: String? = nil) -> String {
+    /// What a person reads before the finger. A chat is named as one: had the folder got lost on the way, it is noticed here. `whom`: who gets it. Where
+    /// there is no room for all of that the folder gives way, for the line above the button has it whole. What fix mode does comes after it.
+    static func reason(_ start: NamedPlace, with whom: WhoGetsIt.Whom? = nil) -> String {
         if start.word != .ask { return AskingWords.reason(ofAStartIn: start.whichOne, of: start.area, on: start.machine, start.word, with: whom) }
-        let whom = whom.map { ", with \(Exact.item($0))" } ?? ""
-        if case .chat = start.place { return "Start a chat on \(start.machine)\(whom)" }
-        let place = "\(Exact.quoted(start.name))\(start.path.map { " at \(Exact.quoted($0))" } ?? "")\(start.area.map { " of \(Exact.quoted($0))" } ?? "")"
-        return "Start a session in \(place) on \(start.machine)\(whom)\(start.isFix ? ". It changes files by itself, in a copy" : "")"
+        let end = " on \(start.machine)\(whom.map { ", \($0.how) \($0.shortName)" } ?? "")"
+        if case .chat = start.place { return "Start a chat\(end)" }
+        let begin = "Start a session in ", room = AskingWords.roomForAll - begin.count - end.count
+        var place = "\(Exact.quoted(start.name))\(start.path.map { " at \(Exact.quoted($0))" } ?? "")\(start.area.map { " of \(Exact.quoted($0))" } ?? "")"
+        if place.count > room { place = AskingWords.place(start.whichOne, of: start.area, room: room) }
+        return "\(begin)\(place)\(end)\(start.isFix ? ". It changes files by itself, in a copy" : "")"
     }
 
     // MARK: Why nothing starts there

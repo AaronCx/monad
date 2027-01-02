@@ -42,10 +42,8 @@ public enum ModelWords {
 
     /// At the models, where none is marked.
     public static let chooseAModel = "Choose a model. It decides who gets this chat."
-    /// Above the button that starts, where else stands who gets the chat.
+    /// Above the button that starts, where else stands who gets the message.
     static let noModelYet = "No model is chosen yet."
-    /// Of a model that says it itself, in the computer's words.
-    static func whoGetsIt(_ model: ModelItem, _ machine: String) -> String { model.note.map(Exact.shown) ?? "\(machine) does not say who gets this chat." }
     /// Above the models of a provider. `isAlone`: no other one is on the computer itself.
     static func title(_ provider: MachineInfo.Provider, on machine: String, isAlone: Bool) -> String {
         guard provider.here, isAlone else { return Exact.shown(provider.inWords(on: machine)) }
@@ -165,6 +163,8 @@ public enum ModelWords {
     /// At its text, where that is not said to wait.
     public static let didNotArrive = "The agent did not get this."
     static let tooLong = "\(didNotArrive) The chat is too long for its model."
+    /// Why it has no button. The app that sent it can send all of it once more.
+    static let hasOtherFile = "\(didNotArrive) The message has a file that this app cannot send."
 
     /// The computer says of a message that waits why it does. The row stays in the conversation when that message has gone out.
     static let messageHeld = "A message had to wait. The computer said:"

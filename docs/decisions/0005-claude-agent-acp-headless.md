@@ -265,6 +265,23 @@ process, SIGKILL after the grace period, and every caller waits for the same exi
 second close returned at once). On Windows the first signal is already TerminateProcess. Not
 measured: whether the real `claude.exe` below the adapter exits when the adapter is killed.
 
+Since 2026-12-31 a close also waits for Claude Code itself, which the adapter starts (RULE
+endPrograms in packages/backends/src/process-tree.ts). MEASURED on macOS with 0.119.2 and a model on
+loopback: the adapter ends after about 0.01 s and hands the SIGTERM on, and Claude Code is gone
+after 0.05 s, after 1.5 s where a command of its own in the background does not listen to SIGTERM,
+and after 2.1 s where a command runs that it waits for. An adapter that got a SIGKILL hands nothing
+on: with a command running, Claude Code and the command both went on for as long as they were
+watched. Told with a SIGTERM of monad's, it ended the command, and then itself after 2 to 3.5 s. So
+monad looks who the adapter has started before each message and before it closes the connection,
+tells Claude Code where the adapter was ended by a signal, also when it crashed and nobody closes
+the session, and ends with SIGKILL what is still there after 5 s. It goes by the number and the
+moment the program began, so no other one that got the number is ended. Commands that left Claude
+Code (`&`, `nohup`) are not touched, and neither are those of a Claude Code that needed the SIGKILL.
+The look is a `ps` on macOS (5 to 10 ms) and `/proc` on Linux. On Windows there is none, and a close
+waits for the adapter alone, as before. Where a look fails once the adapter is gone, monad still waits
+for Claude Code, by its number alone, but sends it no signal, and after 5 s its log says so. A `ps` gets
+one second: monadd waits for it on the spot, so one that hangs would hold up every session and phone.
+
 MEASURED on `windows-latest`: a write to the vendor's stdin is pending at first, and rejects with
 EPIPE when the vendor goes away. The stdin adapter dropped those promises, so monadd died of an
 unhandled rejection in 19 of 40 graceful shutdowns with a held permission request; it now hands

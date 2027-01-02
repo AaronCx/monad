@@ -50,6 +50,37 @@ extension XCUIApplication {
         field.typeText(text)
     }
 
+    /// "Photos" or "Files", out of the menu of the paper clip. On a busy Mac a tap can come to nothing.
+    func pick(_ what: String) {
+        let clip = buttons["Add photos or files"].firstMatch, entry = buttons[what].firstMatch
+        XCTAssert(clip.waitForExistence(timeout: 10), "no way to add \(what.lowercased())")
+        for _ in 0..<3 {
+            clip.tap()
+            if entry.waitForExistence(timeout: 8) { break }
+        }
+        XCTAssert(entry.exists, "no menu came")
+        entry.tap()
+    }
+
+    /// Something in the row that scrolls beside what stops and sends. The row moves under a finger, and they stay where they are.
+    func bringIn(_ wanted: XCUIElement) {
+        let send = buttons["Send"].firstMatch
+        var isIn: Bool {
+            let (place, end) = (wanted.frame, send.frame.minX)
+            // The name of a model can be wider than the row.
+            return wanted.isHittable && (place.minX >= frame.minX && place.maxX <= end || place.width > end - frame.minX - 40)
+        }
+        for _ in 0..<12 {
+            if isIn { break }
+            let (place, all, end) = (wanted.frame, frame, send.frame.minX), isFurther = place.maxX > end
+            // No further than it has to go, or a wide one is out at the other end then. iOS needs some of the way to see what the finger wants.
+            let way = min(all.width * 0.3, (isFurther ? place.maxX - end : max(0, all.minX - place.minX)) + 24)
+            let from = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: all.width * (isFurther ? 0.6 : 0.2), dy: place.midY - all.minY))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: isFurther ? -way : way, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssert(isIn, "\(wanted.label) cannot be reached: \(wanted.frame)")
+    }
+
     /// The field on the page with all models.
     var modelSearch: XCUIElement { descendants(matching: .any)["models.search"].firstMatch }
 
@@ -92,6 +123,8 @@ extension XCUIElement {
     /// What was typed can stand in the field a moment after the last key.
     func waitForValue(_ text: String) -> Bool { waits(NSPredicate(format: "value == %@", text)) }
     func waitForValue(containing text: String) -> Bool { waits(NSPredicate(format: "value CONTAINS %@", text)) }
+    /// An empty one can come as none at all.
+    func waitForNoValue() -> Bool { waits(NSPredicate(format: "value == nil OR value == ''")) }
 
     /// One look into the app takes seconds on a busy machine. The time can be over before the first one has ended, so what
     /// counts is the last look and not the clock.
@@ -492,7 +525,8 @@ final class DemoTests: XCTestCase {
         // With a text in it, a swipe does not close it.
         app.swipeDown()
         XCTAssert(sees("Look around", timeout: 5) || app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Look around'")).firstMatch.exists, "a swipe took the text away")
-        XCTAssert(app.buttons["Start"].waitForExistence(timeout: 5))
+        // Once the line above it was on screen.
+        XCTAssert(app.buttons["Start"].wait(for: \.isEnabled, toEqual: true, timeout: 15))
         app.buttons["Start"].tap()
         // The sheet goes and the session comes, and a Mac with much to do took 40 s for that.
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 60), "the session did not open")
@@ -533,6 +567,7 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(app.buttons["Opus 5.5"].firstMatch.isSelected)
         XCTAssert(app.buttons["Effort, Default"].firstMatch.isSelected, "an effort is chosen that nobody asked for")
         XCTAssert(choose("Effort, High").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssert(app.buttons["Start"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         app.buttons["Start"].firstMatch.tap()
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 60), "the session did not open")
         XCTAssert(sees("Look around"))
@@ -1106,15 +1141,28 @@ final class DemoTests: XCTestCase {
         XCTFail("\(message): it is at \(frame), and \(place) can be read")
     }
 
+    /// The title folds away when a page was scrolled, and the next one begins where the title was. With the largest letters it can end below the screen.
+    private func checkThatItBeginsOnTheScreen(_ wanted: XCUIElement, _ message: String) {
+        let top = app.navigationBars.allElementsBoundByIndex.map(\.frame.minY).min() ?? 0, middle = app.frame.height / 2
+        var place = wanted.frame.minY
+        for _ in 0..<10 where !(top..<middle).contains(place) {
+            Thread.sleep(forTimeInterval: 0.3)
+            place = wanted.frame.minY
+        }
+        XCTAssert((top..<middle).contains(place), "\(message): it begins at \(place), and not between \(top) and \(middle)")
+    }
+
     private func press(_ id: String) { reach(id).tap() }
 
     /// As a person at both does it: the six of the phone on the computer, and then the four of the computer on the phone.
-    private func compareTheDigits(wrongFirst: Bool = false) {
+    private func compareTheDigits(with host: String = "shed.example.ts.net", wrongFirst: Bool = false) {
         let shown = element("pair.six")
         XCTAssert(shown.waitForExistence(timeout: 15), "no digits")
         let six = shown.label.filter(\.isNumber)
         XCTAssertEqual(six.count, 6)
-        XCTAssert(sees("shed.example.ts.net"))
+        // By itself, because the code has it too.
+        XCTAssert(app.staticTexts[host].firstMatch.waitForExistence(timeout: 5), "it does not say with whom")
+        XCTAssertFalse(text("That name was not checked.").exists, "it doubts a name that is true, or that nobody said")
         app.write(six, in: reach("demo.six"))
         let said = element("demo.said")
         XCTAssert(said.waitForExistence(timeout: 10), "the computer says nothing")
@@ -1177,6 +1225,71 @@ final class DemoTests: XCTestCase {
         }
         compareTheDigits()
         seesTheNewComputer()
+    }
+
+    /// It is not in Tailscale, so the phone names the address at which it showed the key. Afterwards the list of the computers says how to reach it on the go
+    /// too, and once the phone has left the house that it can only be found there.
+    func testAComputerIsPairedWithoutTailscale() {
+        addAComputer(["-pairsAtHome", "YES"])
+        XCTAssert(element("demo.code").waitForExistence(timeout: 10) && !element("demo.link").exists, "its code cannot be copied")
+        press("demo.show")
+        compareTheDigits(with: "192.168.50.30")
+        seesTheNewComputer()
+
+        /// Opens the list of the computers, and scrolls to what it says of this one.
+        func reads(_ line: String, _ command: String? = nil) {
+            app.buttons["Settings"].firstMatch.tap()
+            let words = text(line), last = command.map { app.staticTexts[$0].firstMatch } ?? words
+            XCTAssert(words.waitForExistence(timeout: 30), "the list of the computers does not say: \(line)")
+            XCTAssert(last.waitForExistence(timeout: 10), "the command is missing")
+            for _ in 0..<8 where !visible.contains(last.frame) { app.scrollOn() }
+            XCTAssert(visible.contains(words.frame) && visible.contains(last.frame), "the line is at \(words.frame), and its end at \(last.frame)")
+            app.buttons["Close"].firstMatch.tap()
+            XCTAssert(words.waitForNonExistence(timeout: 10), "the sheet is still there")
+        }
+        reads("Only in the same network. To reach it on the go too, it needs Tailscale, here and there, or a relay of yours.", "monad device expose")
+        app.buttons["Leave home"].tap()
+        reads("Can be reached only at home")
+        app.buttons["Come home"].tap()
+        reads("Only in the same network.", "monad device expose")
+    }
+
+    /// What such a computer shows is for the camera alone. As a text it can have come from anybody, with the keys of somebody else in it.
+    func testTheCodeOfTheScreenIsNotPasted() {
+        addAComputer(["-pairsAtHome", "YES"])
+        let shown = element("demo.code")
+        XCTAssert(shown.waitForExistence(timeout: 10), "no code")
+        let code = shown.label
+        XCTAssert(code.hasPrefix("monad-pair://v3?"), code)
+        let paste = app.buttons["Paste the link instead"].firstMatch
+        for _ in 0..<6 where !paste.isHittable { app.swipeDown(velocity: .slow) }
+        paste.tap()
+        let field = app.alerts.firstMatch.secureTextFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(code)
+        app.tapInTheAlert("Continue")
+        XCTAssert(sees("This link works only as a code in front of the camera. Scan it on the computer's own screen."), "nothing says why it was not taken")
+        checkThatItBeginsOnTheScreen(element("pair.problem"), "why it was not taken")
+        XCTAssert(app.staticTexts["monad device pair"].firstMatch.exists && !element("pair.six").exists, "the page of the camera is gone")
+        // The same one in front of the camera.
+        press("demo.show")
+        XCTAssert(element("pair.six").waitForExistence(timeout: 15), "the camera does not take it either")
+    }
+
+    /// iOS keeps the app out of the local network, and only a person can change that. Also with the largest letters it is said, and the button is there.
+    func testAPhoneThatIsNotLetIntoTheNetworkAtHome() {
+        for letters in [[], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]] {
+            addAComputer(["-pairsAtHome", "YES", "-allowsHome", "NO"] + letters)
+            press("demo.show")
+            XCTAssert(sees("This phone does not let monad use the local network, and the computer is there. Allow it in Settings."), "nothing says what is in the way")
+            let (why, open) = (element("pair.problem"), app.buttons["Open Settings"].firstMatch)
+            XCTAssert(open.wait(for: \.isHittable, toEqual: true, timeout: 10), "no way to where it can be allowed")
+            checkItsSize(open)
+            checkThatItBeginsOnTheScreen(why, "what is in the way")
+            XCTAssert(sees("Connecting to 192.168.50.30"), "the pairing does not go on")
+            app.terminate()
+        }
     }
 
     /// The pairing goes on without its screen, and nothing of it is lost.
@@ -1313,16 +1426,27 @@ final class DemoTests: XCTestCase {
 
     /// The phone leaves the house. Only the list of the computers says that Studio is reached in another way now, and a message arrives as at home.
     func testAMessageArrivesAfterThePhoneLeftHome() {
-        start(["-home", "YES"])
+        leaveHomeAndSend(["-home", "YES"], home: "In the same network, without Tailscale", away: "Through Tailscale")
+    }
+
+    /// The same without Tailscale there. Studio has named a relay.
+    func testAMessageArrivesThroughARelay() {
+        leaveHomeAndSend(
+            ["-home", "YES", "-relay", "YES"], home: "In the same network, without Tailscale. On the go, through Tailscale or the relay.", away: "Through the relay")
+    }
+
+    /// `home`, `away`: what the list of the computers says before and after that.
+    private func leaveHomeAndSend(_ arguments: [String], home: String, away: String) {
+        start(arguments)
         func isReached(_ way: String) {
             app.buttons["Settings"].firstMatch.tap()
             XCTAssert(app.staticTexts[way].waitForExistence(timeout: 15), "the list of the computers does not say: \(way)")
             app.buttons["Close"].firstMatch.tap()
             XCTAssert(app.staticTexts[way].waitForNonExistence(timeout: 10), "the sheet is still there")
         }
-        isReached("In the same network, without Tailscale")
+        isReached(home)
         app.buttons["Leave home"].tap()
-        isReached("Through Tailscale")
+        isReached(away)
         open("Names for a sourdough starter")
         XCTAssert(composer.waitForExistence(timeout: 10))
         app.write("Make it shorter", in: composer)

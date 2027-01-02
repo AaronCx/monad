@@ -5,10 +5,10 @@ import Testing
 @testable import MonadKit
 
 /// A line that only notes what goes out on it, and does with that what the test says.
-private final class NotingLine: Transport {
+final class NotingLine: Transport {
     enum What { case answers(Int), breaks(Break), holds }
 
-    private struct Held { let path: String, go: CheckedContinuation<Void, any Error> }
+    private struct Held { let path: String, go: CheckedContinuation<Int, any Error> }
     private struct State {
         var does = What.answers(200)
         var sent: [String] = []
@@ -41,11 +41,11 @@ private final class NotingLine: Transport {
     func before(_ next: @escaping @Sendable () -> Void) { state.withLock { $0.before = next } }
     func loses(_ path: String, hasBegun: Bool = false) { state.withLock { $0.lost = (path, hasBegun) } }
     /// Answers whoever waits for this.
-    func letGo(_ path: String) { take { $0.path == path }.forEach { $0.go.resume() } }
-    /// The connection of all who wait for this is gone.
-    func breakAll(_ path: String) {
-        tell(.broke)
-        take { $0.path == path }.forEach { $0.go.resume(throwing: URLError(.networkConnectionLost)) }
+    func letGo(_ path: String, _ status: Int = 200) { take { $0.path == path }.forEach { $0.go.resume(returning: status) } }
+    /// The connection of all who wait for this is gone, or there was none.
+    func breakAll(_ path: String, _ how: Break = .broke) {
+        tell(how)
+        take { $0.path == path }.forEach { $0.go.resume(throwing: URLError(how == .broke ? .networkConnectionLost : .cannotConnectToHost)) }
     }
 
     private func end(_ path: String) { take { $0.path == path }.forEach { $0.go.resume(throwing: URLError(.cancelled)) } }
@@ -76,7 +76,7 @@ private final class NotingLine: Transport {
             tell(how)
             throw URLError(how == .broke ? .networkConnectionLost : .cannotConnectToHost)
         case .holds:
-            try await withTaskCancellationHandler {
+            let status = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { go in
                     state.withLock { state in
                         state.sent.append(path)
@@ -87,7 +87,7 @@ private final class NotingLine: Transport {
             } onCancel: {
                 end(path)
             }
-            return HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         }
     }
 
@@ -242,8 +242,11 @@ private final class Place: Sendable {
         return net
     }
 
-    func ways(_ addresses: [HomeAddress] = [studio], known: [PhoneNetwork] = []) -> WaysTransport {
-        WaysTransport(tailnet: tailnet, signKey: Data(), homes: SavedHomes(addresses: addresses, networks: known), net: net) { [self] in
+    /// `isAlone`: nobody answers in the place of Tailscale, which has no other way for this computer.
+    func ways(_ addresses: [HomeAddress] = [studio], known: [PhoneNetwork] = [], isAlone: Bool = false) -> WaysTransport {
+        if isAlone { tailnet.from(now: .breaks(.notMade)) }
+        let homes = SavedHomes(addresses: addresses, networks: known)
+        return WaysTransport(tailnet: tailnet, signKey: Data(), homes: homes, isAlone: isAlone, net: net) { [self] in
             state.withLock { $0.changes += 1 }
         }
     }
@@ -252,6 +255,9 @@ private final class Place: Sendable {
     func rests(after looks: Int) async throws {
         try await eventually("the end of \(looks) looks") { state.withLock { $0.pauses == (2 * looks, 2 * looks) } }
     }
+
+    /// So many who waited for the time have heard that it is over: the first of a look is its step.
+    func hears(_ count: Int) async throws { try await eventually("\(count) that wait no more") { state.withLock { $0.pauses.over } == count } }
 
     /// Lets time go by when so many wait for it: the end of the look, and before that its next step.
     func pass(_ milliseconds: Int, waiting: Int) async throws {
@@ -262,31 +268,31 @@ private final class Place: Sendable {
 
 extension Task {
     /// What it gives. A test whose time is over ends it too, or that test would never be red.
-    fileprivate var end: Success {
+    var end: Success {
         get async throws { try await withTaskCancellationHandler { try await value } onCancel: { cancel() } }
     }
 }
 
-extension WaysTransport {
+extension Transport {
     /// Gives the name of the line that answered.
-    fileprivate func ask(_ path: String = "x") async throws -> String {
+    func ask(_ path: String = "x") async throws -> String {
         String(decoding: try await send(URLRequest(url: URL(string: "https://studio.example.ts.net:7332/\(path)")!)).0, as: UTF8.self)
     }
 
     /// The same for so many, one after the other. "-" where no answer came.
-    fileprivate func ask(_ path: String = "x", times: Int) async -> [String] {
+    func ask(_ path: String = "x", times: Int) async -> [String] {
         var names: [String] = []
         for _ in 0..<times { names.append((try? await ask(path)) ?? "-") }
         return names
     }
 
-    fileprivate func stream(_ path: String = "stream") async throws -> AsyncThrowingStream<Data, any Error> {
+    func stream(_ path: String = "stream") async throws -> AsyncThrowingStream<Data, any Error> {
         try await open(URLRequest(url: URL(string: "https://studio.example.ts.net:7332/\(path)")!)).1
     }
 }
 
 /// Whoever reads one stream, which begins with the name of the line that it came on.
-private struct Reader {
+struct Reader {
     let line: String
     let task: Task<String, Never>
     private let count: Counted
@@ -1170,6 +1176,169 @@ private struct Reader {
         #expect(await ways.ask(times: 6) == ["-", "-", "tailnet", "-", "tailnet", "-"])
         place.from(now: .answers(200))
         #expect(await ways.ask(times: 3) == ["tailnet", "192.168.50.20", "192.168.50.20"])
+        ways.close()
+    }
+
+    // MARK: A computer that is only at home
+
+    /// It has no Tailscale and no relay. A phone that slept or a computer that works hard needs longer than usual, and nobody sends a request to nowhere
+    /// meanwhile.
+    @Test func whoIsAloneWaitsForTheLook() async throws {
+        let place = Place(), ways = place.ways(isAlone: true)
+        let message = Task { try await ways.ask("message") }, stream = Task { try await Reader(ways.stream()).line }
+        // The step behind which it would be somebody else's turn, and the time that it is given where home was used last.
+        try await place.pass(600, waiting: 2)
+        try await place.hears(1)
+        try await place.pass(600, waiting: 1)
+        #expect(place.tailnet.sent.isEmpty)
+        place.opens(Place.studio)
+        #expect(try await message.end == "192.168.50.20")
+        #expect(try await stream.end == "192.168.50.20")
+        #expect(place.tailnet.sent.isEmpty && place.knocks.count == 1)
+        // The same when it was at home right before. It has a stream there, which goes on meanwhile.
+        try await place.rests(after: 1)
+        let line = try #require(place.lines.first), open = try await Reader(ways.stream())
+        place.set(Place.studio, nil)
+        ways.lookAgain()
+        let next = Task { try await ways.ask("next") }
+        try await place.pass(2900, waiting: 2)
+        try await place.hears(3)
+        place.opens(Place.studio)
+        #expect(try await next.end == "192.168.50.20")
+        line.say("more", on: "stream")
+        try await open.has(2)
+        #expect(place.tailnet.sent.isEmpty && line.cuts.isEmpty && ways.now.isHome)
+        ways.close()
+    }
+
+    /// Three seconds, and then whoever asked hears that nobody is there.
+    @Test func whoIsAloneHearsItWhenTheLookIsOver() async throws {
+        let place = Place(), ways = place.ways(isAlone: true)
+        let message = Task { try await ways.ask("message") }
+        try await place.pass(1000, waiting: 2)
+        try await place.hears(1)
+        try await place.pass(1999, waiting: 1)
+        #expect(place.tailnet.sent.isEmpty && !ways.now.isSilent)
+        place.clock.advance(by: .milliseconds(1))
+        await #expect(throws: URLError(.cannotConnectToHost)) { try await message.end }
+        #expect(ways.now.isSilent && place.tailnet.sent == ["message"] && place.knocks.count == 1)
+        // While iOS asks the person nobody waits, and the next one asks anew.
+        place.set(Place.studio, .refused)
+        #expect(await ways.ask(times: 2) == ["-", "-"] && ways.now.isRefused && place.knocks.count == 3)
+        ways.close()
+    }
+
+    /// At home behind a second router its address is in no network of this phone. Nobody has to fail elsewhere first, and the name is asked where the computer
+    /// was found before.
+    @Test func whoIsAloneAsksBehindARouterToo() async throws {
+        let place = Place([Place.foreign], [Place.studio.host: .yes]), ways = place.ways([Place.studio, Place.named], isAlone: true)
+        #expect(try await ways.ask() == "192.168.50.20")
+        #expect(place.knocks == ["192.168.50.20"] && place.tailnet.sent.isEmpty && ways.homes.networks == [Place.foreign])
+        // The router gave it another one.
+        place.set(Place.studio, .no)
+        place.set(Place.named, .yes)
+        ways.lookAgain()
+        #expect(try await ways.ask() == "studio.local" && place.tailnet.sent.isEmpty)
+        ways.close()
+        // In a cafe that goes on once, and nobody hears the name there.
+        let cafe = Place([Place.foreign], [Place.studio.host: .no]), away = cafe.ways([Place.studio, Place.named], known: [Place.home], isAlone: true)
+        #expect(await away.ask(times: 10) == Array(repeating: "-", count: 10))
+        #expect(cafe.knocks == ["192.168.50.20"] && !away.now.isSilent)
+        away.close()
+    }
+
+    /// The clock stands still. Also what failed twice at home hears it at once, and only once.
+    @Test func aloneAndAwayTheAnswerIsThereAtOnce() async throws {
+        let place = Place([Place.home], [Place.studio.host: .yes]), ways = place.ways([Place.studio, Place.named], known: [Place.home], isAlone: true)
+        place.from(now: .breaks(.broke))
+        #expect(await ways.ask("page", times: 2) == ["-", "-"])
+        try await place.rests(after: 2)
+        place.go()
+        let knocks = place.knocks.count
+        await #expect(throws: URLError(.cannotConnectToHost)) { try await ways.ask("page") }
+        #expect(place.tailnet.sent == ["page"])
+        #expect(await ways.ask(times: 3) == ["-", "-", "-"])
+        await #expect(throws: URLError(.cannotConnectToHost)) { try await ways.stream() }
+        #expect(place.knocks.count == knocks && place.clock.sleeping == 0 && ways.now.hasHome && !ways.now.isHome && !ways.now.isSilent)
+        ways.close()
+    }
+
+    /// Nothing else can bring what home lost twice. So its next try is there again, without one to nowhere before.
+    @Test func whoIsAloneGoesHomeTheThirdTimeToo() async throws {
+        let place = Place(), ways = place.ways(isAlone: true), line = try await atHome(place, ways)
+        for _ in 0..<2 {
+            line.loses("page")
+            #expect(await ways.ask("page", times: 4) == ["-", "-", "-", "-"])
+            line.loses("nothing")
+            #expect(try await ways.ask("page") == "192.168.50.20")
+        }
+        // The first break is as good as a move and the others are told, or whoever reads it would ask without a pause.
+        var ends: [String] = []
+        for _ in 0..<4 {
+            let stream = try await Reader(ways.stream())
+            line.breakStream("stream")
+            ends.append("\(stream.line): \(try await stream.task.end)")
+        }
+        #expect(ends == ["192.168.50.20: moved"] + Array(repeating: "192.168.50.20: lost", count: 3))
+        #expect(place.tailnet.sent.isEmpty && place.lines.count == 1 && line.cuts.isEmpty && ways.now.isHome)
+        ways.close()
+    }
+
+    /// Everything went through Tailscale because home had lost something, and then the computer left Tailscale.
+    @Test func whoLosesTheOtherWayIsNotPassedOverAtHome() async throws {
+        let place = Place(), ways = place.ways(), line = try await atHome(place, ways)
+        line.loses("page")
+        #expect(await ways.ask("page", times: 3) == ["-", "-", "tailnet"])
+        #expect(try await ways.ask() == "tailnet" && !ways.now.isHome)
+        place.tailnet.from(now: .breaks(.notMade))
+        let sent = place.tailnet.sent.count
+        ways.set(isAlone: true)
+        #expect(await ways.ask(times: 2) == ["192.168.50.20", "192.168.50.20"] && ways.now.isHome)
+        // The same again says nothing new.
+        let knocks = place.knocks.count
+        ways.set(isAlone: true)
+        #expect(try await ways.ask() == "192.168.50.20")
+        #expect(place.knocks.count == knocks && place.tailnet.sent.count == sent)
+        ways.close()
+    }
+
+    /// Its last other way goes while somebody looks: whoever asks from now on waits for home, and what asks at that moment does too.
+    @Test(arguments: [false, true]) func whoeverIsLeftAloneDuringALookWaitsForIt(isReleased: Bool) async throws {
+        let place = Place(), ways = place.ways()
+        let first = Task { try await ways.ask("first") }
+        try await place.pass(isReleased ? 250 : 200, waiting: 2)
+        if isReleased { #expect(try await first.end == "tailnet") }
+        place.tailnet.from(now: .breaks(.notMade))
+        ways.set(isAlone: true)
+        let next = Task { try await ways.ask("next") }
+        // The look before is over, and the next one is on its way.
+        try await eventually("another look") { place.knocks.count == 2 && place.clock.sleeping == 2 }
+        place.clock.advance(by: .milliseconds(1500))
+        place.opens(Place.studio)
+        #expect(try await next.end == "192.168.50.20")
+        if !isReleased { #expect(try await first.end == "192.168.50.20") }
+        #expect(place.tailnet.sent == (isReleased ? ["first"] : []))
+        ways.close()
+    }
+
+    /// The computer has another way again, which has not failed yet. So nobody waits for a home that says nothing longer than before.
+    @Test func whoGetsAnotherWayIsNotAloneAnyMore() async throws {
+        let place = Place([]), ways = place.ways(isAlone: true)
+        #expect(await ways.ask(times: 2) == ["-", "-"])
+        place.tailnet.from(now: .answers(200))
+        ways.set(isAlone: false)
+        place.go(to: Place.home)
+        let next = Task { try await ways.ask() }
+        try await place.pass(250, waiting: 2)
+        #expect(try await next.end == "tailnet")
+        try await place.pass(2750, waiting: 1)
+        try await eventually("the end of the look") { ways.now.isSilent }
+        // What home loses twice comes through Tailscale from now on.
+        place.set(Place.studio, .yes)
+        ways.lookAgain()
+        #expect(try await ways.ask() == "192.168.50.20")
+        try #require(place.lines.first).loses("page")
+        #expect(await ways.ask("page", times: 3) == ["-", "-", "tailnet"])
         ways.close()
     }
 

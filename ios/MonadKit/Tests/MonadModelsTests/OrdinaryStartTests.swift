@@ -81,10 +81,10 @@ private actor Replies: Transport {
         let new = NewSessionModel(app)
         await new.load()
         new.text = "  Try this\n"
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem != nil && new.canStart)
         new.text = "Try this"
-        let session = try #require(await new.start())
+        let session = try #require(await new.startInSight())
         let attempts = try await studio.starts
         try #require(attempts.count == 2)
         #expect(attempts[0].start.prompt.id == attempts[1].start.prompt.id)
@@ -106,12 +106,12 @@ private actor Replies: Transport {
         let chosen = try #require(new.model)
         #expect(chosen.backend == "claude-acp" && chosen.choice?.id == (knowsModels ? "haiku" : nil))
         new.text = "Try this"
-        #expect(await new.start() == nil && new.problem != nil)
+        #expect(await new.startInSight() == nil && new.problem != nil)
         await studio.set(models: [["id": "default", "name": "Default"], ["id": "haiku", "name": "Haiku 5.5", "efforts": ["medium", "high"]]], ofBackend: "claude-acp")
         await app.machines[0].refresh()
         #expect(!new.models.contains(chosen))
         #expect(new.canStart && !new.modelUnavailable)
-        let session = try #require(await new.start())
+        let session = try #require(await new.startInSight())
         let attempts = try await studio.starts
         try #require(attempts.count == 2)
         #expect(attempts[0].body == attempts[1].body)
@@ -131,7 +131,7 @@ private actor Replies: Transport {
         await studio.set(models: [["id": .string(id), "name": "Another"]], state: state, ofBackend: "claude-acp")
         await app.machines[0].refresh()
         #expect(new.modelUnavailable && !new.canStart)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(try await studio.starts.isEmpty)
         new.model = new.models.first { $0.isReady }
         #expect(new.canStart && !new.modelUnavailable)
@@ -149,7 +149,7 @@ private actor Replies: Transport {
         let new = NewSessionModel(app)
         await new.load()
         new.text = "Caf\u{00E9}"
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem != nil && new.canStart)
 
         switch edit {
@@ -162,7 +162,7 @@ private actor Replies: Transport {
         case .prompt: new.text = "Cafe\u{0301}"
         }
 
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let attempts = try await studio.starts
         try #require(attempts.count == 2)
         let (original, changed) = (attempts[0].start, attempts[1].start)
@@ -188,12 +188,12 @@ private actor Replies: Transport {
         let new = NewSessionModel(app)
         await new.load()
         new.text = "Try this"
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         // For two of these the app has words of its own.
         #expect(new.problem == Words.of(.refused(status: status, code: code, message: FakeMachine.sentence(of: code)), "Studio") && new.canStart)
         #expect(try await studio.starts.count == 1)
 
-        #expect(await new.start() != nil)
+        #expect(await new.startInSight() != nil)
         let attempts = try await studio.starts
         try #require(attempts.count == 2)
         var retry = attempts[1].start
@@ -229,7 +229,7 @@ private actor Replies: Transport {
         let studio = FakeMachine(name: "Studio")
         let finger = Finger()
         let (app, new) = try await ready(studio, Replies(studio, .lost), finger)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(await studio.requests.count { $0 == "POST /sessions" } == 1)
         // The computer was there, so nobody has to look whether it is awake.
         #expect(new.problem == "The answer of Studio did not come through. The connection broke, or it is too slow.\n\(Self.unsure)")
@@ -238,10 +238,10 @@ private actor Replies: Transport {
             #expect(new.problem?.hasSuffix(Self.unsure) == true)
         }
         finger.isAway = true
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions.")
         finger.isAway = false
-        #expect(await new.start() != nil && new.problem == nil)
+        #expect(await new.startInSight() != nil && new.problem == nil)
         await app.end()
     }
 
@@ -250,7 +250,7 @@ private actor Replies: Transport {
         let studio = FakeMachine(name: "Studio")
         let (app, new) = try await ready(studio, Replies(studio))
         await studio.hold("/sessions")
-        let starting = Task { await new.start() }
+        let starting = Task { await new.startInSight() }
         try await eventually("the reply is on its way") { await studio.isHolding }
         app.machines[0].refusedPairing()
         await studio.letGo()
@@ -268,7 +268,7 @@ private actor Replies: Transport {
         let replies = Replies(studio, .refused(status, "unauthorized")) { await computer.machine?.refusedPairing() }
         let (app, new) = try await ready(studio, replies)
         computer.machine = app.machines[0]
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(app.machines[0].reach == .unpaired)
         #expect(new.problem?.hasSuffix(Self.unsure) == (status == 502))
         await app.end()
@@ -279,7 +279,7 @@ private actor Replies: Transport {
         let finger = Finger()
         let (app, new) = try await ready(studio, Replies(studio), finger)
         finger.isAway = true
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again.")
         await app.end()
     }
@@ -290,19 +290,19 @@ private actor Replies: Transport {
         let finger = Finger()
         let (app, new) = try await ready(studio, Replies(studio, .lost), finger)
         await studio.set(isReachable: false)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Studio cannot be reached. Is it awake, and is Tailscale on here and there?")
         await studio.set(isReachable: true)
         finger.isAway = true
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again.")
         #expect(await studio.requests.count { $0 == "POST /sessions" } == 0)
         // Once one did go out, that one stays in doubt, and a later one that did not adds nothing to it.
         finger.isAway = false
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem?.hasSuffix(Self.unsure) == true)
         await studio.set(isReachable: false)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "Studio cannot be reached. Is it awake, and is Tailscale on here and there?\n\(Self.earlier)")
         #expect(await studio.requests.count { $0 == "POST /sessions" } == 1)
         await app.end()
@@ -312,10 +312,10 @@ private actor Replies: Transport {
     @Test func aRefusalOfAnotherStartDoesNotSettleTheFirst() async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, new) = try await ready(studio, Replies(studio, .lost, .refused(502, "start_failed"), .refused(429, "busy")))
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.text = "Remove all old migrations"
         for _ in 0..<2 {
-            #expect(await new.start() == nil)
+            #expect(await new.startInSight() == nil)
             #expect(new.problem == "The computer said why\n\(Self.earlier)")
         }
         await app.end()
@@ -325,10 +325,10 @@ private actor Replies: Transport {
     @Test func theSameStartCanBeSettledByARecordedRefusal() async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, new) = try await ready(studio, Replies(studio, .refused(500, "internal"), .refused(502, "start_failed"), .refused(400, "invalid_request")))
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem == "The computer said why\n\(Self.unsure)")
         for _ in 0..<2 {
-            #expect(await new.start() == nil)
+            #expect(await new.startInSight() == nil)
             #expect(new.problem == "The computer said why")
         }
         await app.end()
@@ -341,7 +341,7 @@ private actor Replies: Transport {
         let new = NewSessionModel(app, machine: app.machine(studio.id))
         await new.load()
         new.text = "Try this"
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         new.machine = app.machine(tower.id)
         #expect(new.problem == Self.earlier)
         await app.end()
@@ -364,7 +364,7 @@ private actor Replies: Transport {
         await loading.value
         #expect(await studio.requests.count { $0 == "GET /projects" } == 1)
         #expect(new.rows.count == 1 && new.place == .chat && new.canStart)
-        _ = await new.start()
+        _ = await new.startInSight()
         let request = try #require(try await studio.starts.first?.start)
         #expect(request.projectId == nil && !request.ownCopy && request.mode == .interactive)
         await app.end()
@@ -385,7 +385,7 @@ private actor Replies: Transport {
         await studio.set(projects: [other])
         await new.load()
         #expect(new.place?.project?.id == "old" && new.placeNotice == "Old cannot be used on Studio now. Choose again." && !new.isFix && !new.canStart)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(try await studio.starts.isEmpty)
         new.choose(.project(other))
         #expect(new.canStart && !new.isFix && new.inItsOwnCopy)
@@ -400,7 +400,7 @@ private actor Replies: Transport {
         await new.load()
         new.text = "Try this"
         let previousModel = try #require(new.model)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem != nil && new.canStart)
         let next = try #require(app.machine(tower.id))
 
@@ -409,12 +409,12 @@ private actor Replies: Transport {
         try await eventually("the second computer's projects request") { await tower.isHolding }
         #expect(new.models.contains(previousModel))
         #expect(new.model == nil && !new.canStart)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(try await studio.starts.count == 1)
         await tower.letGo()
 
         try await eventually("a model on the second computer") { new.canStart }
-        let session = try #require(await new.start())
+        let session = try #require(await new.startInSight())
         let attempts = try await studio.starts + tower.starts
         try #require(attempts.count == 2)
         #expect(try await tower.starts.count == 1)

@@ -375,6 +375,43 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(try await store.sessions().count == 2)
     }
 
+    /// An older app knew no photos, and has the address of each as a line before the words. Its copy is good all the same.
+    @Test func aCopyOfAnOlderAppHasItsPhotos() async throws {
+        let file = temporaryFile(), hashes = ["1", "2"].map { String(repeating: $0, count: 64) }, addresses = hashes.map { "monad-attachment:\($0)" }
+        let texts = [addresses.joined(separator: "\n") + "\nLook\nthere", addresses[0], "Look\n\(addresses[0])"]
+        var store: MachineStore? = try MachineStore(file: file)
+        await store?.begin("s", with: EventPage(events: texts.indices.map { asks(Int64($0 + 1), texts[$0], id: "p\($0)") }, isFirst: true))
+        store = nil
+        // As that one wrote it: without a word of photos.
+        let db = try SQLite(path: file.path(percentEncoded: false))
+        for (index, text) in texts.enumerated() {
+            let row = TranscriptRow(position: Int64(index + 1), lastSeq: Int64(index + 1), ts: "", content: .prompt(text: text, id: "p\(index)"))
+            let body = try JSONEncoder().encode(row)
+            #expect(body.range(of: Data("pictures".utf8)) == nil)
+            try db.run("UPDATE rows SET body = ? WHERE position = ?", .blob(body), .integer(row.position))
+        }
+        db.close()
+
+        let again = try MachineStore(file: file), rows = try await again.rows(of: "s")
+        #expect(rows.map(\.content) == [.prompt(text: "Look\nthere", id: "p0"), .prompt(text: "", id: "p1"), .prompt(text: texts[2], id: "p2")])
+        #expect(rows.map { $0.pictures?.map(\.sha256) } == [hashes, [hashes[0]], nil])
+        #expect(rows[0].pictures?.map(\.name) == ["Photo 1.jpg", "Photo 2.jpg"] && rows[0].pictures?.allSatisfy { $0.size == nil } == true)
+        #expect(try await again.place(of: "s") == .init(cursor: 3, hasStart: true))
+    }
+
+    @Test func aCopyKeepsPhotosAndWordsApart() async throws {
+        let file = temporaryFile(), address = "monad-attachment:\(String(repeating: "1", count: 64))"
+        let link: JSONValue = ["type": "resource_link", "uri": .string(address), "name": "Whiteboard.jpg", "size": 7]
+        let events = [LogEvent(seq: 1, kind: .prompt, payload: ["prompt": [link, ["type": "text", "text": "Look"]]]), asks(2, "\(address)\nLook")]
+        var store: MachineStore? = try MachineStore(file: file)
+        await store?.begin("s", with: EventPage(events: events, isFirst: true))
+        store = nil
+        let rows = try await MachineStore(file: file).rows(of: "s")
+        #expect(rows == build(events) && rows.map { $0.pictures?.map(\.name) } == [["Whiteboard.jpg"], []])
+        // Somebody wrote this one.
+        #expect(rows[1].content == .prompt(text: "\(address)\nLook", id: nil))
+    }
+
     /// A page that was asked for before the copy was made anew does not fit to the new one.
     @Test func aPageForAnotherPlaceIsNotTaken() async throws {
         let store = try MachineStore()

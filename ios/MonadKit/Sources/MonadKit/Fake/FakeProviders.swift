@@ -26,19 +26,27 @@ extension FakeMachine {
         public var onlyTalk: Set<String>
         /// Those of its models that hold enough for Claude Code, which can then run on them. An older computer does not offer that.
         public var forClaude: Set<String>
-        /// Whether its models see photos. Nil where the computer does not know it.
-        public var seesPictures: Bool?
+        /// Whether its models see photos, for those of which the server or the settings say it.
+        public var sees: [String: Bool]
 
         public init(
             _ id: String, _ models: [String], address: String? = nil, isHere: Bool = false, hasKey: Bool = false, isRunning: Bool = true, unsaid: Int = 0,
-            isLoading: Bool = false, leavesOut: String? = nil, onlyTalk: Set<String> = [], forClaude: Set<String> = [], seesPictures: Bool? = nil
+            isLoading: Bool = false, leavesOut: String? = nil, onlyTalk: Set<String> = [], forClaude: Set<String> = [], sees: [String: Bool] = [:]
         ) {
             (self.id, self.models, self.address, self.isHere) = (id, models, address, isHere)
             (self.hasKey, self.isRunning, self.unsaid, self.isLoading, self.leavesOut) = (hasKey, isRunning, unsaid, isLoading, leavesOut)
-            (self.onlyTalk, self.forClaude, self.seesPictures) = (onlyTalk, forClaude, seesPictures)
+            (self.onlyTalk, self.forClaude, self.sees) = (onlyTalk, forClaude, sees)
             if isFound { self.isHere = true }
         }
     }
+
+    /// Who gets a message to Claude Code or Codex: this company.
+    public static func receiver(of company: String) -> JSONValue { ["name": .string(company), "ask": .string("\(company) \(gets)")] }
+    /// The same where something on the computer may lead Claude Code to another address.
+    public static func receiver(elsewhereOn machine: String) -> JSONValue {
+        ["ask": .string("Claude Code on \(machine) may talk to another address than Anthropic's. Whoever answers there \(gets)")]
+    }
+    private static let gets = "gets this message and all that the session reads."
 }
 
 /// In the words of monadd: `providerOf`, `localEntry`, `harnessList`, `standing`, `unsaid`, `withoutModel`, `leftOut` and `lookAt` in
@@ -96,7 +104,7 @@ extension FakeMachine.Provider {
         fields["provider"] = who(on: machine)
         fields["modes"] = Self.modes(onlyTalks: onlyTalk.contains(model))
         fields["readsUnasked"] = .bool(!onlyTalk.contains(model))
-        fields["seesPictures"] = seesPictures.map(JSONValue.bool)
+        fields["seesPictures"] = sees[model].map(JSONValue.bool)
         if isListed, !isRunning, isHere || isAsked { (fields["state"], fields["hint"]) = ("unreachable", isOff) }
         return .object(fields)
     }
@@ -109,7 +117,7 @@ extension FakeMachine.Provider {
             "modes": ["interactive"], "readsUnasked": true, "state": "ready",
         ]
         fields["provider"] = who(on: machine, inClaudeCode: true)
-        fields["seesPictures"] = seesPictures.map(JSONValue.bool)
+        fields["seesPictures"] = sees[model].map(JSONValue.bool)
         return .object(fields)
     }
 

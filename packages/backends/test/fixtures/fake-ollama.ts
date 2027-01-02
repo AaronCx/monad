@@ -12,7 +12,7 @@
  *   where the name's tag ends in "cloud": such a question goes on to that company, whose answer has no word of it.
  * - Its first page says that it is an Ollama, which other programs with some of its pages do not (`KOBOLD`).
  *
- * What it answers follows from the last message of the person:
+ * What it answers follows from the last message of the person, behind the record of what another AI did before, if it has one:
  *
  *   "read ..."     a read_file call for README.md, whole and in one line of the stream, then "result: <its first line>"
  *   "both ..."     two of them at once
@@ -77,7 +77,7 @@ export const KOBOLD: Record<string, () => Response> = {
 /** The lines of one answer; undefined at the end when it never comes to one. */
 function answer(messages: Json[]): (Json | undefined)[] {
   const at = messages.findLastIndex(({ role }) => role === "user");
-  const text = (messages[at]?.content ?? "") as string;
+  const text = ((messages[at]?.content ?? "") as string).replace(/^\[monad: .*\n\[End of record \w+\]\n[^\n]*\n+/s, "");
   const results = messages.slice(at).filter(({ role }) => role === "tool");
   const say = (...pieces: string[]) => pieces.map((content) => ({ message: { role: "assistant", content } }));
   const done = (done_reason: string) => ({ message: { role: "assistant", content: "" }, done: true, done_reason });

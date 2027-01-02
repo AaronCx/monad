@@ -76,10 +76,11 @@ extension FakeMachine {
     /// somebody at the computer opened the session again, and the log keeps the close of before.
     /// `isOlder`: a computer that does not say what a held queue waits for.
     private func open(
-        mode: SessionSummary.Mode = .interactive, refuses: Set<String> = ["opus"], wasClosed: Bool = false, isOlder: Bool = false
+        mode: SessionSummary.Mode = .interactive, refuses: Set<String> = ["opus"], wasClosed: Bool = false, isOlder: Bool = false, takesPhotos: Bool = false
     ) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
         if isOlder { await host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1"]) }
+        await host.set(takesPhotos: takesPhotos)
         let session = await host.tell("a", mode: mode)
         if wasClosed { await host.add(.closed, .null, to: session) }
         await host.set(refusedModels: refuses)
@@ -178,6 +179,21 @@ extension FakeMachine {
         try await screen.isShown(["refused: model", "go"])
         #expect(await screen.prompts() == ["go", "go"])
         #expect(await screen.count("POST /sessions/\(screen.session)/prompt") == 1)
+        await screen.app.end()
+    }
+
+    /// It had started and was gone from here, so what stands below the conversation then is what the log has of it.
+    @Test func whatGoesBackHasItsPhotos() async throws {
+        let screen = try await open(takesPhotos: true)
+        await screen.host.holdVendor()
+        await screen.talk.tray.add([{ .tiny(2) }, { .tiny(1) }])
+        await screen.send("go")
+        try await screen.isShown(["go"])
+        try await screen.host.refuseNow(in: screen.session)
+        try await screen.isShown(["refused: model"], ["go: queued"])
+        #expect(try screen.talk.firstBelow().prompt.photos.map(\.sha256) == [Photo.tiny(2).sha256, Photo.tiny(1).sha256])
+        try await screen.talk.takeBack(screen.talk.firstBelow().id)
+        #expect(screen.talk.draft == "go" && screen.talk.tray.attachments.map(\.sha256) == [Photo.tiny(2).sha256, Photo.tiny(1).sha256])
         await screen.app.end()
     }
 

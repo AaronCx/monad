@@ -198,6 +198,10 @@ export type SetPermissionsRequest = z.infer<typeof SetPermissionsRequestSchema>;
 export const SetPermissionsResponseSchema = z.object({ changed: z.boolean() });
 export type SetPermissionsResponse = z.infer<typeof SetPermissionsResponseSchema>;
 
+/** Answer of POST /v1/sessions/<id>/back, whose body is {}. False when nobody stands in for the session's first AI. */
+export const GoBackResponseSchema = z.object({ changed: z.boolean() });
+export type GoBackResponse = z.infer<typeof GoBackResponseSchema>;
+
 /**
  * Longest title accepted over the control API. Derived titles stop at 80
  * characters; a human naming a session gets more room, but not unbounded.

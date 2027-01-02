@@ -90,10 +90,10 @@ import Testing
         await new.load()
         new.text = "Remove the old migrations"
         await between.next("POST /sessions", doubt)
-        #expect(await new.start() == nil)
+        #expect(await new.startInSight() == nil)
         #expect(new.problem?.hasSuffix("The session may have started all the same. Check the list of sessions.") == true, "\(new.problem ?? "")")
         // The same one once more is the same session there.
-        #expect(await new.start() != nil && new.problem == nil)
+        #expect(await new.startInSight() != nil && new.problem == nil)
         await app.end()
     }
 

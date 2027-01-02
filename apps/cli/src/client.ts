@@ -18,6 +18,8 @@ import {
   ERROR_NOTIFICATION_METHOD,
   MonadErrorNotificationSchema,
   NOBODY_TO_ASK_META_KEY,
+  OPTIONS_NOTIFICATION_METHOD,
+  OptionsNotificationSchema,
   PERMISSIONS_NOTIFICATION_METHOD,
   PermissionsNotificationSchema,
   type QuestionCard,
@@ -65,6 +67,9 @@ export async function connectAcp(
     })
     .onNotification(PERMISSIONS_NOTIFICATION_METHOD, PermissionsNotificationSchema, (ctx) => {
       renderer.onPermissions(ctx.params);
+    })
+    .onNotification(OPTIONS_NOTIFICATION_METHOD, OptionsNotificationSchema, (ctx) => {
+      renderer.onOptions(ctx.params);
     })
     .onNotification(QUESTION_SETTLED_METHOD, QuestionSettledNotificationSchema, (ctx) => {
       permissions.settled?.(ctx.params);
@@ -298,12 +303,7 @@ export class InteractiveSession implements PermissionPrompter {
   /** What was asked and cancelled here because nobody could answer. */
   private readonly unanswered: string[] = [];
 
-  constructor(
-    renderer: Renderer,
-    folder: string,
-    /** What the session runs on, for what a person is told to do. */
-    private readonly backend = "claude-acp",
-  ) {
+  constructor(renderer: Renderer, folder: string) {
     this.renderer = renderer;
     this.folder = folder;
   }
@@ -417,7 +417,7 @@ export class InteractiveSession implements PermissionPrompter {
     }
     // Codex and opencode have no fix mode (decision records 0020 and 0021).
     const what =
-      gatedHarness(this.backend) !== undefined
+      gatedHarness(this.renderer.backend) !== undefined
         ? `Answer in a terminal, or start it from the phone (monad attach ${this.sessionId}).`
         : `Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${this.sessionId} --mode fix).`;
     console.error(`monad: nobody could answer, so this did not run: ${this.unanswered.join("; ")}. ${what}`);

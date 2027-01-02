@@ -13,6 +13,15 @@ export function appTestMode(env: Record<string, string | undefined> = process.en
   return env[APP_TEST_ENV] === "1";
 }
 
+/** In test mode alone: the port of the door for the home network, so that a phone finds it there again after a restart. */
+export const APP_TEST_HOME_PORT_ENV = "MONAD_APP_TEST_HOME_PORT";
+
+/** 0 without one: any that is free. Undefined for what is no port. */
+export function testHomePort(env: Record<string, string | undefined> = process.env): number | undefined {
+  const value = env[APP_TEST_HOME_PORT_ENV] ?? "0";
+  return /^\d{1,5}$/.test(value) && Number(value) <= 65_535 ? Number(value) : undefined;
+}
+
 /**
  * True when `stateDir` is the default state directory (~/.monad) however it is written: relative, through a
  * link, or in another case where the file system ignores case. monadd refuses test mode there, so a real

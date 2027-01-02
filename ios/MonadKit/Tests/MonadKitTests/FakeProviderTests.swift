@@ -89,9 +89,9 @@ struct FakeChat {
         (
             "models of a company",
             [
-                Provider("anthropic", ["claude-x"], hasKey: true, seesPictures: true),
-                Provider("openrouter", ["anthropic/claude-x"], hasKey: true, seesPictures: true),
-                Provider("openai", ["gpt-x"], address: "a gateway", hasKey: true), Provider("pc", ["qwen3:8b"], address: "one", seesPictures: false),
+                Provider("anthropic", ["claude-x"], hasKey: true, sees: ["claude-x": true]),
+                Provider("openrouter", ["anthropic/claude-x"], hasKey: true, sees: ["anthropic/claude-x": true]),
+                Provider("openai", ["gpt-x"], address: "a gateway", hasKey: true), Provider("pc", ["qwen3:8b"], address: "one", sees: ["qwen3:8b": false]),
                 Provider("studio", ["llama"], address: "here", isHere: true, isRunning: false), Provider("opanai", ["gpt-x"]),
             ]
         ),
@@ -124,6 +124,7 @@ struct FakeChat {
     /// Word for word what monadd says of the same settings, in the examples that the phone's reader is tested with.
     @Test(arguments: examples.map(\.0)) func theListSaysWhoGetsAChat(name: String) async throws {
         let studio = FakeMachine(name: "Build box", address: "build-box")
+        await studio.set(takesPhotos: true)
         await studio.set(providers: try #require(Self.examples.first { $0.0 == name }).1)
         let list = try await Self.phone(studio).machine().backends?.dropFirst().map { $0 } ?? []
         struct Examples: Decodable { struct One: Decodable { var name: String; var answer: MachineInfo }; var examples: [One] }
@@ -561,7 +562,7 @@ struct FakeChat {
         let (phone, session) = (chat.phone, chat.session)
         await chat.studio.set(harnessCapabilities: ["harness-v1", "options-v1"])
         let info = try await phone.machine()
-        #expect(!info.supportsProviders && info.backends?.count == 6 && info.backends?.allSatisfy { $0.provider == nil } == true)
+        #expect(!info.supportsProviders && info.backends?.count == 6 && info.backends?.allSatisfy { $0.provider == nil && $0.receiver == nil } == true)
         #expect(try await phone.options(of: session) == SessionOptions(models: ["unnamed", "qwen", "llama"].map { ModelChoice(id: $0, name: $0) }, model: "unnamed"))
         await #expect(throws: Self.invalid) { try await phone.choose(backend: Self.qwen, in: session) }
         await #expect(throws: MachineFailure.refused(status: 404, code: "not_found", message: "There is nothing here.")) {
