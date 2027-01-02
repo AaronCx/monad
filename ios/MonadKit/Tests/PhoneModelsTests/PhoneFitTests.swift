@@ -73,6 +73,7 @@ import Testing
         let writer = HeadWriter([
             ("general.architecture", .text("llama")), ("llama.block_count", .u32(1)), ("llama.context_length", .u32(longest)),
             ("llama.attention.head_count", .u32(1)), ("llama.attention.key_length", .u32(500)), ("llama.attention.value_length", .u32(500)),
+            ("tokenizer.ggml.tokens", .words(["a"])),
         ])
         return try ChatMemory(of: try #require(writer.head))
     }

@@ -8,6 +8,8 @@ public enum ModelFault: Error, Sendable, Hashable {
     case missing(HeadKey)
     /// The number cannot be: the engine would not load such a file, or would take something else for it.
     case value(HeadKey)
+    /// The whole file has no list of words, so nobody could read or write a chat with it. The engine does not load it.
+    case noWords
 }
 
 /// What a chat takes in the memory of the phone, next to the weights.
@@ -35,6 +37,7 @@ public struct ChatMemory: Sendable, Equatable {
         guard let recipe = ModelFamily.recipes[family] else { throw ModelFamily(family) == .helper ? .helper : .unknownFamily }
         // A family that chats also has members that make one number list out of a text: they look both ways, or say how they pool.
         guard head.one(.causal) != 0, (head.one(.pooling) ?? 0) == 0 else { throw .helper }
+        guard head.hasWords || !head.isComplete else { throw .noWords }
         let context = try head.positive(.context)
         let sums = if let above = recipe.above { try LayerSums(above: above, head) } else { try LayerSums(recipe, head) }
         (wholePerToken, windowPerToken, window, states) = (sums.whole, sums.windowed, sums.window, sums.states)

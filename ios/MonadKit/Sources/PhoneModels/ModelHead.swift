@@ -69,6 +69,8 @@ public struct ModelHead: Sendable, Equatable {
     /// Every key and every tensor was read and checked. Without that this is a beginning: what it says is true, and a key
     /// that it does not have may still come. So an answer from a beginning is a forecast, and the whole file decides.
     public let isComplete: Bool
+    /// The list of words is there. A model that chats has to have one.
+    let hasWords: Bool
     let numbers: [HeadKey: HeadNumber]
 }
 
@@ -318,7 +320,8 @@ private struct HeadReader {
         }
         try checkWordList()
         _ = try alignment()
-        return ModelHead(family: family, type: type, isComplete: isComplete, numbers: numbers)
+        let hasWords = places["tokenizer.ggml.tokens"] != nil
+        return ModelHead(family: family, type: type, isComplete: isComplete, hasWords: hasWords, numbers: numbers)
     }
 
     private func word(_ name: String) throws(Stop) -> String? {

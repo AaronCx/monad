@@ -22,6 +22,7 @@ import Testing
         ])
         for (name, value) in keys { writer = writer.with(name, value) }
         writer.keys = writer.keys.map { $0.0 == "general.architecture" ? $0 : ("\(family).\($0.0)", $0.1) }
+        writer.keys.append(("tokenizer.ggml.tokens", .words(["a"])))
         return writer.head
     }
 
@@ -195,6 +196,14 @@ import Testing
         #expect(fault("qwen3", [("pooling_type", .u32(3))]) == .helper)
         #expect(fault("gemma3", [("attention.causal", .flag(false))]) == .helper)
         #expect(fault("qwen3", [("pooling_type", .u32(0)), ("attention.causal", .flag(true))]) == nil)
+    }
+
+    @Test func aWholeFileWithoutWordsIsNoChat() {
+        let silent = HeadWriter().without("tokenizer.ggml.tokens")
+        guard let head = silent.head, let part = silent.with("general.type", .text("mmproj")).head else { return #expect(Bool(false)) }
+        #expect(throws: ModelFault.noWords) { try ChatMemory(of: head) }
+        // What was made to help others has none, and that it is a helper says more.
+        #expect(throws: ModelFault.helper) { try ChatMemory(of: part) }
     }
 
     @Test(arguments: [
