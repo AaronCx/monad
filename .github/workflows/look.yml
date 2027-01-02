@@ -18,7 +18,7 @@ jobs:
   look:
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         # The third takes what the two before leave, also a file of tests that is new. Not those that need a real monadd (make realtest).
         include:
