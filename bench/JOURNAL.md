@@ -539,7 +539,10 @@ holdout trial may be read, and nothing of one is kept but its row.
   or the agreed time was over. In the afternoon of 2027-01-01 other work ran on the Mac that runs the trials: single test
   files, a few builds, a test that took 18 GB of memory for five minutes, and for three minutes a loop that wrote 2.3 GB. 3 of 123 tries were
   void and made again, 1 because the model server was taken away and 2 because the Mac was too busy. Code, settings and limits stayed as they
-  were. This rule compares each trial with itself, so a slow hour cannot favor one build. It can only take time from a turn that goes on.
+  were. This rule compares each trial with itself, so no build has the slow hours to itself. They can only take time from a turn that goes
+  on. That makes a saved trial less likely. But a turn that fails all the same also uses fewer tokens then, and that makes the second
+  condition easier. It did not decide here: by the numbers below, the trials that were not saved would have had to use over 60% more
+  tokens after their event to reach 1.25 times.
 - Result, as `compare-cut.ts` printed it:
 
   ```
