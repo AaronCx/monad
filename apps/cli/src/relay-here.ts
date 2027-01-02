@@ -104,10 +104,13 @@ async function whereItIs({ isPublic, home }: RelayDeps, outer: Outer, flags: Rel
   const named = { port, again: `${AGAIN}${allWords(flags)}` };
   // A name stays until the person names another one, and a number until the router says another one.
   const last = given === undefined && before !== undefined && (isIP(before) === 0 || outer.kind !== "public") ? before : undefined;
-  // But one that leads to a server is that one's, also where phones know the server by its number alone, until it leads here again.
+  // But one that was led from here to a server is that one's, also where phones know the server by its number alone, until it leads here again. One that
+  // was never here the person named himself, and he may still lead it here: then the note of this Mac has no number, or that address is only the next one.
   const leadsTo = last !== undefined && isIP(last) === 0 ? await addressesOf(last) : undefined;
-  const isHomes = outer.kind === "public" ? leadsTo?.includes(outer.address) : hereIn(note)?.at?.some((each) => leadsTo?.includes(each));
-  const isServers = leadsTo !== undefined && !isHomes && serversIn(note).some((one) => hostOf(one) === last || isOnePlace(placeOf(one), { host: last as string, at: leadsTo }));
+  const [mine, { next }] = [hereIn(note), notedHere(home)];
+  const isHomes = outer.kind === "public" ? leadsTo?.includes(outer.address) : mine?.at?.some((each) => leadsTo?.includes(each));
+  const wasHere = mine === undefined ? next === undefined || hostOf({ address: next }) !== last : hostOf(mine) === last && mine.at !== undefined;
+  const isServers = leadsTo !== undefined && !isHomes && serversIn(note).some((one) => hostOf(one) === last || (wasHere && isOnePlace(placeOf(one), { host: last as string, at: leadsTo })));
   const keeps = isServers ? undefined : last;
   const host = given ?? keeps;
   if (host === undefined) {

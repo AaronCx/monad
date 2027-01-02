@@ -403,6 +403,26 @@ describe.skipIf(process.platform === "win32")("the way back to this Mac", () => 
     inOrder(text, `The name ${NAME} is that of a server by now, so no phone finds this Mac by it.`, "Your router did not say", `monad relay install --here --port ${s.port} --address <address>`, "Nothing was changed.");
   });
 
+  test("keeps a name that was never here yet, and that the person named himself: it is still to be led to the home", async () => {
+    for (const isDone of [false, true]) {
+      // Phones know the server by its number, or by a name of its own.
+      for (const named of [undefined, "localhost"]) {
+        name.leadsTo = SERVER;
+        const s = atHomeWithMac();
+        const before = named === undefined ? `[${SERVER}]:${ownPort()}` : `${named}:${ownPort()}`;
+        writeNote(s.home, { saved: { address: before, named: true, ...(named && { at: [SERVER] }) } });
+        s.state.calls = [before];
+        // He goes away at the question for the port, or says that it is open.
+        const first = await s.run(installRelay, [isDone ? "" : undefined], { here: true, port: s.port, yes: true, address: NAME });
+        expect({ isDone, code: first.code }).toEqual({ isDone, code: isDone ? 0 : 1 });
+        const { code, text } = await s.here();
+        expect({ isDone, named, code, calls: s.state.calls, relay: s.told()?.relay }).toEqual({ isDone, named, code: 0, calls: [s.byName, before], relay: s.byName });
+        expect(text).toContain("Until the name leads there no phone finds this Mac by it.");
+        expect(text).not.toContain("is that of a server by now");
+      }
+    }
+  });
+
   test("keeps the name once that leads to the home again", async () => {
     const s = await ledAway();
     name.leadsTo = HOME;
