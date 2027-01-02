@@ -18,6 +18,9 @@ private actor HangingLine: Transport {
     private var lost: [URLRequest] = []
     /// Requests to give a message back, before they arrive. Nil while none hangs.
     private var withdrawals: [CheckedContinuation<Bool, Never>]?
+    /// Not for ever, or a test that fails before it lets go would never end. And longer than `eventually` looks: the phone writes and sends anew once a
+    /// message is lost, so what never came would come just in time.
+    private static let limit = Duration.seconds(60)
 
     init(_ host: FakeMachine) { self.host = host }
 
@@ -48,7 +51,7 @@ private actor HangingLine: Transport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if withdrawals != nil, request.httpMethod == "DELETE" {
             let limit = Task {
-                try await Task.sleep(for: .seconds(20))
+                try await Task.sleep(for: Self.limit)
                 letWithdrawalsGo(arrive: false)
             }
             defer { limit.cancel() }
@@ -58,9 +61,8 @@ private actor HangingLine: Transport {
         count += 1
         let answer = hangs == .answer ? try await host.send(request) : nil
         if hangs != nil {
-            // Not for ever, or a test that fails before it lets go would never end.
             let limit = Task {
-                try await Task.sleep(for: .seconds(20))
+                try await Task.sleep(for: Self.limit)
                 letGo(arrives: false)
             }
             defer { limit.cancel() }
@@ -228,7 +230,7 @@ extension MachineStore {
         defer { still.goOn() }
         await still.stop(store)
         var sending: [Task<Void, Never>] = []
-        for (text, priority) in [("one", TaskPriority.background), ("two", .high)] {
+        for (text, priority) in [("one", TaskPriority.medium), ("two", .high)] {
             sending.append(Task(priority: priority) {
                 screen.talk.draft = text
                 await screen.talk.send()

@@ -18,8 +18,9 @@ import {
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { createRelay } from "../../cli/src/relay.ts";
 import { APP_ROUTES } from "../src/app/routes.ts";
+import { freePort } from "./fixtures/free-port.ts";
 import { type PhoneResponse, TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, DAEMON_MAIN, type DaemonAddress, type TestDaemon, waitFor } from "./helpers.ts";
+import { bootDaemon, DAEMON_MAIN, type DaemonAddress, endDaemon, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * The door and the keys against a real monadd (decision record 0014): src/main.ts under bun, a MONAD_HOME of
@@ -569,6 +570,42 @@ describe("monadd and the app port", () => {
       await other.proc.exited;
       await new Promise<void>((resolve) => holder.close(() => resolve()));
       await removeDir(otherHome);
+    }
+  });
+
+  test("has the door at home at the port that a test names, also after a restart", async () => {
+    const home = mkdtempSync(join(tmpdir(), "monad-app-port-"));
+    const port = await freePort();
+    try {
+      for (const _ of ["first", "again"]) {
+        const on = await bootDaemon(home, { MONAD_APP_TEST: "1", MONAD_APP_TEST_HOME_PORT: String(port) }, ["--app-port", "0"]);
+        try {
+          const ask = async (method: string, path: string, body?: object) => {
+            const headers = { authorization: `Bearer ${on.token}`, "content-type": "application/json" };
+            return await (await fetch(`http://127.0.0.1:${on.port}${path}`, { method, headers, ...(body && { body: JSON.stringify(body) }) })).json();
+          };
+          await ask("PUT", "/v1/app/ways", { home: true });
+          const { link } = (await ask("POST", "/v1/app/pairing")) as { link: string };
+          expect(parseProofPairingLink(link)?.home).toEqual({ hosts: ["127.0.0.1"], port });
+        } finally {
+          await endDaemon(on);
+        }
+      }
+    } finally {
+      await removeDir(home);
+    }
+  });
+
+  test("does not start with what is no port for that door, and outside test mode never looks at it", async () => {
+    const home = mkdtempSync(join(tmpdir(), "monad-app-port-"));
+    const wrong = { MONAD_APP_TEST_HOME_PORT: "home" };
+    try {
+      const refused = await bootDaemon(home, { MONAD_APP_TEST: "1", ...wrong }, ["--app-port", "0"]).then(endDaemon, String);
+      expect(refused).toContain("monadd exited with 2: ");
+      expect(refused).toContain("refusing to start: MONAD_APP_TEST_HOME_PORT is not a port");
+      await endDaemon(await bootDaemon(home, wrong, ["--app-port", "0"]));
+    } finally {
+      await removeDir(home);
     }
   });
 

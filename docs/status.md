@@ -241,7 +241,8 @@ Built 2026-12-31 on `feat/phone-pair-at-home`, on top of the way home, the photo
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and of the code in the place of a camera is in the release |
 | the UI tests and the pictures of it | in a simulator of the iPhone Duo with iOS 27.1 at GitHub, folded: 135 pass, 0 fail, 7 are skipped: six turn the phone, which that simulator does not do, and one opens the picker of iOS. The new pictures were looked at in light and in dark, and with the largest letters |
 | what is behind the screens, with a real `monadd` and a real `monad device` on one Mac | a program that drives the app's own models: ended before and after each step of a pairing, 26 times, and each time the computer had exactly one phone. Whoever showed another key got no byte of a request, and nothing connected to `monad.invalid` or asked for that name |
-| `make realtest`, an iPhone | not tried: the made-up computer of that test has Tailscale |
+| `make realtest`, `testPairedAtHome` | passes, at GitHub: the app in a simulator pairs with a real `monadd` that is in no Tailscale, a session starts at home and its question is allowed there, the computer ends and comes back, and later the phone reaches it at the place that stands for Tailscale in these tests, without a new pairing |
+| an iPhone | not tried |
 
 - **At home nobody hears of the pairing before they have shown the key of the code.** The phone greets all addresses there at once, and Tailscale a second later where the code has a name there. The first one who says yes is asked, and at home the
   connection that takes the question compares the key once more. Through Tailscale the system checks the name and its certificate, as with a pasted link, and what goes there is sealed to the key of the code. A pairing never goes through a relay.

@@ -95,7 +95,9 @@ Four decisions frame this record. Each is expensive to change later.
 port, requests without Tailscale's headers, software keys, and an address outside `ts.net`. monadd refuses to start with
 it when the state directory is the default one, however it is spelled (relative, through a link, another case where the
 file system ignores case: `test-mode.ts`), and says on stderr at every start that it runs in test mode. The address in
-`app.json` and in the link is an ordinary one there too, and both sides sign that one ("Proof on both sides").
+`app.json` and in the link is an ordinary one there too, and both sides sign that one ("Proof on both sides"). The door
+for the home network (record 0023) listens on 127.0.0.1 then, at a port that is free or at `MONAD_APP_TEST_HOME_PORT`.
+monadd does not start with a value there that is no port. Outside test mode it does not read it.
 
 ## Every request (contract 2, 3)
 

@@ -74,7 +74,10 @@ final class RealComputerTests: XCTestCase {
 
     /// The app, paired with the computer of this run and with no other.
     private func begin() async throws {
-        let here = try JSONDecoder().decode(Computer.self, from: await computer("about"))
+        let here = try await aboutComputer()
+        // As it was before a test that ended halfway.
+        try await computer("home", ["state": "off"])
+        try await computer("tailnet", ["state": "up"])
         app.launchEnvironment["MONAD_APP_PORT"] = String(here.appPort)
         app.launch()
         if Self.paired != here.host {
@@ -84,12 +87,14 @@ final class RealComputerTests: XCTestCase {
         XCTAssert(app.buttons["New session"].firstMatch.waitForExistence(timeout: 30), "no list")
     }
 
+    private func aboutComputer() async throws -> Computer { try JSONDecoder().decode(Computer.self, from: await computer("about")) }
+    private struct Link: Decodable { let link: String }
+
     private func pair(_ here: Computer) async throws {
         let add = app.buttons["Add a computer"].firstMatch
         XCTAssert(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 60), "the app did not start")
         if !add.exists { removeEveryComputer() }
         press("Add a computer")
-        struct Link: Decodable { let link: String }
         let link = try JSONDecoder().decode(Link.self, from: await computer("link")).link
         press("Paste the link instead")
         let field = app.alerts.firstMatch.secureTextFields.firstMatch
@@ -97,10 +102,14 @@ final class RealComputerTests: XCTestCase {
         field.tap()
         field.typeText(link)
         app.tapInTheAlert("Continue")
+        try await compareTheDigits(with: here.host)
+    }
 
+    /// From the six digits on. `name`: what the phone calls the computer until then.
+    private func compareTheDigits(with name: String) async throws {
         let shown = element("pair.six")
         if !shown.waitForExistence(timeout: 60) { picture("no digits") }
-        XCTAssert(shown.exists && text(here.host).exists, "no digits, or not of this computer")
+        XCTAssert(shown.exists && text(name).exists, "no digits, or not of this computer")
         picture("the six digits")
         struct Four: Decodable { let done: String }
         let answer = try await computer("digits", ["digits": shown.label.filter(\.isNumber)])
@@ -328,6 +337,61 @@ final class RealComputerTests: XCTestCase {
             try await wait("photo \(number)") { (photo.value as? String ?? "").isEmpty }
         }
         picture("two photos from the computer")
+    }
+
+    // MARK: At home
+
+    /// A computer that is not in Tailscale. Its code is for a camera, which a simulator does not have, so the app gets it at its start. What follows goes
+    /// to the door at home, also after the computer was away. Later the computer is in Tailscale, and the phone goes there without a new pairing.
+    func testPairedAtHome() async throws {
+        let here = try await aboutComputer()
+        Self.paired = nil // The next test pairs anew.
+        app.launchEnvironment["MONAD_APP_PORT"] = String(here.appPort)
+        app.launch()
+        XCTAssert(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 60), "the app did not start")
+        if !app.buttons["Add a computer"].firstMatch.exists { removeEveryComputer() }
+        app.terminate()
+
+        try await computer("tailnet", ["state": "off"])
+        try await computer("home", ["state": "up"])
+        app.launchEnvironment["MONAD_APP_CODE"] = try JSONDecoder().decode(Link.self, from: await computer("link")).link
+        app.launchEnvironment["MONAD_APP_PORT"] = "1" // Nobody is in the place of Tailscale.
+        app.launch()
+        press("Add a computer")
+        try await compareTheDigits(with: "127.0.0.1")
+        seeTheWay("Only in the same network.")
+
+        try await computer("next", ["agent": "claude-acp", "command": "echo from home > home.txt"])
+        try await start("Claude Code", "Write it at home.")
+        try await readTheQuestion(about: "home.txt").tap()
+        try await wait("the file") { try await self.file("home.txt") == "from home\n" }
+        try await rest()
+        try await computer("down")
+        XCTAssert(text("Not connected").waitForExistence(timeout: 90), "nothing says that the computer is gone")
+        try await computer("up")
+        XCTAssert(text("Not connected").waitForNonExistence(timeout: 120), "the app does not find it again")
+        say("And once more at home.")
+        try await arrives("And once more at home.")
+        try await rest()
+
+        // It is in Tailscale now, and says so at home.
+        app.terminate()
+        app.launchEnvironment["MONAD_APP_CODE"] = nil
+        app.launchEnvironment["MONAD_APP_PORT"] = String(here.appPort)
+        try await computer("tailnet", ["state": "up"])
+        app.launch()
+        XCTAssert(app.buttons["New session"].firstMatch.waitForExistence(timeout: 30), "no list")
+        seeTheWay("Through Tailscale")
+        try await computer("home", ["state": "off"])
+        press(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Write it at home.'")).firstMatch, "the session")
+        say("And from afar.")
+        try await arrives("And from afar.")
+        try await rest()
+        let all = try await messages()
+        for words in ["Write it at home.", "And once more at home.", "And from afar."] {
+            XCTAssertEqual(all.filter { $0.contains(words) }.count, 1, "\(all)")
+        }
+        picture("paired at home, and reached from afar")
     }
 
     // MARK: On the go

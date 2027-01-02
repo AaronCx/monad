@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { parseProofPairingLink, type ProofPairingLink, type Question, QuestionCardSchema, QuestionListSchema, relayName, sha256Hex } from "@aaroncx/protocol";
+import { NO_TAILNET_ADDRESS, parseProofPairingLink, type ProofPairingLink, type Question, QuestionCardSchema, QuestionListSchema, relayName, sha256Hex } from "@aaroncx/protocol";
 import { NOT_HERE } from "../../../packages/backends/test/fixtures/opencode.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
 import { AGENTS, type Agent, LOCAL, remoteControl, WholeComputer } from "./fixtures/whole-computer.ts";
@@ -109,6 +109,31 @@ test("a phone comes through the relay of this computer while that is there", asy
   expect((await far.machine()).status).toBe(200);
   await on.useRelay("off");
   expect((await phone.machine()).json.ways).toEqual([]);
+});
+
+test("a phone is paired at home while the computer has no Tailscale, finds it there after a restart, and hears where it is later", async () => {
+  on.useTailnet(false);
+  await on.useHome(true);
+  const link = parseProofPairingLink(await on.link()) as ProofPairingLink;
+  expect(link.address).toBe(NO_TAILNET_ADDRESS);
+  const port = link.home?.port as number;
+  const other = new TestPhone({ baseUrl: "http://127.0.0.1:1", name: "Pouch" }).atHome(port);
+  await other.pair(link);
+  await other.collect();
+  await on.digits(other.digits());
+  expect((await other.collect()).json?.status).toBe("paired");
+  const home = { kind: "home", hosts: ["127.0.0.1"], port };
+  expect((await other.machine()).json.ways).toEqual([home]);
+
+  await on.down();
+  await on.up();
+  await waitFor(async () => (await other.machine().catch(() => undefined))?.status === 200, "the door at home");
+  on.useTailnet(true);
+  expect((await other.machine()).json.ways).toEqual([home, { kind: "tailnet", host: on.host, port: 7443 }]);
+  await on.useHome(false);
+  expect(await other.machine().then(() => "an answer", () => "none")).toBe("none");
+  const away = other.at(`http://127.0.0.1:${on.appPort}`);
+  expect((await away.machine()).status).toBe(200);
 });
 
 test("monadd comes back at the same place, and the phone with it", async () => {
