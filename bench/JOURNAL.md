@@ -571,9 +571,10 @@ holdout trial may be read, and nothing of one is kept but its row.
 - How narrow it is: the saved trials per task are 4, 2, 1, 1 and 1. Five tasks are the fewest that can pass. Had one of the last three not
   passed, the verdict would be drop, with p = 0.0625.
 - What it means, and what to try next:
-  - Going on with its own thought is better for this model on these tasks than giving up. About one cut trial in four was saved (9 of 38).
-    Experiment 1 had 3 of 20, and 3 of 12 on the solved tasks alone. Of the saved ones, 8 had one cut answer and 1 had two. No trial
-    with three or more was saved.
+  - Going on with its own thought is better for this model on these tasks than giving up. Over all tasks 9 of 38
+    cut trials were saved, and in experiment 1 it was 3 of 20. The 3 of 12 of experiment 1 and the shares in the table above are of cut
+    trials on solved tasks alone, so 9 of 38 cannot be set beside them. Of the 9 saved ones, 8 had one cut answer and 1 had two. No
+    trial with three or more was saved.
   - It does not say that monad got better on new tasks. The dev suite was used for the fourth time, and only the holdout can say that. The
     three baselines passed 92 of 216 trials (43%) and this build 61 of 120 (51%), but on other days, so that is no comparison.
   - It costs: 1.76 times the median tokens per task and a third more time per trial. By the first rule's token condition alone it would be
