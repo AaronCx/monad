@@ -15,12 +15,21 @@ struct LargeScreen: View {
         case .chosen(let id): photos.tray.items.first { $0.id == id }.map { $0.file != nil }
         case .sent(let photo, _, _): photos.file(photo.sha256) != nil
         case .file: true
+        case .words: nil
         }
     }
 
     var body: some View {
-        Group { if isFile ?? wasFile { FileScreen(photos: photos, shown: shown) } else { PhotoScreen(photos: photos, shown: shown) } }
-            .onChange(of: isFile, initial: true) { if let isFile { wasFile = isFile } }
+        Group {
+            if shown == .words {
+                WordsScreen(photos: photos)
+            } else if isFile ?? wasFile {
+                FileScreen(photos: photos, shown: shown)
+            } else {
+                PhotoScreen(photos: photos, shown: shown)
+            }
+        }
+        .onChange(of: isFile, initial: true) { if let isFile { wasFile = isFile } }
     }
 }
 

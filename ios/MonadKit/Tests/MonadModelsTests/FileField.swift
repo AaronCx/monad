@@ -8,7 +8,10 @@ import Synchronization
 /// A field with nothing around it: what can be chosen there, and what is asked and said.
 @MainActor final class FileField: TakesPhotos {
     let tray = PhotoTray()
-    var written = ""
+    var written = "" { didSet { unseenWords = Self.unseen(in: written) } }
+    private(set) var unseenWords: Unseen?
+    var saidUnseen: String?
+    func removeUnseen() { written = Unseen(written)?.removed ?? written }
     var photoOffer = PhotoOffer.open
     var whyNoMore: String?
     var whyNotThese: String? { whyTooMuch }

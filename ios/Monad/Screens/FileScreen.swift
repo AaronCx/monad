@@ -13,6 +13,7 @@ struct FileScreen: View {
         case .chosen(let id):
             guard let item = photos.tray.items.first(where: { $0.id == id }), let file = item.file, !file.isAsking else { return nil }
             return OnScreen(sha256: item.sha256, title: FileName.shown(file.name), name: file.name)
+        case .words: return nil
         }
     }
 

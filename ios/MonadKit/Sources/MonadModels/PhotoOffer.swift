@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import MonadKit
 
 /// Whether photos can go with the next message, and whether text files can.
@@ -39,6 +40,12 @@ public struct PhotoOnItsWay: Equatable, Sendable {
     var tray: PhotoTray { get }
     /// The words beside them.
     var written: String { get }
+    /// What nobody can see of the words that would be sent: without the blanks at either end.
+    var unseenWords: Unseen? { get }
+    /// Takes it out of the field, with what stands at its ends.
+    func removeUnseen()
+    /// The letters of this kind that the person saw written out.
+    var saidUnseen: String? { get set }
     /// The one that has them, or will have them.
     var computer: MachineModel? { get }
     var photoOffer: PhotoOffer { get }
@@ -58,6 +65,14 @@ public struct PhotoOnItsWay: Equatable, Sendable {
 }
 
 extension TakesPhotos {
+    /// Nobody has seen them written out yet. Then the first tap on what sends shows the text, and sends nothing. By these letters and not by the whole
+    /// text: whoever writes on behind them is not asked again.
+    public var isUnseenUnsaid: Bool { unseenWords.map { $0.letters != saidUnseen } ?? false }
+    /// The text was on screen with them written out.
+    public func unseenWasSaid() { saidUnseen = unseenWords?.letters }
+    /// Of the words that would be sent.
+    static func unseen(in text: String) -> Unseen? { Unseen(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+
     /// The same for text files. Every model reads them, so only the computer counts.
     public var fileOffer: PhotoOffer {
         guard let info = computer?.info else { return .off(.notSaid) }

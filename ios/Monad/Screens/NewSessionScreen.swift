@@ -254,6 +254,7 @@ struct NewSessionScreen: View {
                 notices
                 // The keyboard leaves room for little more than the text.
                 if !isWriting, let line = new.asksLine { asks(line) }
+                WrittenRow(photos: new).disabled(new.isBusy)
                 // Right above what it is about.
                 if let notice = new.changeNotice { ProblemLine(text: notice) }
                 // Nothing stands between who gets the message and where the session runs.
@@ -277,6 +278,7 @@ struct NewSessionScreen: View {
 
     private var goOn: some View {
         Button {
+            if new.isUnseenUnsaid { return large = .words }
             // The keyboard would cover the page.
             isWriting = false
             // Whatever the computer says a moment later, "Next" starts nothing.

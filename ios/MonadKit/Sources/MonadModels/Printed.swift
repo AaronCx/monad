@@ -7,15 +7,15 @@ public enum Printed {
     public static let onlyTheEnd = "Show only the end"
     public static let isCut = "The middle is left out here. The computer has more of it."
 
-    /// Its lines, as `Exact.shown` writes them. A lone carriage return ends one too: a terminal draws the next over it, and here nothing is hidden.
-    static func lines(_ output: String, fromTheLeft: Bool = true) -> [String] {
+    /// Its lines, as `writing` has them. A lone carriage return ends one too: a terminal draws the next over it, and here nothing is hidden.
+    static func lines(_ output: String, writing: (String) -> String = Exact.shown) -> [String] {
         var text = String.UnicodeScalarView(), before: Unicode.Scalar?
         // By scalars, because for Swift "\r\n" is one character.
         for scalar in output.unicodeScalars {
             if scalar == "\r" { text.append("\n") } else if scalar != "\n" || before != "\r" { text.append(scalar) }
             before = scalar
         }
-        let lines = Exact.lines(Exact.shown(String(text), fromTheLeft: fromTheLeft))
+        let lines = Exact.lines(writing(String(text)))
         return lines.last?.isEmpty == true ? lines.dropLast() : lines
     }
 

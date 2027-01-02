@@ -203,7 +203,7 @@ public enum Exact {
         return out
     }
 
-    private static func escape(_ scalar: Unicode.Scalar) -> String.UnicodeScalarView {
+    static func escape(_ scalar: Unicode.Scalar) -> String.UnicodeScalarView {
         "\\u{\(String(scalar.value, radix: 16, uppercase: true))}".unicodeScalars
     }
 
@@ -435,7 +435,7 @@ public enum Exact {
     }
 
     /// The blocks that Unicode keeps for such scripts, with their digits.
-    private static func isFromTheRight(_ scalar: Unicode.Scalar) -> Bool {
+    static func isFromTheRight(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: true
         default: false

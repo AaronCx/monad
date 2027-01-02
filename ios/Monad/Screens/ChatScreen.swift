@@ -82,6 +82,7 @@ struct ChatScreen: View {
                             note: talk.note(on: item.row), photos: talk,
                             isOpen: isIn(\.opened, item.id), showsAll: isIn(\.shownWhole, item.id)
                         )
+                        if let note = talk.unseenNote(on: item) { quietly(note) }
                         if let lost {
                             under(lost, of: item.row)
                         } else if talk.offersTakeBack(item.id) {
@@ -479,9 +480,12 @@ struct ChatScreen: View {
             // push what sends below the keyboard.
             let starts = talk.whyNotSend == nil ? talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) : nil
             let said = [talk.underTheField(isLoading: isLoadingLong)].compactMap(\.self) + talk.fileLines + [starts].compactMap(\.self)
-            if !said.isEmpty {
+            let written = WrittenRow(photos: talk)
+            if !isLarge { written }
+            if !said.isEmpty || isLarge && !written.isEmpty {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {
                     ForEach(Array(said.enumerated()), id: \.offset) { Text(verbatim: $0.element).fixedSize(horizontal: false, vertical: true) }
+                    if isLarge { written }
                 }
                 .font(.caption).foregroundStyle(Look.quiet).scrolls(above: max(60, room * 0.3), on: Look.raised)
             }
@@ -505,6 +509,7 @@ struct ChatScreen: View {
                 if canStop { stop }
                 if !canStop || talk.hasSomething {
                     round("arrow.up", "Send", on: Look.act, Look.onAct) {
+                        if talk.isUnseenUnsaid { return large = .words }
                         isJustSent = true
                         followAgain()
                         Task {
@@ -567,11 +572,12 @@ struct ChatScreen: View {
         return VStack(alignment: .trailing, spacing: 4) {
             // Nobody signs photos or files that are not to be seen, so where a finger is asked for there has to be room for them above "Again".
             SaidWithPhotos(
-                text: one.prompt.text, attachments: one.prompt.photos, photos: talk, isCut: false, isPale: true,
+                text: talk.unseen(of: one)?.shown ?? one.prompt.text, attachments: one.prompt.photos, photos: talk, isCut: false, isPale: true,
                 highestWords: talk.isSigned ? max(60, min(120, room / 4)) : nil, sees: { talk.sees(one.id, $0, on: screen, by: $1) },
                 shows: { talk.shows($1, for: $0, of: one.id, on: screen) }
             )
             .environment(\.isUnderSomething, isCovered)
+            if let note = talk.unseenNote(for: one) { quietly(note) }
             under {
                 switch one.state {
                 case .waiting(let isUnsure):
@@ -639,6 +645,9 @@ struct ChatScreen: View {
     @ViewBuilder private func choosesForPhotos(of prompt: NewPrompt) -> some View {
         if talk.wantsAnotherModel(for: prompt) { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
     }
+
+    /// Right below a message, above what became of it.
+    private func quietly(_ words: String) -> some View { Text(verbatim: words).font(.caption).foregroundStyle(Look.quiet).multilineTextAlignment(.trailing) }
 
     /// What became of a message and what can be done about it, under its text.
     private func under(@ViewBuilder _ words: () -> some View) -> some View {

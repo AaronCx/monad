@@ -6,8 +6,16 @@ import Observation
 @Observable @MainActor
 public final class NewSessionModel: OffersModels, TakesPhotos {
     public var text = "" {
-        didSet { if text != oldValue { forget(.command) } }
+        didSet {
+            if text != oldValue { forget(.command) }
+            // By its bytes: for Swift two spellings of an accent are one text.
+            guard !text.utf8.elementsEqual(oldValue.utf8) else { return }
+            unseenWords = Self.unseen(in: text)
+            if unseenWords == nil { saidUnseen = nil }
+        }
     }
+    public private(set) var unseenWords: Unseen?
+    public var saidUnseen: String?
     /// The photos and text files beside it. They stay when another computer is chosen.
     public let tray = PhotoTray()
     /// Those themselves. In memory only, as the text is.
@@ -648,7 +656,7 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
 
     /// Opens the page. Nothing is sent.
     public func next() {
-        guard canStart, !isCovered, needsPage else { return }
+        guard !isUnseenUnsaid, canStart, !isCovered, needsPage else { return }
         (page, isOpen) = (whoGetsItNow(), false)
     }
     /// Nil where nothing can start with what is chosen. Why stands on the sheet then.
@@ -751,6 +759,7 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
     /// Asks for a fingerprint, and gives the session that began. Where it has to be read first who gets the message, this opens the page for that, and
     /// counts only once it was read there.
     public func start() async -> SessionItem? {
+        guard !isUnseenUnsaid else { return nil }
         guard page != nil || isReady && !needsPage else {
             next()
             return nil

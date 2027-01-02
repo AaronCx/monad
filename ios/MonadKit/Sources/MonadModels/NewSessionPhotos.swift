@@ -5,6 +5,7 @@ import MonadKit
 extension NewSessionModel {
     public var computer: MachineModel? { machine }
     public var written: String { text }
+    public func removeUnseen() { text = Unseen(text)?.removed ?? text }
 
     /// Whether photos can go with the start.
     public var photoOffer: PhotoOffer {

@@ -18,26 +18,41 @@ public final class FileText: Sendable {
     public static let linesOfABeginning = 3
 
     init(_ file: TextFile) {
-        let lines = Printed.lines(file.text, fromTheLeft: false)
+        let lines = Printed.lines(file.text) { Exact.shown($0, fromTheLeft: false) }
         (self.lines, self.file) = (lines.count, file)
         beginning = lines.lazy.filter { !$0.allSatisfy(\.isWhitespace) }.prefix(Self.linesOfABeginning).map { line in
             let parts = Self.parts(of: line, atMost: Self.most.ofABeginning)
             return parts.count > 1 ? parts[0] + "..." : line
         }
+        blocks = Self.blocks(of: lines)
+    }
+
+    /// The lines of a text that somebody writes, with what nobody can see written out. Unicode has two more ends of a line, and iOS goes on below at them.
+    /// So they are some here too, or one of these texts could be too high.
+    static func lines(of words: String) -> [String] {
+        Printed.lines(words) { words in
+            let shown = Unseen(words)?.shown ?? words
+            func endsALine(_ letter: Unicode.Scalar) -> Bool { letter == "\u{2028}" || letter == "\u{2029}" }
+            guard shown.unicodeScalars.contains(where: endsALine) else { return shown }
+            return String(String.UnicodeScalarView(shown.unicodeScalars.map { endsALine($0) ? "\n" : $0 }))
+        }
+    }
+
+    static func blocks(of lines: [String]) -> [String] {
         var blocks: [String] = [], block: [String] = [], letters = 0
         func end() {
             // An empty line at the end is as high as the others.
             blocks.append(block.joined(separator: "\n") + (block.last?.isEmpty == true ? " " : ""))
             (block, letters) = ([], 0)
         }
-        for part in lines.lazy.flatMap({ Self.parts(of: $0, atMost: Self.most.letters) }) {
+        for part in lines.lazy.flatMap({ parts(of: $0, atMost: most.letters) }) {
             let count = max(1, part.unicodeScalars.count)
-            if !block.isEmpty, block.count == Self.most.lines || letters + 1 + count > Self.most.letters { end() }
+            if !block.isEmpty, block.count == most.lines || letters + 1 + count > most.letters { end() }
             letters += count + (block.isEmpty ? 0 : 1)
             block.append(part)
         }
         if !block.isEmpty { end() }
-        self.blocks = blocks
+        return blocks
     }
 
     /// A line in parts of so many letters at most. One that is written out stays whole, and so does one with its accents. Only one that goes on and on is cut,

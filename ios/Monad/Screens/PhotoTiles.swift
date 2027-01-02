@@ -7,6 +7,8 @@ enum ShownPhoto: Hashable, Identifiable {
     case chosen(UUID)
     case sent(Attachment, number: Int, count: Int)
     case file(Attachment)
+    /// The words in the field.
+    case words
     var id: Self { self }
 }
 
@@ -246,6 +248,7 @@ struct AddPhotosButton: View {
 /// What a person said, with the photos and then the text files above the words. How large the photos are follows from how many there are: the log does not
 /// say how high each of them is.
 struct SaidWithPhotos: View {
+    /// With what nobody can see written out.
     var text: String
     var attachments: [Attachment]
     var photos: any TakesPhotos
@@ -382,6 +385,7 @@ private struct ShowsPhotos: ViewModifier {
     private struct News: Equatable {
         var notice: String?
         var added: PhotoTray.Added?
+        var hasUnseen: Bool
     }
 
     func body(content: Content) -> some View {
@@ -398,15 +402,20 @@ private struct ShowsPhotos: ViewModifier {
             // would stay above the cover. Nothing was chosen there yet, so nothing is lost.
             .onChange(of: isLocked) { if isLocked { picking = nil } }
             .modifier(AsksAboutFiles(photos: photos, mayAsk: mayAsk && picking == nil && large == nil))
+            // Whoever closes them has seen them, so the next tap sends them.
+            .onChange(of: large) { before, now in if before == .words, now == nil { photos.unseenWasSaid() } }
             .sheet(item: $large) { shown in NavigationStack { LargeScreen(photos: photos, shown: shown) }.tint(Look.act) }
             .task(id: photos.tray.isReading) {
                 isSlow = false
                 if photos.tray.isReading, (try? await Task.sleep(for: .seconds(1))) != nil { isSlow = true }
             }
             // In one piece, or one would cut the other off.
-            .onChange(of: News(notice: isHeld ? said : photos.photoNotice, added: photos.tray.added)) { before, now in
+            .onChange(of: News(notice: isHeld ? said : photos.photoNotice, added: photos.tray.added, hasUnseen: photos.unseenWords != nil)) { before, now in
                 said = now.notice
-                let words = [now.added == before.added ? nil : now.added?.words, now.notice == before.notice ? nil : now.notice]
+                let words = [
+                    now.added == before.added ? nil : now.added?.words, now.notice == before.notice ? nil : now.notice,
+                    now.hasUnseen && !before.hasUnseen ? WrittenWords.hasUnseen : nil,
+                ]
                 let news = words.compactMap(\.self).joined(separator: " ")
                 if !news.isEmpty { announce(news) }
             }

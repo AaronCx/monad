@@ -14,7 +14,7 @@ struct PhotoScreen: View {
         case .chosen(let id):
             let items = photos.tray.items.filter { $0.file == nil }
             return items.firstIndex { $0.id == id }.map { OnScreen(sha256: items[$0].sha256, title: PhotoWords.title($0 + 1, of: items.count)) }
-        case .file: return nil
+        case .file, .words: return nil
         }
     }
 

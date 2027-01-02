@@ -270,8 +270,15 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     }
     /// What is written and not sent. It survives the end of the app.
     public var draft = "" {
-        didSet { if !draft.utf8.elementsEqual(oldValue.utf8), isDraftLoaded { keepDraft() } }
+        didSet {
+            guard !draft.utf8.elementsEqual(oldValue.utf8) else { return }
+            unseenWords = Self.unseen(in: draft)
+            if unseenWords == nil { saidUnseen = nil }
+            if isDraftLoaded { keepDraft() }
+        }
     }
+    public private(set) var unseenWords: Unseen?
+    public var saidUnseen: String?
 
     /// The photos beside it, which survive that too.
     public let tray = PhotoTray()
@@ -1376,6 +1383,7 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
     // MARK: Writing
 
     public func send() async {
+        guard !isUnseenUnsaid else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSendThis else { return }
         let photos = tray.attachments
@@ -1775,6 +1783,27 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         }
     }
 
+    /// Of a message below the conversation. Each is looked at once: the words of one id never change.
+    public func unseen(of one: Outgoing) -> Unseen? {
+        if let known = unseenBelow[one.id] { return known }
+        let unseen = Unseen(one.prompt.text)
+        unseenBelow[one.id] = .some(unseen)
+        return unseen
+    }
+    @ObservationIgnored private var unseenBelow: [String: Unseen?] = [:]
+    /// What stands below a message that can still go out. Nil where all of it can be seen.
+    public func unseenNote(for one: Outgoing) -> String? {
+        switch one.state {
+        case .sending, .sent: nil
+        case .waiting, .queued, .withdrawn, .failed, .unsure: unseen(of: one) == nil ? nil : WrittenWords.messageHasUnseen
+        }
+    }
+    /// The same in the conversation, where the agent did not get it.
+    public func unseenNote(on item: ConversationItem) -> String? {
+        guard item.unseen != nil, offersTakeBack(item.id) || didNotArrive(item.id) && [.again, .chooseFirst].contains(lost(item.id)) else { return nil }
+        return WrittenWords.messageHasUnseen
+    }
+
     private func heldMessage(_ row: Int64) -> String? { items.first { $0.id == row }?.row.held?.promptId }
 
     /// Takes back the message that this row names.
@@ -2139,6 +2168,8 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
 
     public var computer: MachineModel? { machine }
     public var written: String { draft }
+    /// An edit like any other: a message that was tried or taken back before is a new one after it.
+    public func removeUnseen() { draft = Unseen(draft)?.removed ?? draft }
 
     /// What stands at a message while its photos and files are on their way. Nil for any other: that one waits for the message before it.
     public func sendingPhotos(of one: Outgoing) -> String? {
