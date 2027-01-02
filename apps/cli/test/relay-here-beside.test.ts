@@ -254,6 +254,28 @@ describe.skipIf(process.platform === "win32")("a monadd that can call one relay 
     });
   });
 
+  test("lets go of the one before where both have one address: it keeps a line that stands, and knows nothing of whose the address is", async () => {
+    for (const isOlder of [true, false]) {
+      name.leadsTo = HOME;
+      const s = atHomeWithMac({ isOlder });
+      await s.here({ address: NAME });
+      name.leadsTo = SERVER;
+      const server = s.serverAt();
+      await server.starts();
+      // What it takes: one with a word about another relay is none for it.
+      const taken = () => s.words.splice(0).flatMap(({ relay, beside }) => (isOlder && beside ? [] : [relay]));
+      taken();
+      const there = await server.order();
+      expect({ isOlder, code: there.code, calls: s.state.calls, taken: taken() }).toEqual({ isOlder, code: 0, calls: [s.byName], taken: isOlder ? [null, s.byName] : [s.byName] });
+      name.leadsTo = HOME;
+      const back = await s.here({ address: NAME });
+      expect({ isOlder, code: back.code, calls: s.state.calls, taken: taken() }).toEqual({ isOlder, code: 0, calls: [s.byName], taken: isOlder ? [null, s.byName] : [s.byName] });
+      // The same one again is no other one.
+      await s.here({ address: NAME });
+      expect(taken()).toEqual([s.byName]);
+    }
+  });
+
   test("goes from the one to the other where no phone is paired, and where both have one address", async () => {
     for (const [phones, address] of [
       [0, HOME],

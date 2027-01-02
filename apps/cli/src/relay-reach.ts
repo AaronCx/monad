@@ -461,7 +461,16 @@ async function callIt(deps: RelayDeps, relay: Answering): Promise<number> {
     }
     return 1;
   };
-  const first = await setRelay(control, address, move.beside);
+  let { beside } = move;
+  if (relay.givesBack && move.isOlder) {
+    // That one does not read whose the address is, and keeps a line that stands. So it lets go of the relay from before first.
+    const ended = await setRelay(control, null, beside);
+    if (!ended.ok) {
+      return refused(ended);
+    }
+    beside = { calls: [] };
+  }
+  const first = await setRelay(control, address, beside);
   if (!first.ok) {
     return refused(first);
   }

@@ -144,6 +144,7 @@ export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = fa
     silent,
     came,
     then,
+    words: monadd.told,
     port,
     own,
     serverAt,
