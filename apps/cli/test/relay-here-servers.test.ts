@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "
 import { ownPort, waitFor } from "../../daemon/test/helpers.ts";
 import { askRelay } from "../src/relay-ask.ts";
 import { installRelay, relayStatus, uninstallRelay } from "../src/relay-install.ts";
+import { writeNote } from "../src/relay-note.ts";
 import { cleanUp } from "./fixtures/relay-around.ts";
 import { inOrder } from "./fixtures/relay-here-around.ts";
 import { atHomeWithMac, endRelays, HOME, NAME, name, SERVER } from "./fixtures/relay-home-around.ts";
@@ -316,7 +317,19 @@ describe.skipIf(process.platform === "win32")("a name that is still to be led fr
     s.said.outer = { kind: "none" };
     const { code, text } = await s.here({ address: NAME });
     expect({ code, calls: s.state.calls, note: s.note().at }).toEqual({ code: 0, calls: [s.byName, before], note: undefined });
-    expect(text).toContain(`The name ${NAME} leads to ${SERVER}, where a server of yours is. Until it leads to your home no phone finds this Mac by it.`);
+    expect(text).toContain(`The name ${NAME} leads to ${SERVER}, where a server of yours is. If that one is not at your home, no phone finds this Mac by the name until it leads there.`);
+
+    // A server can be at home too. Then the name goes on being that of this Mac, as it was noted before there was one.
+    name.leadsTo = HOME;
+    const own = atHomeWithMac();
+    own.said.outer = { kind: "none" };
+    await own.here({ address: NAME });
+    const here = own.note();
+    expect(here).toEqual({ here: true, address: own.byName, at: [HOME] });
+    writeNote(own.home, { saved: here, before: { server: `me@${HOME}`, address: `${HOME}:${ownPort()}` } });
+    const again = await own.here({ address: NAME });
+    expect({ code: again.code, at: own.note().at }).toEqual({ code: 0, at: [HOME] });
+    expect(again.text).not.toContain("where a server of yours is");
   });
 
   test("leaves the way back to that server open, by its number and by the name, before the name leads here and after that", async () => {

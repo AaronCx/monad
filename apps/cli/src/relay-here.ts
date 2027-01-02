@@ -142,7 +142,7 @@ async function whereItIs({ isPublic, home }: RelayDeps, outer: Outer, flags: Rel
     remarks.push(openInBoth(outer.address, port));
   }
   if (outer.kind !== "public" && isIP(host) === 0 && seenHere(host, outer, place.addresses, note).length === 0) {
-    remarks.push(`The name ${host} leads to ${place.addresses.join(" and ")}, where a server of yours is. Until it leads to your home no phone finds this Mac by it.`);
+    remarks.push(`The name ${host} leads to ${place.addresses.join(" and ")}, where a server of yours is. If that one is not at your home, no phone finds this Mac by the name until it leads there.`);
   }
   if (keeps !== undefined && isIP(host) !== 0 && outer.kind !== "public") {
     remarks.push(unseen(host, outer, named.again));
@@ -153,15 +153,16 @@ async function whereItIs({ isPublic, home }: RelayDeps, outer: Outer, flags: Rel
 /**
  * Of the numbers to which the name of this home leads, those that are noted as where it led when the relay was here. Where the router says that the home
  * is elsewhere, or a server is at it, the name is still to be led here. Then there are none: later nobody is to take it for one that was led away. But
- * one that led to the same number before only needs its time, because the home got another one.
+ * one that was noted with that number before only needs its time, because the home got another one, or the server is at home too.
  */
 function seenHere(host: string, outer: Outer, addresses: string[], note: Note): string[] {
   if (outer.kind === "public" && addresses.includes(outer.address)) {
     return addresses;
   }
   const last = hereIn(note);
-  const wasHere = (each: string): boolean => outer.kind !== "public" || (last !== undefined && hostOf(last) === host && last.at?.includes(each) === true);
-  return addresses.filter((each) => wasHere(each) && !serversIn(note).some((one) => isOnePlace(placeOf(one), { host: each })));
+  const wasHere = (each: string): boolean => last !== undefined && hostOf(last) === host && last.at?.includes(each) === true;
+  const isServers = (each: string): boolean => serversIn(note).some((one) => isOnePlace(placeOf(one), { host: each }));
+  return addresses.filter((each) => wasHere(each) || (outer.kind !== "public" && !isServers(each)));
 }
 
 interface Plan {
