@@ -1727,8 +1727,8 @@ const TOOLS: Record<string, string> = {
   memory_write: ASKS,
 
   Read: "only reads, and asks by itself outside the session's folder, unless a rule of the user's allows it",
-  Glob: "only reads",
-  Grep: "only reads",
+  Glob: "only reads. monad has it ask all the same, because of its own folder (own-folder.test.ts)",
+  Grep: "only reads. The same",
   Skill: "gives the model a text; what the text has it do asks, and shell text in it does not run. The one that reads a file is refused",
   ToolSearch: "says which tools there are",
   DeferredToolPlaceholder: "stands for the tools that ToolSearch finds, and does nothing",

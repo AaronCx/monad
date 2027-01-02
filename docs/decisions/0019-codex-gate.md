@@ -72,8 +72,8 @@ starts Bun.
 - And it reports each change that it refuses by itself. `refused()` counts them, so the caller can say it: Codex hears "rejected by user" then,
   though nobody was asked.
 - `prepareCodexStart` itself refuses where the tests have not passed (below), whoever calls it.
-- It also refuses a folder that holds monad's state folder, as the home folder does, or that is in it, but for the worktrees and
-  folders that monad makes for sessions. And one that holds the computer's temp folder, `/tmp` for example, where the files of each start
+- It also refuses a folder that holds monad's state folder, as the home folder does, or that is in it, but for the worktree or
+  folder that monad made for one session. And one that holds the computer's temp folder, `/tmp` for example, where the files of each start
   lie. In the sandbox a command may write in the whole folder of the session, so one yes to a harmless command could change the
   settings that make Codex ask, or Codex itself, or say to the gate that nothing asks.
 

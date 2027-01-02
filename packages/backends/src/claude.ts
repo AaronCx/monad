@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import { isBunForNode, realPath, versionManagerShim } from "@aaroncx/checks";
 import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engine";
-import { BackendSetupError, isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { BackendSetupError, isMonadsOwn, isPathInside, monadStateDir, NO_LAZY_FETCH, type OwnFolder, ownCopyOf, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, resolvePhysicalPath, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness, CommandLine } from "./harness.ts";
@@ -136,6 +136,8 @@ export interface ClaudeBackendOptions {
   commandEnvFile?: string;
   /** Whether another AI goes on where Claude reaches the limit of its plan, asked at each start. Without it none does. */
   endsAtLimit?: () => boolean;
+  /** monad's own folder, which no session reads unasked (monadsFolder). Without it that of this process (monadStateDir). */
+  stateDir?: string;
   /** What is otherwise in this start than in one with Claude (claude-local.ts). Throws where none may begin. */
   change?: (session: SessionRecord, hooks: BackendHooks, env: Record<string, string | undefined>, signal: AbortSignal) => Promise<ChangedStart>;
 }
@@ -327,6 +329,9 @@ export const VENDOR_ASKS: readonly string[] = [
  */
 export const REVIEW_TOOLS = ["Read", "Grep", "Glob"] as const;
 
+/** Those of them that search. */
+export const SEARCHES: readonly string[] = ["Grep", "Glob"];
+
 /** An output style that nobody has. The vendor then takes its own, where "default" could be a file of the user's. */
 const NO_STYLE = "monad: none of the user's";
 
@@ -477,6 +482,148 @@ export function inRule(folder: string): string {
 }
 
 /**
+ * What keeps an AI from reading in monad's own folder unasked, which has monadd's token, the keys of paid models, the pairing of the phones and the
+ * log of every chat. The vendor asks about no read below the session's folder, and that can be the home folder, nor about any read at all where it
+ * decides by itself. `deny` is for a session in which nobody is asked, and `ask` for every other. The session's own copy of a project, or the folder
+ * of its chat, is in `worktrees` there and stays free (ownCopyOf): a session in one gets a rule for all but `worktrees`, and the vendor asks about
+ * the copies of others, as about every folder outside its own.
+ *
+ * Measured on 2.1.355: a rule of this kind knows no exception, and takes "[^w]" for a w, so the letters that a name may begin with are there. It has
+ * a star, so it needs the real path, and then it holds by whatever name a call has for the file. Only as "deny" it holds for a search that begins
+ * above the folder, which shows lines of it otherwise, and one for all but `worktrees` not even for a search of the folder itself. By itself the
+ * vendor asks about a search outside the session's folder, but not where the person's settings allow searches or add a folder around this one. So
+ * each search asks, in every session. The vendor has the two tools for it only where there is no shell, as where the person denies `Bash`.
+ */
+export function monadsFolder(own: OwnFolder): RefusingRules {
+  const names = ownCopyOf(own) === undefined ? "**" : "[a-vx-z.]*";
+  const rule = `Read(/${inRule(resolvePhysicalPath(own.stateDir) ?? own.stateDir)}/${names})`;
+  return { deny: [rule], ask: [rule, ...SEARCHES] };
+}
+
+/** A text as a disk compares it that minds no case: "\u00df" is "SS", and an accent is a sign of its own. */
+const folded = (text: string) => text.toLowerCase().toUpperCase().normalize("NFD");
+
+/**
+ * The signs that a disk overlooks in a name. On HFS+, the format of Macs before APFS and of many an outside drive, those are 16 that nobody
+ * sees, and on exFAT the last two here, at the end of a name. Measured on a Mac, sign by sign.
+ */
+const OVERLOOKED = "\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff\uf000\uf02a";
+const overlooked = new RegExp(`[${OVERLOOKED}]`);
+
+const isMark = (sign: string) => /\p{M}/u.test(sign);
+
+/** The letters of a text without their accents, as such a disk compares them. */
+const letters = (text: string) => Array.from(folded(text)).filter((sign) => !isMark(sign) && !overlooked.test(sign));
+
+/** Every sign that is folded to another one or to several, by the letters of those. Filled for the first session, in some 40 ms. */
+const folds = new Map<string, string[]>();
+
+/**
+ * A name or a path as a pattern of `claudeMdExcludes`, for every way to write it that a disk takes for the same: each case of a letter, an old
+ * s, one sign for "ss" or "ffi". The vendor joins a letter with its accents (NFC) before it compares, also past an accent that stays alone. So
+ * each accent of the path can be at each letter here, in one sign with it or behind it. Where one sign can be several letters, those after
+ * the first can be missing. Both take in a name that is another one only by where its accents are, or by such a letter. "[^/]" is any
+ * sign, and stands for each that means something in a pattern. A "?" would do something else behind a bracket.
+ */
+function anyCase(path: string): string {
+  if (folds.size === 0) {
+    for (let code = 0; code < 0x30000; code++) {
+      const sign = String.fromCodePoint(code);
+      if (folded(sign) !== sign) {
+        const to = letters(sign).join("");
+        folds.set(to, [...(folds.get(to) ?? []), sign]);
+      }
+    }
+    // By these a Mac knows a dot and a blank on exFAT.
+    folds.set(".", ["\uf029"]).set(" ", ["\uf028"]);
+  }
+  const marks = new Set(Array.from(folded(path)).filter(isMark));
+  /** The signs for these letters that have no accent but those of the path. */
+  const signsFor = (some: string[]) =>
+    (folds.get(some.join("")) ?? []).filter((sign) => Array.from(folded(sign)).every((part) => !isMark(part) || marks.has(part)));
+  const between = `*([${[...marks, ...signsFor([])].join("")}${OVERLOOKED}])`;
+  const signs = letters(path);
+  let covered = 0;
+  const patterns = signs.map((sign, at) => {
+    const isOptional = at < covered;
+    const forms = new Set([sign, sign.toLowerCase()]);
+    for (const end of [at + 1, at + 2, at + 3]) {
+      for (const form of signsFor(signs.slice(at, end))) {
+        forms.add(form);
+        covered = Math.max(covered, end);
+      }
+    }
+    const meansMore = /[!-~]/.test(sign) && !/[\w/.-]/.test(sign);
+    const one = meansMore ? "[^/]" : forms.size > 1 ? `{${[...forms].join(",")}}` : sign;
+    return isOptional ? `{${one}${between},}` : `${one}${between}`;
+  });
+  return between + patterns.join("");
+}
+
+/**
+ * The same for the name of a folder, with the two more ways to write it that a Windows disk has, also where another system opens it over the
+ * network: the short one (MONAD~1, or MO4F2A~1 where there are more of them), and with what Windows drops at the end (".monad.",
+ * ".monad::$INDEX_ALLOCATION"). From what Microsoft says of them: nothing was measured there.
+ */
+function anyName(name: string): string {
+  const short = name.replace(/^[. ]+/, "").replace(/\.[^.]*$/, "").replace(/[. ]/g, "");
+  const sum = "[0-9A-Fa-f]".repeat(4);
+  return `{${anyCase(name)}{,+([. ]),:*},{${anyCase(short.slice(0, 6))},${anyCase(short.slice(0, 2))}${sum}}~[0-9]*}`;
+}
+
+/**
+ * The end of a path by which it leads into monad's `folder`. What can stand before that end no list has whole: "/System/Volumes/Data"
+ * and "/Volumes/Macintosh HD" on a Mac, "/proc/self/root" on Linux, any link to a folder around it. For `.monad` the name is enough. Of
+ * every other folder it is the last two names, since many a project has a "data" of its own, and directly below the root the whole path.
+ * It is longer where one of `places`, in which the person and the project say what counts, is or lies in another folder with the same end.
+ */
+function endOf(folder: string, places: string[], own: OwnFolder): string {
+  const names = folder.split("/");
+  const ends = names.map((_, at) => names.slice(at).join("/")).filter((end) => end === ".monad" || end.includes("/"));
+  const isAnothers = (end: string, place: string) => {
+    const [around, length] = [place.split("/"), end.split("/").length];
+    const hasEnd = (at: number) => letters(around.slice(at, at + length).join("/")).join("") === letters(end).join("");
+    return around.some((_, at) => hasEnd(at) && !isMonadsOwn(around.slice(0, at + length).join("/"), own));
+  };
+  return ends.findLast((end) => !places.some((place) => isAnothers(end, place))) ?? folder;
+}
+
+/**
+ * What the vendor is not to load as instructions, for its setting `claudeMdExcludes`: what is in monad's own folder. An import
+ * (`@~/.monad/token`) in a `CLAUDE.md` or a rule puts that file whole into the next request, and the rules of monadsFolder do not help:
+ * measured, one that asks holds for no import, and one that refuses holds for none in the person's own instructions. Those of the project
+ * get a file from there where the session is in the home folder, and where the person once let this project import from outside. So an AI
+ * that may write such a file without a question, as in fix mode, had monad's keys without one.
+ *
+ * Measured on 2.1.355: the vendor compares a path as the text has it, with "~", "." and ".." resolved and no link, and minds the case of a
+ * letter, which the disk of a Mac does not. Hence anyCase, the end of the path and not its beginning (endOf), and both names of a folder
+ * that is a link. Below /proc Linux has a name for each folder that a program is in. Of an instruction file that is a link itself the
+ * vendor knows the file's own name alone, so one that leads to monad's folder is left out by that. The session's own part stays
+ * (ownCopyOf).
+ *
+ * Not closed: an import through a link whose own path ends in another way. An AI needs a command to make one. A repository can bring one,
+ * and that counts where the person let this very folder import from outside.
+ */
+export function notInstructions(own: OwnFolder, home: string): string[] {
+  const slashed = (path: string) => path.replaceAll(sep, "/");
+  const named = (...paths: string[]) => paths.flatMap((path) => [path, resolvePhysicalPath(path) ?? path]).map(slashed);
+  const places = named(own.cwd, home);
+  // A project can have a folder .monad of its own, and what is in there counts. For one further down in the project nobody looks.
+  const ofProject = join(own.cwd, ".monad");
+  const around = existsSync(ofProject) ? [...places, ...named(ofProject)] : places;
+  const ends = named(own.stateDir).map((folder) => endOf(folder, around, own));
+  const copy = ownCopyOf(own);
+  const rest = copy === undefined ? "**" : `!(${anyCase(["worktrees", ...copy].join("/"))}/**)`;
+  const inMonads = ends.map((end) => {
+    const names = end.split("/").map((name) => (name === "" ? "" : anyName(name)));
+    return `${end.startsWith("/") ? "" : "**/"}${names.join("/")}/${rest}`;
+  });
+  const files = places.flatMap((folder) => [join(folder, "CLAUDE.md"), join(folder, ".claude", "CLAUDE.md")]);
+  const ledThere = files.filter((file) => isMonadsOwn(file, own)).map((file) => anyCase(slashed(file)));
+  return [...new Set(["/proc/**", ...inMonads, ...ledThere])];
+}
+
+/**
  * The deny and ask rules of the project's two settings files, in the session's
  * folder. For a copy also those of the registered folder: git carries neither
  * file into it where they are not committed.
@@ -610,6 +757,11 @@ function changesIn(folder: string, home: string, cwd: string): string {
  *   user's own hooks run, also not one that forbids something, nor does `/goal`,
  *   which is built on them. The adapter's own callbacks still do.
  * - In every mode, VENDOR_DENIES.
+ * - In every mode, `unread` (monadsFolder): no session reads in monad's own
+ *   folder unasked. A review, where nobody is asked, has it as a deny rule,
+ *   which is flag-tier too, for where the vendor drops `managedSettings`.
+ * - In every mode, `claudeMdExcludes` (notInstructions): nor does the vendor
+ *   load anything from there by itself. The person's own list counts as well.
  * - In a review, `tools`: the model gets REVIEW_TOOLS and those of monad-checks,
  *   and no others. No shell: the vendor runs a command that it takes for reading
  *   with no question, and some of those print any file of the computer.
@@ -665,7 +817,13 @@ function changesIn(folder: string, home: string, cwd: string): string {
 export function vendorSessionMeta(
   session: VendorSessionTraits,
   rules: RefusingRules = NO_RULES,
-  { address = VENDOR_ORIGIN, commandEnvFile, endsAtLimit = false }: { address?: string; commandEnvFile?: string; endsAtLimit?: boolean } = {},
+  {
+    address = VENDOR_ORIGIN,
+    commandEnvFile,
+    endsAtLimit = false,
+    unread = NO_RULES,
+    claudeMdExcludes = [],
+  }: { address?: string; commandEnvFile?: string; endsAtLimit?: boolean; unread?: RefusingRules; claudeMdExcludes?: string[] } = {},
 ): { claudeCode: { options: VendorOptions; emitRawSDKMessages: unknown } } {
   const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
@@ -675,6 +833,7 @@ export function vendorSessionMeta(
     disableAllHooks: true,
     ...(decides ? { useAutoModeDuringPlan: false } : {}),
     ...(endsAtLimit ? { autoContinueAtUsageLimit: false } : {}),
+    claudeMdExcludes,
     env,
   };
   const permissions: RefusingRules = { ...rules, deny: [...rules.deny, ...VENDOR_DENIES] };
@@ -702,9 +861,11 @@ export function vendorSessionMeta(
     }
     managedSettings.allowManagedPermissionRulesOnly = true;
     permissions.ask = [...rules.ask, ...VENDOR_ASKS, ...REVIEW_TOOLS];
+    permissions.deny.push(...unread.deny);
+    settings.permissions = { deny: unread.deny };
   } else {
     const asks = decides ? [...VENDOR_ASKS.filter((rule) => !VENDOR_DECIDES.includes(rule)), ...STILL_ASKS] : [...VENDOR_ASKS];
-    settings.permissions = { ask: session.trust !== "trusted" && vendorHasWorkflows(session) ? [...asks, IN_WORKTREES] : asks };
+    settings.permissions = { ask: [...asks, ...(session.trust !== "trusted" && vendorHasWorkflows(session) ? [IN_WORKTREES] : []), ...unread.ask] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
@@ -1464,8 +1625,11 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const { commandEnvFile } = options;
     const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
     const endsAtLimit = options.endsAtLimit?.(); // Once for this process: a list that changes is no reason to open the session again.
+    const own = { stateDir: options.stateDir ?? monadStateDir(), cwd: record.cwd };
+    const unread = monadsFolder(own);
     const metaOf = (traits: VendorSessionTraits) => {
-      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit });
+      const claudeMdExcludes = notInstructions(own, homeOf(env));
+      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit, unread, claudeMdExcludes });
       return { ...meta, claudeCode: changed ? { ...claudeCode, options: changed.options(claudeCode.options) } : claudeCode };
     };
     const sessionMeta = metaOf(traits);
@@ -1490,7 +1654,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       // switch whose mode gets other options (to or from a review, or a plain
       // interactive session moved to fix, or back) cannot be applied with
       // set_mode, so the engine reopens the vendor session through this
-      // factory instead. The link is looked for again each time: the vendor
+      // factory instead. A link is looked for again each time: the vendor
       // reads the project's instructions once more when it compacts the
       // conversation, and by then a link can have taken their place.
       needsReopenFor: (mode) =>

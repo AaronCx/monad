@@ -82,8 +82,24 @@ R3. Decision record 0014 has the design of the door and the keys.
 | `monad setup` | `feat/setup` | built, its own pull request: see below. Tried in a terminal on a Mac with a made-up home and a test phone, not on a new computer and not with an iPhone |
 | Who gets a message | `feat/who-gets-it` | built on the computer's side, its own pull request: see below. The app reads it and shows it nowhere yet |
 | The computer stays awake while a phone needs it | `feat/stays-awake` | built, its own pull request: see below. Tried with the real caffeinate of one Mac, and with the real systemd and Windows on GitHub's machines. Never on a battery |
+| No AI reads monad's own folder unasked | `fix/own-folder-unread` | its own pull request: see below. Tried with the pinned Claude Code and opencode against made-up models, on a Mac |
 | 5, the rest | | what an agent changed, and how much of a plan is left: studied, not built |
 | 7, 8 and 10 | | not started |
+
+## No AI reads monad's own folder unasked
+
+Built 2027-01-01 on `fix/own-folder-unread`, the first step of the plan for MCP servers, whose keys will lie there too. In `~/.monad` are monadd's token, the keys of paid models, the pairing of
+the phones and the log of every chat. Decision record 0018, "monad's own folder is read by nobody unasked", has what was open, the rule and what is left.
+
+- **What was open, MEASURED:** Claude Code read every file there with no question in a session in the home folder, also while it planned, in fix mode and in a review of that folder, and where Claude decides by
+  itself from every project. opencode, Codex, monad's own loop and a local model in Claude Code asked or refused already.
+- **And what Claude Code loads by itself, MEASURED:** a line `@~/.monad/token` in a `CLAUDE.md` or a rule put that file into the next request with no question, from the person's own instructions in a trusted review and with a local model too. Now
+  nothing from that folder is loaded so, by whatever case or path the line names it. One through a link of another name still is.
+- **Now it is a question,** by every name for the folder, and in a review it is refused. The session's own copy, its worktree and the folder of its chat stay free. A session that was opened in the folder around those
+  copies has none, and Codex and opencode do not start there any more. Where the person denies Claude Code its shell, each of its searches asks. In fix mode a change in that folder asks as well.
+- **Not closed:** a command. Its question does not say which files it opens, where Claude decides only the judge looks at it, and in a trusted fix session git and the project's scripts run without one. In a session in which
+  nothing asks these files are as open as all others, as the README says now.
+- Not tried: Windows with the pinned Claude Code, and Anthropic's real judge.
 
 ## The last phone hears that it was removed
 

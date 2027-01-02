@@ -156,6 +156,9 @@ describe.skipIf(NOT_HERE)("opencode does not start", () => {
     for (const cwd of [bench.root, bench.state, "/"]) {
       expect(await refusal(bench, {}, cwd)).toEqual(both(why));
     }
+    // What is around a session's own copy has the copies of others, and a read there is a question.
+    mkdirSync(join(bench.state, "worktrees/one/mine"), { recursive: true });
+    expect([await refusal(bench, {}, join(bench.state, "worktrees")), await refusal(bench, {}, join(bench.state, "worktrees/one"))]).toEqual([both(why), both(why)]);
     symlinkSync(bench.state, join(bench.root, "link"));
     expect(await refusal(bench, {}, join(bench.root, "link"))).toEqual(both(why));
     // The files of each start lie in the temp folder.

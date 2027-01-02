@@ -175,8 +175,10 @@ test("nothing starts in a folder whose sandbox would hold monad's own files", as
     expect(await refusal({ cwd })).toBe(sentence);
   }
   const worktree = join(state, "worktrees", "repo-1", "session");
-  mkdirSync(worktree, { recursive: true });
-  expect(await refusal({ cwd: worktree })).toBeUndefined();
+  mkdirSync(join(worktree, "src"), { recursive: true });
+  expect([await refusal({ cwd: worktree }), await refusal({ cwd: join(worktree, "src") })]).toEqual([undefined, undefined]);
+  // What is around it has the copies of other sessions.
+  expect([await refusal({ cwd: join(state, "worktrees") }), await refusal({ cwd: join(state, "worktrees", "repo-1") })]).toEqual([sentence, sentence]);
   rmSync(join(state, "worktrees"), { recursive: true });
   rmSync(join(state, "vendor"), { recursive: true });
   // The files of each start lie in the temp folder, which the sandbox closes only where the session's folder is not around it.

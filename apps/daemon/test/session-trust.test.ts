@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,13 +30,13 @@ const FAKE_AGENT = fileURLToPath(
   new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
 );
 
-/** The settings of every interactive session (vendor-session-options.test.ts spells out the tools that ask). */
+/** The settings of every interactive session (vendor-session-options.test.ts spells out the tools that ask), but for asksIn. */
 const SETTINGS = {
   remoteControlAtStartup: false,
   disableAutoMode: "disable",
-  permissions: { ask: [...VENDOR_ASKS] },
   sandbox: { autoAllowBashIfSandboxed: false },
   disableAllHooks: true,
+  claudeMdExcludes: expect.any(Array), // What is in monad's own folder (own-folder.test.ts).
   env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
 };
 /** By what Claude Code says there an answer lasts as long as its workflow. */
@@ -79,6 +79,17 @@ const UNTRUSTED_META = {
     },
   },
 };
+
+/**
+ * The same with the rules that make it a question to read in this monadd's own folder (decision record 0018): in all of it, or in
+ * all but `worktrees`, for a session whose own folder is in there. And each search, which can begin above it.
+ */
+function asksIn<T extends { claudeCode: { options: { settings: object } } }>({ claudeCode }: T, names: "**" | "[a-vx-z.]*"): unknown {
+  // A folder's path in a rule has a slash before the letter of a Windows drive.
+  const folder = realpathSync.native(home).replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
+  const settings = { ...claudeCode.options.settings, permissions: { ask: [...VENDOR_ASKS, `Read(/${folder}/${names})`, "Grep", "Glob"] } };
+  return { claudeCode: { ...claudeCode, options: { ...claudeCode.options, settings } } };
+}
 
 interface RunningDaemon {
   proc: Subprocess<"ignore", "pipe", "pipe">;
@@ -186,7 +197,7 @@ describe("session/new from an ACP client", () => {
     mkdirSync(cwd);
     const sessionId = await newSession(cwd);
     expect((await storedSession(sessionId))?.trust).toBe("trusted");
-    expect(recordedMeta(cwd)).toEqual([OWN_FOLDER_META]);
+    expect(recordedMeta(cwd)).toEqual([asksIn(OWN_FOLDER_META, "**")]);
   }, 20_000);
 
   test("inside the worktrees root: untrusted, with the user tier only", async () => {
@@ -194,7 +205,7 @@ describe("session/new from an ACP client", () => {
     mkdirSync(worktree, { recursive: true });
     const sessionId = await newSession(worktree);
     expect((await storedSession(sessionId))?.trust).toBe("untrusted");
-    expect(recordedMeta(worktree)).toEqual([UNTRUSTED_META]);
+    expect(recordedMeta(worktree)).toEqual([asksIn(UNTRUSTED_META, "[a-vx-z.]*")]);
   }, 20_000);
 
   test("through a symlink into the worktrees root: untrusted, with the user tier only", async () => {
@@ -205,6 +216,6 @@ describe("session/new from an ACP client", () => {
     const sessionId = await newSession(link);
     expect((await storedSession(sessionId))?.trust).toBe("untrusted");
     // The vendor runs in the link; its recording lands in the real directory.
-    expect(recordedMeta(worktree)).toEqual([UNTRUSTED_META]);
+    expect(recordedMeta(worktree)).toEqual([asksIn(UNTRUSTED_META, "[a-vx-z.]*")]);
   }, 20_000);
 });

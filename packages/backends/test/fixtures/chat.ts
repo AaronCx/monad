@@ -29,9 +29,11 @@ export interface ChatOptions {
   backend?: Partial<ClaudeBackendOptions>;
   env?: Record<string, string | undefined>;
   idleEndMs?: number;
+  /** monad's own folder. */
+  stateDir?: string;
 }
 
-export async function chat(place: Place, calls: ToolCall[], { answer = "yes", record, backend, env, idleEndMs = 0 }: ChatOptions = {}) {
+export async function chat(place: Place, calls: ToolCall[], { answer = "yes", record, backend, env, idleEndMs = 0, stateDir = join(place.root, "monad-home") }: ChatOptions = {}) {
   const api: FakeModelApi = fakeModelApi(calls);
   const asked: RequestPermissionRequest[] = [];
   const person: SessionClient = {
@@ -51,9 +53,10 @@ export async function chat(place: Place, calls: ToolCall[], { answer = "yes", re
         command: [process.execPath, resolveClaudeAgentBin()],
         env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor, ...env },
         stderr: "ignore",
+        stateDir,
         ...backend,
       }),
-      env: { MONAD_HOME: join(place.root, "monad-home") },
+      env: { MONAD_HOME: stateDir },
       idleEndMs,
     });
     manager.judgePermissions(() => ({ registered: true, allowed: true }));

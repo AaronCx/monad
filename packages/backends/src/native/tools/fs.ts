@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
-import { containmentOf, isPathInside, MONAD_HOME_ENV, pathWithin, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
+import { containmentOf, isMonadsOwn, isPathInside, pathWithin, resolvePhysicalPath } from "@aaroncx/engine";
 import type { ToolContext, ToolView } from "./index.ts";
 
 const WINDOWS = process.platform === "win32";
@@ -44,12 +44,9 @@ export function locate(given: string, ctx: ToolContext, reading = false): Locate
   const asked = pathWithin(ctx.cwd, path);
   const actual = pathWithin(resolvePhysicalPath(ctx.cwd) ?? ctx.cwd, real);
   at.shown = asked === actual ? asked : `${asked} -> ${actual}`;
-  // Two parts of it are the session's own: its scratch directory, and its cwd in a monad review worktree.
-  const worktrees = worktreesRoot({ [MONAD_HOME_ENV]: ctx.stateDir });
-  const own =
-    (reading && isPathInside(ctx.scratchDir, real)) ||
-    (isPathInside(worktrees, ctx.cwd) && isPathInside(ctx.cwd, real));
-  if (mayHold(ctx.stateDir, real) && !own) {
+  // Two parts of it are the session's own: its scratch directory, and the copy or the folder that monad made for it.
+  const isScratch = reading && isPathInside(ctx.scratchDir, real);
+  if (isMonadsOwn(real, ctx) && !isScratch) {
     return { ...at, refuse: `${given} is inside monad's state directory; native tools do not read or change it` };
   }
   return at;

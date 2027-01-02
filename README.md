@@ -288,6 +288,12 @@ nothing in your own Claude Code settings changes any of this:
 - Such a question offers Yes and No, and no "don't ask again". Only one about a file that Claude wants
   to read outside the session's folder still offers a yes for the rest of the session. An allow rule of
   yours answers nothing here.
+- To read in monad's own folder, `~/.monad`, is a question in every session with Claude but one in which nothing asks, also in one in your
+  home folder and in one where Claude decides by itself. monad's token, the keys of your paid models, the pairing of your phones and
+  the log of every chat are there. Only the copy or the folder that monad made there for that session is
+  free. Where you deny Claude its shell it has tools of its own that search, and then each search is a question too, since it can begin above that folder. What a line with `@` in a `CLAUDE.md` or a rule of yours would bring in from there is left out, but not where it goes through a link of another name. A question about a command does not say which files it opens: with a yes to `grep -r word .` in your home folder
+  Claude gets what is in `~/.monad` too. In fix mode git and your project's own scripts, which run without a question
+  there when you trust the code, can read it as well.
 - Your Claude Code hooks do not run in these sessions, and `/goal`, which needs them, is off. A
   hook that guards something guards nothing here. Put what must never happen into
   `permissions.deny` of your Claude Code settings: a deny rule still refuses, with no question.
@@ -323,7 +329,7 @@ as well.
 
 A review does not ask you, so it can do less. Claude Code has no shell there. It can read and search the
 files of the pull request's folder, see the diff and run monad's checks, and nothing else: no file outside
-that folder, also not through a link that the pull request brings, no web page, no message to another
+that folder, also not through a link that the pull request brings, nothing of monad's own folder, no web page, no message to another
 session of yours and no helper agent, whether you trust the pull request or not. But the checks of one that you
 trust run its code, which can read what you can. What Claude Code remembers
 about your repository is not told to the model in a review, nor is your own `CLAUDE.md` in one of a pull request
@@ -1062,7 +1068,8 @@ otherwise for one session: monad then says yes for you, and still writes each th
 session's log. This is for work that you would let run without looking.
 
 Know what it means first. Such a session can do everything that you can do on this computer. It can read
-any of your files, send them away, and delete them. Text in a file or on a web page that the agent reads can
+any of your files, send them away, and delete them. That goes for monad's own in `~/.monad` too: its token, the
+keys of your paid models, the pairing of your phones and the log of every chat. Text in a file or on a web page that the agent reads can
 lead it to that. What it did stays when it asks again: changed files, a line in `CLAUDE.md` that later
 sessions follow, a program that it left running. monad takes nothing back.
 
@@ -1109,9 +1116,10 @@ one answer, you are asked.
 
 The judge is Anthropic's and not monad's. It can be wrong, and it is no sandbox: what it lets through
 can do everything that you can do on this computer. Three things run without it: changes inside the folder
-can, reading does, whichever file of yours it is, and so does whatever `permissions.allow` of your own Claude
-Code settings allows. What `permissions.deny` refuses stays refused, so name there what Claude is never to
-read, for example `"Read(~/.ssh/**)"`. That is no wall: a command can still reach the file, if the judge lets it.
+can, reading does, whichever file of yours it is, but for monad's own in `~/.monad`, which asks you, and so does whatever
+`permissions.allow` of your own Claude Code settings allows. What `permissions.deny` refuses stays refused, so name there what Claude is never to
+read, for example `"Read(~/.ssh/**)"`. That is no wall, and nor is the question about `~/.monad`: a command can still reach the file, if
+the judge lets it.
 A web address still asks you, since it could carry out what was read. So does what Claude wants to write into
 its memory, which later sessions read, also those that you start in a terminal.
 

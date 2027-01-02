@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, normalize } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import type {
   PermissionOption,
   RequestPermissionRequest,
@@ -21,10 +21,12 @@ import {
   type ContainmentHost,
   componentsInside,
   fileNamesOf,
+  isPathInside,
   normalizeFileName,
   resolvePhysicalPath,
   vendorOpensAsWritten,
 } from "./containment.ts";
+import { isMonadsOwn } from "./own-folder.ts";
 
 /** Who settles a question: the person at the computer, or a paired device (decision record 0014). */
 export type Answerer = { kind: "computer" } | { kind: "device"; deviceId: string; name: string };
@@ -961,10 +963,11 @@ const MCP_TOOL_CALL_KINDS = new Set(["other", "fetch"]);
 function verdictOf(params: RequestPermissionRequest, context: PolicySessionContext) {
   const native = context.backendKind === "native";
   return context.mode === "review"
-    ? decideReviewPermission(params, { worktree: context.cwd, native })
+    ? decideReviewPermission(params, { worktree: context.cwd, native, stateDir: context.stateDir })
     : decideFixPermission(params, {
         worktree: context.cwd,
         native,
+        stateDir: context.stateDir,
         // Frozen on the record at fix-mode entry, never recomputed from
         // the worktree the agent is editing (decision record 0009).
         // All three fields default to the denying answer.
@@ -1213,15 +1216,19 @@ export function decideReviewPermission(
 }
 
 /** What a read or search is judged by. */
-type ReadContext = Pick<FixPolicyContext, "worktree" | "containment" | "native">;
+type ReadContext = Pick<FixPolicyContext, "worktree" | "containment" | "native" | "stateDir">;
 
 /**
  * Whether all that a read or search names is surely inside `worktree`, as the
  * OS will resolve it, and spelled as the vendor opens it: what an edit in fix
  * mode has to be. One that names no place is not. monad's own read_file opens
  * the very path that it names, however that is spelled.
+ *
+ * Nor is a place in monad's own folder (isMonadsOwn), which can lie in the
+ * session's, as where that is the home folder. monad's own loop refuses those
+ * by itself (locate), but for what it put there for the session.
  */
-function staysInside(params: RequestPermissionRequest, { worktree, containment, native }: ReadContext): boolean {
+function staysInside(params: RequestPermissionRequest, { worktree, containment, native, stateDir }: ReadContext): boolean {
   const located = (params.toolCall?.locations ?? []).map(({ path }) => path);
   const searched = searchedBy(params);
   const paths = [...located, ...(searched ?? [])];
@@ -1230,7 +1237,9 @@ function staysInside(params: RequestPermissionRequest, { worktree, containment, 
     paths.every(
       (path) =>
         componentsInside(worktree, path, { ...containment, base: worktree }) !== undefined &&
-        (native || vendorOpensAsWritten(path, containment, searched !== undefined)),
+        (native ||
+          (vendorOpensAsWritten(path, containment, searched !== undefined) &&
+            (stateDir === undefined || !isMonadsOwn(path, { stateDir, cwd: worktree }, containment)))),
     )
   );
 }
@@ -1263,6 +1272,14 @@ function searchedBy(params: RequestPermissionRequest): string[] | undefined {
     folders.push(plain.slice(0, Math.max(plain.lastIndexOf("/"), plain.lastIndexOf("\\")) + 1));
   }
   return folders;
+}
+
+/**
+ * Whether a search begins above monad's own folder, and so can show what is in
+ * it. In a review the vendor leaves those files out by itself (monadsFolder).
+ */
+function searchesAbove(params: RequestPermissionRequest, { worktree, containment, stateDir }: ReadContext): boolean {
+  return stateDir !== undefined && (searchedBy(params) ?? []).some((path) => isPathInside(resolve(worktree, path), stateDir, containment));
 }
 
 function reviewVerdictFor(
@@ -1354,6 +1371,11 @@ export interface FixPolicyContext {
   containment?: ContainmentHost;
   /** Whether the session is monad's own loop and not a vendor's agent. */
   native?: boolean;
+  /**
+   * monad's own folder (monadStateDir), in which no read and no change is allowed but of the session's own part. Without it no place is
+   * taken for one there.
+   */
+  stateDir?: string;
   /**
    * The session's trust level (decision record 0009). Unless it is
    * "trusted", every execute request goes to a human, whatever execAllowlist
@@ -1937,7 +1959,7 @@ function fixVerdictFor(
   switch (kind) {
     case "read":
     case "search":
-      return staysInside(params, context) ? { kind: "allow" } : { kind: "forward" };
+      return staysInside(params, context) && !searchesAbove(params, context) ? { kind: "allow" } : { kind: "forward" };
     case "think":
       return { kind: "allow" };
     case "edit":
@@ -1954,8 +1976,10 @@ function fixVerdictFor(
       // tool must open it as written (vendorOpensAsWritten): it trims, expands
       // "~", normalizes to NFC and resolves a relative path against its own
       // cwd first, so for any other spelling where monad placed it is not
-      // surely where the write lands. Those go to a human, unless another
-      // location is rejected.
+      // surely where the write lands. Those go to a human, and so does a
+      // place in monad's own folder (isMonadsOwn), which the worktree can
+      // hold, as where it is the home folder, unless another location is
+      // rejected.
       let forward = false;
       for (const location of locations) {
         const below = componentsInside(context.worktree, location.path, {
@@ -1981,7 +2005,8 @@ function fixVerdictFor(
               `${kind} was blocked by policy:fix`,
           };
         }
-        if (!vendorOpensAsWritten(location.path, context.containment)) {
+        const own = context.stateDir === undefined ? undefined : { stateDir: context.stateDir, cwd: context.worktree };
+        if (!vendorOpensAsWritten(location.path, context.containment) || (own !== undefined && isMonadsOwn(location.path, own, context.containment))) {
           forward = true;
         }
       }
@@ -2054,6 +2079,8 @@ export interface PolicySessionContext {
   mode: SessionMode;
   /** The session cwd; for review/fix sessions this is the worktree. */
   cwd: string;
+  /** monad's own folder (FixPolicyContext.stateDir). Read in review and fix mode. */
+  stateDir?: string;
   /** The session's trust level. Absent is read as untrusted: default deny. */
   trust?: TrustLevel;
   /**
