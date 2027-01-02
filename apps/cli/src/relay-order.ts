@@ -39,6 +39,7 @@ import {
   whatChanges,
 } from "./relay-reach.ts";
 import { callsOf, whyNot } from "./relay-way.ts";
+import type { Outer } from "./router.ts";
 import { isSshTarget } from "./ssh.ts";
 import { isYes } from "./terminal.ts";
 
@@ -332,9 +333,9 @@ ${scriptFacts(script)}${
 
   /**
    * Finds out what a server is to this computer and what becomes of the relays that monadd calls, as both are at this moment. Without a host it is a
-   * server that is still to be ordered, and always another one. Says by itself why it cannot be.
+   * server that is still to be ordered, and always another one. Says by itself why it cannot be. `outer` is what the router said, where it was asked.
    */
-  private async plan(host?: string): Promise<Plan | undefined> {
+  private async plan(host?: string, outer?: Outer): Promise<Plan | undefined> {
     const { control, home, isPublic } = this.deps;
     const now = await control.ways();
     if (!now.ok) {
@@ -359,7 +360,7 @@ ${scriptFacts(script)}${
       ports = before === undefined ? ports : [...new Set([before, ...ports])];
     }
     const next = there && (await this.noted(there.host, ports[0] as number, there.at, saved));
-    const moving = await movingTo(this.deps, now.ways, next, { isSame: (other) => here.includes(other), saved });
+    const moving = await movingTo(this.deps, now.ways, next, { isSame: (other) => here.includes(other), saved, outer });
     if (isTooOld(this.deps, moving)) {
       return undefined;
     }
@@ -419,12 +420,12 @@ ${scriptFacts(script)}${
       this.say(place.why);
       return 1;
     }
-    const { no, doubt } = await isThisHome(this.deps, host, place.addresses);
+    const { no, doubt, outer } = await isThisHome(this.deps, host, place.addresses);
     if (no !== undefined) {
       this.say(no);
       return 1;
     }
-    const plan = await this.plan(host);
+    const plan = await this.plan(host, outer);
     if (!plan) {
       return 1;
     }

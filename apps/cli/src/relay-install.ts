@@ -366,7 +366,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     // The router leads one port to one place, so only at another one a server can stand in this home too, beside this Mac.
     const { relay: toldHere, next: nextHere, serverAt } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
     const hasPort = [toldHere, nextHere, serverAt].some((each) => relayPlace(each ?? "")?.port === port);
-    const { no: isHome, doubt } = hasPort ? await isThisHome(deps, host, where.addresses) : {};
+    const { no: isHome, doubt, outer } = hasPort ? await isThisHome(deps, host, where.addresses) : {};
     if (isHome !== undefined) {
       say(isHome);
       return 1;
@@ -392,6 +392,7 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
       // Where the server got another address, the one from before leads nowhere. Its relay does not answer then, and no phone finds it there.
       isRenamed: isHere && look.port === port && elsewhere === undefined && !isSilent(relay),
       saved,
+      outer,
     });
     if (isTooOld(deps, moving)) {
       return 1;

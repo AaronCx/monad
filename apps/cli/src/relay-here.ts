@@ -5,7 +5,7 @@ import { homeLine } from "./home-door.ts";
 import { addressesOf, askRelay, placeText } from "./relay-ask.ts";
 import type { RelayFlags } from "./relay-install.ts";
 import { type Firewall, RELAY_JOB, type RelayJob, type SignIn, type ThisMac } from "./relay-mac.ts";
-import { addressHere, addressOf, forget, hereIn, hostOf, type Note, noteRelay, readNote, type Saved, seenAt, serversIn } from "./relay-note.ts";
+import { addressHere, addressOf, forget, hereIn, hostOf, isOnePlace, type Note, noteRelay, placeOf, readNote, type Saved, seenAt, serversIn } from "./relay-note.ts";
 import { ASKS_ROUTER, agreed, endOf, haveItCalled, isHost, isTooOld, keysOf, movingTo, ownName, publicPlace, type RelayDeps, whatChanges } from "./relay-reach.ts";
 import { allWords } from "./relay-order.ts";
 import { callsOf, whyNot } from "./relay-way.ts";
@@ -99,12 +99,15 @@ const unseen = (host: string, outer: Outer, again: string): string =>
 
 /** Decides that, or says why there is no such place. */
 async function whereItIs({ isPublic, home }: RelayDeps, outer: Outer, flags: RelayFlags, before: string | undefined, port: number): Promise<Where | { why: string[] }> {
+  const note = readNote(home);
   const given = flags.address;
   const named = { port, again: `${AGAIN}${allWords(flags)}` };
   // A name stays until the person names another one, and a number until the router says another one.
   const last = given === undefined && before !== undefined && (isIP(before) === 0 || outer.kind !== "public") ? before : undefined;
-  // But one that was led to a server is that one's, until it leads here again.
-  const isServers = last !== undefined && isIP(last) === 0 && serversIn(readNote(home)).some((one) => hostOf(one) === last) && !(outer.kind === "public" && (await addressesOf(last)).includes(outer.address));
+  // But one that leads to a server is that one's, also where phones know the server by its number alone, until it leads here again.
+  const leadsTo = last !== undefined && isIP(last) === 0 ? await addressesOf(last) : undefined;
+  const isHomes = outer.kind === "public" ? leadsTo?.includes(outer.address) : hereIn(note)?.at?.some((each) => leadsTo?.includes(each));
+  const isServers = leadsTo !== undefined && !isHomes && serversIn(note).some((one) => hostOf(one) === last || isOnePlace(placeOf(one), { host: last as string, at: leadsTo }));
   const keeps = isServers ? undefined : last;
   const host = given ?? keeps;
   if (host === undefined) {
@@ -138,10 +141,27 @@ async function whereItIs({ isPublic, home }: RelayDeps, outer: Outer, flags: Rel
   } else if (outer.kind === "second-router") {
     remarks.push(openInBoth(outer.address, port));
   }
+  if (outer.kind !== "public" && isIP(host) === 0 && seenHere(host, outer, place.addresses, note).length === 0) {
+    remarks.push(`The name ${host} leads to ${place.addresses.join(" and ")}, where a server of yours is. Until it leads to your home no phone finds this Mac by it.`);
+  }
   if (keeps !== undefined && isIP(host) !== 0 && outer.kind !== "public") {
     remarks.push(unseen(host, outer, named.again));
   }
   return { host, addresses: place.addresses, remarks };
+}
+
+/**
+ * Of the numbers to which the name of this home leads, those that are noted as where it led when the relay was here. Where the router says that the home
+ * is elsewhere, or a server is at it, the name is still to be led here. Then there are none: later nobody is to take it for one that was led away. But
+ * one that led to the same number before only needs its time, because the home got another one.
+ */
+function seenHere(host: string, outer: Outer, addresses: string[], note: Note): string[] {
+  if (outer.kind === "public" && addresses.includes(outer.address)) {
+    return addresses;
+  }
+  const last = hereIn(note);
+  const wasHere = (each: string): boolean => outer.kind !== "public" || (last !== undefined && hostOf(last) === host && last.at?.includes(each) === true);
+  return addresses.filter((each) => wasHere(each) && !serversIn(note).some((one) => isOnePlace(placeOf(one), { host: each })));
 }
 
 interface Plan {
@@ -242,8 +262,8 @@ export async function installHere(deps: RelayDeps, flags: RelayFlags): Promise<n
     return 1;
   }
   const address = placeText(where.host, port);
-  const next: Saved = { here: true, address, ...seenAt(where.host, where.addresses) };
-  const moving = await movingTo(deps, now.ways, next, { isSame: (other) => other === told || other === addressOf(note, saved), saved });
+  const next: Saved = { here: true, address, ...seenAt(where.host, seenHere(where.host, outer, where.addresses, note)) };
+  const moving = await movingTo(deps, now.ways, next, { isSame: (other) => other === told || other === addressOf(note, saved), saved, outer });
   if (isTooOld(deps, moving)) {
     return 1;
   }

@@ -254,6 +254,26 @@ describe.skipIf(process.platform === "win32")("a name that is led from the one t
     expect({ code, calls: s.state.calls }).toEqual({ code: 0, calls: [`${NAME}:${next}`, s.byName] });
   });
 
+  test("and so it is where the home got another number and its name went along, which the router says", async () => {
+    for (const [outer, isCalled] of [
+      [{ kind: "public", address: SERVER }, true],
+      [{ kind: "none" }, false],
+    ] as const) {
+      name.leadsTo = HOME;
+      const s = atHomeWithMac();
+      await s.here({ address: NAME });
+      name.leadsTo = SERVER;
+      s.said.outer = outer;
+      const server = s.serverAt();
+      server.server.set({ "as-typed": "" });
+      const next = ownPort();
+      const { code, text } = await server.run(installRelay, ["y"], { server: `me@${NAME}`, port: next });
+      // Where the router says nothing, the name was led to that server, as far as anybody can see.
+      expect({ outer, code, calls: s.state.calls }).toEqual({ outer, code: 0, calls: [`${NAME}:${next}`, ...(isCalled ? [s.byName] : [])] });
+      expect(text.includes("goes on calling it beside this one")).toBe(isCalled);
+    }
+  });
+
   test("and one by its number beside this Mac is one of two, as between two servers", async () => {
     const s = atHomeWithMac();
     await s.here({ address: HOME });
@@ -264,6 +284,56 @@ describe.skipIf(process.platform === "win32")("a name that is led from the one t
     expect({ code, calls: s.state.calls, note: s.note() }).toEqual({ code: 0, calls: [s.byName, `${HOME}:${s.port}`], note: { address: s.byName, named: true, at: [SERVER], before: { here: true, address: `${HOME}:${s.port}` } } });
     inOrder(text, `${OUT} ${HOME}:${s.port} now, and goes on calling it beside this one`, `Once your phones know the new one, end it: ${ENDS}`, "To go back, run monad relay install --here.");
     expect(text).not.toMatch(/whoever runs the old relay|server of the old one/i);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a name that is still to be led from a server to this home", () => {
+  /** A server that the phones know by its number, and then this Mac by the name, which leads to the server yet. */
+  async function notYet(port?: number) {
+    const s = atHomeWithMac();
+    name.leadsTo = SERVER;
+    const server = s.serverAt();
+    await server.starts(port);
+    const ports = [port ?? s.port];
+    expect((await server.order(["y"], { address: SERVER, ports })).code).toBe(0);
+    const before = `[${SERVER}]:${ports[0]}`;
+    return { s, server, before, ports, here: await s.here({ address: NAME }) };
+  }
+
+  test("makes no one relay of the two: the router says that the home is elsewhere, so the line to the server stays", async () => {
+    for (const port of [undefined, ownPort()]) {
+      const { s, before, here } = await notYet(port);
+      // Nothing in the note says that the name ever led here.
+      expect({ code: here.code, calls: s.state.calls, note: s.note() }).toEqual({ code: 0, calls: [s.byName, before], note: { here: true, address: s.byName, before: { address: before, named: true } } });
+      inOrder(here.text, "Until the name leads there no phone finds this Mac by it.", `monadd calls the relay at ${before} now, and goes on calling it beside this one`);
+      expect(here.text).not.toContain("leads to the relay that your phones know as");
+    }
+  });
+
+  test("and where the router does not say that, the note knows whose the number is to which the name leads", async () => {
+    const { s, before } = await notYet();
+    await s.run(uninstallRelay, ["y"], { here: true });
+    s.said.outer = { kind: "none" };
+    const { code, text } = await s.here({ address: NAME });
+    expect({ code, calls: s.state.calls, note: s.note().at }).toEqual({ code: 0, calls: [s.byName, before], note: undefined });
+    expect(text).toContain(`The name ${NAME} leads to ${SERVER}, where a server of yours is. Until it leads to your home no phone finds this Mac by it.`);
+  });
+
+  test("leaves the way back to that server open, by its number and by the name, before the name leads here and after that", async () => {
+    for (const leadsTo of [SERVER, HOME]) {
+      const { s, server, before, ports } = await notYet();
+      name.leadsTo = leadsTo;
+      const back = await server.order(["y"], { address: SERVER, ports });
+      // A phone that heard of this Mac by the name can find it there once the name has come here.
+      expect({ leadsTo, code: back.code, calls: s.state.calls }).toEqual({ leadsTo, code: 0, calls: [before, s.byName] });
+      expect(back.text).not.toContain("is the address of the relay on this Mac");
+      server.server.set({ "as-typed": "", host: SERVER });
+      const look = await server.run(installRelay, [undefined], { server: "me@192.0.2.1", address: SERVER, port: s.port });
+      expect(look.text).not.toContain("is the address of the relay on this Mac");
+    }
+    const { s, server } = await notYet();
+    const byName = await server.order();
+    expect({ code: byName.code, calls: s.state.calls, serverAt: s.told().serverAt }).toEqual({ code: 0, calls: [s.byName], serverAt: s.byName });
   });
 });
 
@@ -286,6 +356,28 @@ describe.skipIf(process.platform === "win32")("the way back to this Mac", () => 
       const { code, text } = await s.here();
       expect({ code, calls: s.state.calls, relay: s.told().relay, note: s.note().address }).toEqual({ code: 0, calls: [`${HOME}:${s.port}`, before], relay: `${HOME}:${s.port}`, note: `${HOME}:${s.port}` });
       expect(text).toContain(`The name ${NAME} is that of a server by now, so your phones are told the number of your home.`);
+    }
+  });
+
+  test("has it too where phones know that server by its number alone, and the line to it stays", async () => {
+    for (const port of [undefined, ownPort()]) {
+      name.leadsTo = HOME;
+      const s = atHomeWithMac();
+      await s.here({ address: NAME });
+      const server = s.serverAt();
+      await server.starts(port);
+      expect((await server.order(["y"], { address: SERVER, ports: [port ?? s.port] })).code).toBe(0);
+      const before = `[${SERVER}]:${port ?? s.port}`;
+      expect(s.state.calls).toEqual([before, s.byName]);
+      name.leadsTo = SERVER;
+      const { code, text } = await s.here();
+      expect({ code, calls: s.state.calls, note: s.note() }).toEqual({
+        code: 0,
+        calls: [`${HOME}:${s.port}`, before],
+        note: { here: true, address: `${HOME}:${s.port}`, before: { address: before, named: true } },
+      });
+      expect(text).toContain(`The name ${NAME} is that of a server by now, so your phones are told the number of your home.`);
+      expect(text).not.toContain("leads to the relay that your phones know as");
     }
   });
 
@@ -357,15 +449,38 @@ describe.skipIf(process.platform === "win32")("a name that still leads to this h
     inOrder(text, `${NAME} was the address of the relay on this Mac, and your router does not say whether it still leads to your home. If it does, no server is there, and the relay on this Mac would only lose its name.`, "Go on?");
   });
 
-  test("is asked of the router only where it is that of this Mac", async () => {
+  test("is taken for no server either where the phones know the home by a number that it has no more", async () => {
     const s = atHomeWithMac();
     await s.here({ address: HOME });
-    s.said.asked = 0;
     name.leadsTo = SERVER;
+    s.said.outer = { kind: "public", address: SERVER };
+    const before = { note: s.note(), told: s.told(), calls: s.state.calls };
     const server = s.serverAt();
+    // The router leads back in, so the relay on this Mac answers at that number.
     await server.starts();
-    expect((await server.order()).code).toBe(0);
-    expect(s.said.asked).toBe(0);
+    const { code, text } = await server.order();
+    expect({ code, note: s.note(), told: s.told(), calls: s.state.calls }).toEqual({ code: 1, ...before });
+    expect(text).toContain(ITS);
+  });
+
+  test("is asked of the router where it can be the home's, and a number is not", async () => {
+    for (const [address, asked] of [
+      [NAME, 1],
+      [SERVER, 0],
+    ] as const) {
+      name.leadsTo = HOME;
+      const s = atHomeWithMac();
+      await s.here({ address: HOME });
+      s.said.asked = 0;
+      // Where the router says nothing there is no doubt either: phones never knew this Mac by that name.
+      s.said.outer = { kind: "none" };
+      name.leadsTo = SERVER;
+      const server = s.serverAt();
+      await server.starts();
+      const { code, text } = await server.order(["y"], { address });
+      expect({ code, asked: s.said.asked }).toEqual({ code: 0, asked });
+      expect(text).not.toContain("was the address of the relay on this Mac");
+    }
   });
 
   test("and not where a server is known to be there already", async () => {
