@@ -5,7 +5,7 @@ import type { PairingControl } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
 import type { ThisMac } from "./relay-mac.ts";
-import { type Called, called, hereIn, hostOf, isLedAway, isOnePlace, isOnThisMac, othersThan, placeOf, readNote, type Saved, savedOnes, serversIn, UNLESS_USED, withFirst } from "./relay-note.ts";
+import { addressTaken, type Called, called, hereIn, hostOf, isLedAway, isOnePlace, isOnThisMac, othersThan, placeOf, readNote, type Saved, savedOnes, serversBeside, serversIn, UNLESS_USED, withFirst } from "./relay-note.ts";
 import { callOnly, callsOf, isSilent, moveText, ONE_ONLY, phoneSteps, type RelayMove, relayLines, relayMove, setRelay, stands, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
 import { type Outer, ROUTER_MS } from "./router.ts";
 import type { Ssh } from "./ssh.ts";
@@ -125,8 +125,8 @@ async function askOuter({ terminal, mac }: Pick<RelayDeps, "terminal" | "mac">):
  */
 export async function isThisHome(deps: RelayDeps, host: string, addresses: readonly string[]): Promise<{ no?: string; doubt?: string; outer?: Outer }> {
   const { home } = deps;
-  const { relay, next, serverAt } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
-  const [note, told] = [readNote(home), relay ?? next ?? serverAt];
+  const noteHere = relayHereNote(relayHerePath({ MONAD_HOME: home }));
+  const [note, told] = [readNote(home), noteHere.relay ?? noteHere.next ?? addressTaken(noteHere)];
   const one = hereIn(note);
   const its = one ? { host: hostOf(one), at: one.at } : told === undefined ? undefined : { host: hostOf({ address: told }) };
   const isName = isIP(host) === 0;
@@ -408,21 +408,22 @@ function whyNoLine(relay: RelayStanding | undefined, { address, words }: Answeri
  * Has monadd know that a server is at the address, where the relay on this Mac has the same port: monadd looks for a relay that does not answer on this
  * computer too. Where that one had the address, this returns what gives it back. It stays in the note of the relays until somebody ends it.
  */
-function notesServer(home: string, address: string): (() => void) | undefined {
+function notesServer({ home, mac }: RelayDeps, address: string, calls: readonly string[]): (() => void) | undefined {
   const path = relayHerePath({ MONAD_HOME: home });
   const here = relayHereNote(path);
   const isTaken = here.relay === address;
-  const port = (each = ""): number | undefined => relayPlace(each)?.port;
-  if ([here.relay, here.next].some((each) => each !== undefined && port(each) === port(address))) {
-    const since = here.serverAt === address ? here.serverSince : undefined;
-    saveRelayHere({ ...(isTaken ? {} : here), serverAt: address, serverSince: isTaken ? new Date().toISOString() : since }, path);
+  const others = (here.servers ?? []).filter((one) => one.address !== address);
+  const then = isTaken ? { servers: [{ address, since: new Date().toISOString() }, ...others] } : here;
+  const servers = serversBeside(then, readNote(home), { calls, jobPort: mac?.job()?.port, address });
+  if (servers?.some((one) => one.address === address)) {
+    saveRelayHere({ ...then, servers }, path);
   }
   return isTaken ? () => saveRelayHere(here, path) : undefined;
 }
 
 /** Has monadd call it, sees that it has its line there, and says what there is to say. 0 where all that can be seen from here is right. */
 export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<number> {
-  const givesBack = relay.moving.isHere ? relay.givesBack : notesServer(deps.home, relay.address);
+  const givesBack = relay.moving.isHere ? relay.givesBack : notesServer(deps, relay.address, callsOf(relay.moving.ways));
   if (givesBack === undefined) {
     return await callIt(deps, relay);
   }

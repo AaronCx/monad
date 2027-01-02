@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
-import { type RelayHere, readRelayHere, relayHereNote, relayHerePath, replaceOwnFile } from "@aaroncx/engine";
+import { type RelayHere, readRelayHere, relayHereNote, relayHerePath, replaceOwnFile, type ServerBeside } from "@aaroncx/engine";
 import { RelayAddressSchema, relayPlace } from "@aaroncx/protocol";
 import { addressesOf, placeText } from "./relay-ask.ts";
 import { isSshTarget, type Ssh } from "./ssh.ts";
@@ -421,9 +421,31 @@ export function goesBackTo({ address, server }: OldRelay): string {
  * What phones are told of the relay on this Mac, by the file of its own (relay-here.json), or else by the note: that is of a relay of which they were
  * told. None where they were told nothing yet, or where its address is that of a server by now.
  */
-export function addressHere({ relay, serverAt }: RelayHere, note: Note): string | undefined {
+export function addressHere({ relay, servers = [] }: RelayHere, note: Note): string | undefined {
   const noted = addressOf(note, hereIn(note));
-  return relay ?? (noted === serverAt ? undefined : noted);
+  return relay ?? (servers.some(({ address }) => address === noted) ? undefined : noted);
+}
+
+/** What was the address of the relay on this Mac until a server took it, the last one of these. */
+export const addressTaken = ({ servers = [] }: RelayHere): string | undefined => servers.find(({ since }) => since !== undefined)?.address;
+
+/**
+ * The servers that monadd is to know of beside the relay on this Mac, for relay-here.json. While one of them is silent nothing else tells it from the
+ * relay here, which has the same port. So these are all that the note has and the one at `address`, which is to be called now. Of those from before only
+ * such stay that monadd `calls`, or that have what was the address of this Mac. `jobPort` is that of its job, as far as that is known.
+ */
+export function serversBeside(here: RelayHere, note: Note, { calls, jobPort, address }: { calls: readonly string[]; jobPort?: number; address?: string }): ServerBeside[] | undefined {
+  const portOf = (at = ""): number | undefined => relayPlace(at)?.port;
+  const ports = [jobPort, ...[here.relay, here.next, addressTaken(here)].map(portOf)].filter((port) => port !== undefined);
+  const { ordered } = note;
+  // monadd can call the relay of an order already, where somebody ended the command before that was noted.
+  const called = (ordered?.ports ?? []).map((port) => placeText(ordered?.host ?? "", port)).filter((at) => calls.includes(at));
+  const noted = [...(address === undefined ? [] : [address]), ...serversIn(note).map((one) => one.address), ...called];
+  const before = here.servers ?? [];
+  const stay = before.filter((one) => one.since !== undefined || noted.includes(one.address) || calls.includes(one.address));
+  const more = new Set(noted.filter((at) => ports.includes(portOf(at) as number) && !stay.some((one) => one.address === at)));
+  const all = [...[...more].map((at) => ({ address: at })), ...stay].filter((one) => one.address !== here.relay);
+  return all.length === 0 ? undefined : all;
 }
 
 /**
@@ -431,8 +453,8 @@ export function addressHere({ relay, serverAt }: RelayHere, note: Note): string 
  * phone came through a relay, and a phone that came through the one shows nothing of the other.
  */
 export function hasItSince(home: string, address: string): string {
-  const { relay, openedAt, serverAt, serverSince } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
-  return (address === relay ? openedAt : address === serverAt ? serverSince : undefined) ?? "";
+  const { relay, openedAt, servers = [] } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
+  return (address === relay ? openedAt : servers.find((server) => server.address === address)?.since) ?? "";
 }
 
 /** Whether the relay at `address` is the one that runs on this Mac as a job of its own. */

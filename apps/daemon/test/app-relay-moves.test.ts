@@ -3,7 +3,7 @@ import { lookup } from "node:dns/promises";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
-import { readAppConfig, saveRelayHere } from "@aaroncx/engine";
+import { type RelayHere, readAppConfig, saveRelayHere } from "@aaroncx/engine";
 import { RELAY_JOINED_MOST, type WaysResponse } from "@aaroncx/protocol";
 import type { RelayOptions } from "../../cli/src/relay.ts";
 import type { AppDoor, AppDoorOptions } from "../src/app/door.ts";
@@ -370,23 +370,40 @@ describe.skipIf(!hasIPv6)("one of them on this computer, and the other one at th
     home.save({ relay: at });
     const path = join(home.dir, "relay-here.json");
     // The job runs, and no phone was told of it yet. The command that made it knew that the address is that of a server.
-    saveRelayHere({ next: at, serverAt: at }, path);
+    saveRelayHere({ next: at, servers: [{ address: at }] }, path);
     const { door } = openDoor(home.dir);
     await pairedPhone(door);
     await waitFor(() => states(door)[0] === "connected", "the line to the server");
     for (const [note, state] of [
       [{ relay: at }, "here"],
-      [{ serverAt: at }, "connected"],
-    ] as const) {
+      [{ servers: [{ address: at, since: new Date().toISOString() }] }, "connected"],
+    ] as Array<[RelayHere, string]>) {
       saveRelayHere(note, path);
       await door.setRelay(at);
-      expect({ note, places: places(door), states: states(door) }).toEqual({ note, places: [at], states: [state] });
+      expect({ note, places: places(door), states: states(door) as unknown[] }).toEqual({ note, places: [at], states: [state] });
     }
     // Once the server is gone the job is not taken for it: no phone finds this computer there.
     server.relay.close();
     await waitFor(() => states(door)[0] === "unreachable", "the end of the server");
     await Bun.sleep(1_500);
     expect(states(door)).toEqual(["unreachable"]);
+  });
+
+  test("no server is taken for that job while it is silent, also where there are two and phones are told nothing of the job any more", async () => {
+    const home = tempHome();
+    // The port is free at the address of the servers, which are both away.
+    const { port, relay } = await openRelay(home.name, { host: "::1" });
+    relay.close();
+    const job = await openRelay(home.name, { port });
+    const [first, second] = [`[::1]:${port}`, named(port)];
+    home.save({ relay: first });
+    // The first one took the address of the job, and the other one came behind it.
+    saveRelayHere({ servers: [{ address: second }, { address: first, since: new Date().toISOString() }] }, join(home.dir, "relay-here.json"));
+    const { door } = openDoor(home.dir);
+    await pairedPhone(door);
+    await door.setRelay(second);
+    await Bun.sleep(2_500);
+    expect({ places: places(door), states: states(door), came: job.came.length }).toEqual({ places: [second, first], states: ["unreachable", "unreachable"], came: 0 });
   });
 
   test("an address of this home that somebody named by hand keeps its line to the relay here, whatever address the job is to be told by", async () => {

@@ -954,7 +954,10 @@ export class AppDoor {
     // Asked each time, because the person can install it while monadd runs, or take it away.
     const noted = (): RelayHere => relayHereNote(relayHerePath({ MONAD_HOME: dirname(this.options.configPath) }));
     const isHere = (): boolean => noted().relay === address;
-    const isServers = (): boolean => noted().serverAt === address && !isHere();
+    const isServers = (): boolean => {
+      const { relay, servers = [] } = noted();
+      return relay !== address && servers.some((server) => server.address === address);
+    };
     const jobAt = (): string | undefined => {
       const { relay, next } = noted();
       const jobs = relay === address || next === address ? [] : [relay, next].map((each) => relayPlace(each ?? ""));

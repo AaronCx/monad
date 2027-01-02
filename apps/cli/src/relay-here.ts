@@ -5,7 +5,7 @@ import { homeLine } from "./home-door.ts";
 import { addressesOf, askRelay, placeText } from "./relay-ask.ts";
 import type { RelayFlags } from "./relay-install.ts";
 import { type Firewall, RELAY_JOB, type RelayJob, type SignIn, type ThisMac } from "./relay-mac.ts";
-import { addressHere, addressOf, forget, hereIn, hostOf, isOnePlace, type Note, noteRelay, placeOf, readNote, type Saved, seenAt, serversIn } from "./relay-note.ts";
+import { addressHere, addressOf, addressTaken, forget, hereIn, hostOf, isOnePlace, type Note, noteRelay, placeOf, readNote, type Saved, seenAt, serversBeside, serversIn } from "./relay-note.ts";
 import { ASKS_ROUTER, agreed, endOf, haveItCalled, isHost, isTooOld, keysOf, movingTo, ownName, publicPlace, type RelayDeps, whatChanges } from "./relay-reach.ts";
 import { allWords } from "./relay-order.ts";
 import { callsOf, whyNot } from "./relay-way.ts";
@@ -253,7 +253,7 @@ export async function installHere(deps: RelayDeps, flags: RelayFlags): Promise<n
   const told = addressHere(noted, note);
   // Where the person went away from the question for the port, this is what he had named, or what the router said then. Where its address went to a
   // server, no phone is told one.
-  const last = noted.next ?? told ?? noted.serverAt;
+  const last = noted.next ?? told ?? addressTaken(noted);
   const port = flags.port ?? job?.port ?? RELAY_PORT;
   say(ASKS_ROUTER);
   const outer = await mac.outer();
@@ -319,9 +319,9 @@ export async function installHere(deps: RelayDeps, flags: RelayFlags): Promise<n
     return 1;
   }
   say(`The relay runs on this Mac, at port ${port}.`);
-  // Until monadd is told, the address can be that of a server: its name was led here.
-  const isServers = noted.serverAt !== address && serversIn(note).some((one) => one.address === address);
-  const untold: RelayHere = { ...noted, relay: told, next: address, ...(isServers ? { serverAt: address, serverSince: undefined } : {}) };
+  // Until monadd is told, the address can be one of a server: its name was led here.
+  const isNext: RelayHere = { ...noted, relay: told, next: address };
+  const untold: RelayHere = { ...isNext, servers: serversBeside(isNext, note, { calls }) };
   saveRelayHere(untold, path);
   const asBefore = (): void => saveRelayHere(from === undefined ? untold : { ...untold, next: undefined }, path);
   /** The address can be a server's until now, as where its name was led here. */
@@ -345,8 +345,8 @@ export async function installHere(deps: RelayDeps, flags: RelayFlags): Promise<n
     }
     const opened = now.ways.home ? undefined : await control.setHome(true);
     // From here on monadd calls it here, and does not wait for the router.
-    const { serverAt, serverSince } = untold.serverAt === address ? {} : untold;
-    saveRelayHere({ relay: address, serverAt, serverSince, openedAt: isOpen ? noted.openedAt : new Date().toISOString(), isTried: isTried || undefined }, path);
+    const servers = serversBeside({ ...untold, relay: address }, note, { calls });
+    saveRelayHere({ relay: address, servers, openedAt: isOpen ? noted.openedAt : new Date().toISOString(), isTried: isTried || undefined }, path);
     if (!isTried && isIP(where.host) !== 0) {
       say(aHomesNumber(where.host, outer));
     }
@@ -557,7 +557,7 @@ export async function statusHere(deps: RelayDeps, ways: WaysResponse, own: strin
   ];
   // Of one whose address is a server's by now the phones were told, and the steps for the router are done. The note has no place for it where an older
   // server stays beside that one.
-  const isLeft = address === undefined && (hereIn(note) !== undefined || (noted.serverAt !== undefined && noted.next === undefined));
+  const isLeft = address === undefined && (hereIn(note) !== undefined || (addressTaken(noted) !== undefined && noted.next === undefined));
   if (!isLeft && portOf(address) !== port) {
     return {
       answers,
@@ -694,7 +694,7 @@ export async function uninstallHere(deps: RelayDeps, flags: RelayFlags): Promise
   const [path, hasJob, job, { note, damaged }] = [relayHerePath({ MONAD_HOME: home }), await mac.hasJob(), mac.job(), noteOrNot(home)];
   const [noted, saved] = [relayHereNote(path), hereIn(note)];
   const address = addressHere(noted, note);
-  const lastAt = noted.next ?? noted.serverAt;
+  const lastAt = noted.next ?? addressTaken(noted);
   if (!hasJob && address === undefined && lastAt === undefined) {
     say("There is no relay on this Mac that monad made. Nothing was changed.");
     return 1;

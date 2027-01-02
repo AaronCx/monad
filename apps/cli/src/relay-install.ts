@@ -5,6 +5,7 @@ import { addressesOf, type Asked, askRelay, placeText } from "./relay-ask.ts";
 import { allowHere, installHere, isAboutHere, statusHere, uninstallHere } from "./relay-here.ts";
 import {
   addressOf,
+  addressTaken,
   allIn,
   called,
   forget,
@@ -362,8 +363,8 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     }
     const address = placeText(host, port);
     // The router leads one port to one place, so only at another one a server can stand in this home too, beside this Mac.
-    const { relay: toldHere, next: nextHere, serverAt } = relayHereNote(relayHerePath({ MONAD_HOME: home }));
-    const hasPort = [toldHere, nextHere, serverAt].some((each) => relayPlace(each ?? "")?.port === port);
+    const noteHere = relayHereNote(relayHerePath({ MONAD_HOME: home }));
+    const hasPort = [noteHere.relay, noteHere.next, addressTaken(noteHere)].some((each) => relayPlace(each ?? "")?.port === port);
     const { no: isHome, doubt, outer } = hasPort ? await isThisHome(deps, host, where.addresses) : {};
     if (isHome !== undefined) {
       say(isHome);

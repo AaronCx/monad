@@ -5,6 +5,14 @@ import { z } from "zod";
 import { checkOwnFile, replaceOwnFile } from "./own-file.ts";
 import { monadStateDir } from "./paths.ts";
 
+/** A server whose relay has the same port as the one on this computer. */
+export interface ServerBeside {
+  /** "<host>:<port>", as monadd is told it. */
+  address: string;
+  /** Where that was the address of the relay here before: since when it is the server's, as an ISO time. */
+  since?: string;
+}
+
 /**
  * $MONAD_HOME/relay-here.json: what `monad relay install --here` noted of the relay that runs on this computer as a job of its own (decision
  * record 0023, "The Mac at home as the relay"). monadd reads it each time that it calls a relay, and knows then that the one at
@@ -16,12 +24,10 @@ export interface RelayHere {
   /** What they are to be told then. The job runs already, and the next command goes on from here. */
   next?: string;
   /**
-   * The address of a server at the same port, as far as monad knows one: the name of the home was led there, or is not led here yet, or it has one of its
-   * own. monadd never takes the relay here for that one.
+   * The servers at the same port, as far as monad knows them: the name of the home was led there, or is not led here yet, or they have addresses of their
+   * own. monadd never takes the relay here for one of these. The last one that took the address of the relay here is before any other such.
    */
-  serverAt?: string;
-  /** Where that was the address of the relay here before: since when it is the server's, as an ISO time. */
-  serverSince?: string;
+  servers?: ServerBeside[];
   /** When he said so of the port at `relay`, as an ISO time. What a phone did before then shows nothing of it. */
   openedAt?: string;
   /** A phone has come in by that port since, perhaps while the home had another address. */
@@ -35,6 +41,14 @@ export function relayHerePath(env: Record<string, string | undefined> = process.
 const addressIn = (word: unknown): string | undefined => RelayAddressSchema.safeParse(word).data;
 const timeIn = (word: unknown): string | undefined => z.iso.datetime().safeParse(word).data;
 
+function serversIn(list: unknown): ServerBeside[] | undefined {
+  const servers = (Array.isArray(list) ? list : []).flatMap((each) => {
+    const [address, since] = [addressIn(each?.address), timeIn(each?.since)];
+    return address === undefined ? [] : [{ address, ...(since && { since }) }];
+  });
+  return servers.length === 0 ? undefined : servers;
+}
+
 /** Empty where none is installed, where nobody can make anything of the file, or where another user can have written it: it says where monadd calls. */
 export function relayHereNote(path = relayHerePath()): RelayHere {
   try {
@@ -42,8 +56,7 @@ export function relayHereNote(path = relayHerePath()): RelayHere {
     return {
       relay: addressIn(file?.relay),
       next: addressIn(file?.next),
-      serverAt: addressIn(file?.serverAt),
-      serverSince: timeIn(file?.serverSince),
+      servers: serversIn(file?.servers),
       openedAt: timeIn(file?.openedAt),
       isTried: file?.isTried === true || undefined,
     };

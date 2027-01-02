@@ -184,8 +184,45 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
       await s.run(installRelay, [isTold ? "" : undefined], { here: true, port: s.port, yes: true, address: isTold ? HOME : NAME });
       const before = s.told();
       expect((await toServer(s)).code).toBe(0);
-      expect(s.told()).toEqual({ ...before, serverAt: s.byName });
+      expect(s.told()).toEqual({ ...before, servers: [{ address: s.byName }] });
     }
+  });
+
+  test("is told from every server at its port, in whatever order they came and by whatever address they are called", async () => {
+    const isTold = (s: ReturnType<typeof atHomeWithMac>) => s.told().servers?.map(({ address }: { address: string }) => address);
+    // A server took its address, and was named by its number after that.
+    const s = atHomeWithMac();
+    await s.here({ address: NAME });
+    expect((await toServer(s)).code).toBe(0);
+    const number = `[${SERVER}]:${s.port}`;
+    expect((await s.serverAt().order(["y"], { address: SERVER })).code).toBe(0);
+    expect({ told: isTold(s), calls: s.state.calls }).toEqual({ told: [number, s.byName], calls: [number] });
+    // So it is with a second one, and the first is known as before, for as long as anything here knows it.
+    const other = `[2001:db8::9]:${s.port}`;
+    writeNote(s.home, { saved: { address: other, named: true } });
+    s.state.calls = [other];
+    expect((await s.serverAt().order(["y"], { address: SERVER })).code).toBe(0);
+    expect({ told: isTold(s), calls: s.state.calls }).toEqual({ told: [other, number, s.byName], calls: [number, other] });
+
+    // And one that was there before this Mac, also where the person went away at the question for the port, or is at another port later.
+    for (const answer of [undefined, ""]) {
+      name.leadsTo = HOME;
+      const t = atHomeWithMac();
+      const first = `[2001:db8::9]:${t.port}`;
+      writeNote(t.home, { saved: { address: first, named: true }, before: A });
+      t.state.calls = [first, A.address];
+      const { code } = await t.run(installRelay, [answer], { here: true, port: t.port, yes: true, address: HOME });
+      const at = byNumber(t);
+      expect({ code, told: t.told() }).toEqual({ code: answer === undefined ? 1 : 0, told: { ...(answer === undefined ? { next: at } : { relay: at, openedAt: expect.any(String) }), servers: [{ address: first }] } });
+    }
+
+    // And one that somebody ordered, where the command was ended before that was noted.
+    const t = atHomeWithMac();
+    const ordered = { host: "2001:db8::9", ports: [443, t.port] };
+    writeNote(t.home, { ordered });
+    t.state.calls = [`[2001:db8::9]:${t.port}`];
+    expect((await t.here({ address: HOME })).code).toBe(0);
+    expect(isTold(t)).toEqual([`[2001:db8::9]:${t.port}`]);
   });
 
   test("is the present one too where somebody asks how a server stands", async () => {
