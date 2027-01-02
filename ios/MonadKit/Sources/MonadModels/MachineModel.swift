@@ -144,9 +144,18 @@ public final class MachineModel: Identifiable {
     }
     /// How many answers in a row were like that. An older computer never says it, so after six nobody waits for it, until one says it.
     @ObservationIgnored private var answersWithoutWho = 0
+    @ObservationIgnored private var lastWithoutWho = Date.distantPast
     private static let enough = 6
     /// Whether the next answer can have it.
     var saysWhoSoon: Bool { isWhoLacking && answersWithoutWho < Self.enough }
+    /// An answer came.
+    private func countWho() {
+        guard isWhoLacking else { return answersWithoutWho = 0 }
+        // Long after another one it is like that on every computer, because its last look is too old by then. So only answers soon after each other count.
+        let now = environment.now()
+        if answersWithoutWho < Self.enough, now.timeIntervalSince(lastWithoutWho) > 60 { answersWithoutWho = 0 }
+        (answersWithoutWho, lastWithoutWho) = (answersWithoutWho + 1, now)
+    }
     /// Somebody waited for it for long enough. However slow the computer is, nobody does that twice.
     func nobodyWaitsForWho() { answersWithoutWho = max(answersWithoutWho, Self.enough) }
     /// For `Exact.name`: an accent apart from its letter is the same name there.
@@ -681,7 +690,7 @@ public final class MachineModel: Identifiable {
         guard infoOrder.takes(asked) else { return }
         if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
         self.info = info
-        answersWithoutWho = isWhoLacking ? answersWithoutWho + 1 : 0
+        countWho()
         takeWays(of: info)
         // It stands in what a finger confirms. monadd checks the name in its settings, and sends that of a host as it is.
         let name = DeviceName.clean(info.name, fallback: ownName, atMost: 64)

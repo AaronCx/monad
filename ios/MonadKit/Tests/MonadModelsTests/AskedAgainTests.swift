@@ -238,6 +238,27 @@ import Testing
         await sheet.stage.app.end()
     }
 
+    /// A computer of today leaves it out of each answer that comes long after its last look, and looks then. Whoever opens the app now and then gets only such
+    /// answers, and these do not make it an older one. Six that come soon after each other do, for good.
+    @Test func answersFarApartDoNotCountTogether() async throws {
+        let sheet = try await AskedStage([Said.nothing.entry]), machine = sheet.stage.machine
+        for _ in 0..<8 {
+            sheet.clock.go(360)
+            _ = await machine.readOffer()
+            #expect(machine.saysWhoSoon)
+        }
+        for _ in 0..<5 {
+            #expect(machine.saysWhoSoon)
+            sheet.clock.go(5)
+            _ = await machine.readOffer()
+        }
+        #expect(!machine.saysWhoSoon)
+        sheet.clock.go(3_600)
+        _ = await machine.readOffer()
+        #expect(!machine.saysWhoSoon)
+        await sheet.stage.app.end()
+    }
+
     /// Or what was chosen is gone by then, and no look at Claude Code brings it back. Why nothing starts stands on the sheet.
     @Test(arguments: [[Entry.model("sonnet", "Sonnet")], [Entry.model("opus", "Opus", ["low"])]]) func whatIsGoneIsNotWaitedFor(models: [JSONValue]) async throws {
         let sheet = try await AskedStage([Said.anthropic.entry]), new = sheet.new
