@@ -491,7 +491,7 @@ to it while a phone is paired, and joins each connection that a phone asks for t
 While the relay moves to another server there are two such lines with a door each, until the person ends the old one (record 0023, "When the relay moves"). The old place is in `relay-before.json` (`packages/engine/src/relay-before.ts`), and `DeviceStore` keeps which
 relay each phone was told first, and when it came through each.
 Where the relay runs on this Mac as a job of its own (record 0023, "The Mac at home as the relay"), `relay-here.json` has its address (`packages/engine/src/relay-here.ts`), and `relay-line.ts` calls 127.0.0.1 first. It reads that file anew at each request,
-because the address can have gone to a server, or come from one.
+because the address can have gone to a server, or come from one. `serverAt` in it is the address of a server at the same port, which is never looked for on 127.0.0.1.
 
 Phone and computer prove themselves to each other, and there is no token. A phone makes two P-256 keys for each pairing:
 a request key, which signs every request, and an approval key behind the fingerprint, which besides signs what changes
