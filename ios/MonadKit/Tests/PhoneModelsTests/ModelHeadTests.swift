@@ -192,6 +192,18 @@ import Testing
         #expect(small.with("tokenizer.ggml.token_type", .i32s([1, 1])).head != nil)
     }
 
+    // The size of a part is not that of the model, and the engine would look for the other parts next to it. The later ones have no
+    // family at all.
+    @Test func onePartOfSeveralIsRefusedByWhatItSaysItself() {
+        for count: UInt16 in [2, 3, .max] {
+            #expect(small.with("split.count", .u16(count)).fault == .part)
+            #expect(small.with("split.count", .u16(count)).without("general.architecture").fault == .part)
+        }
+        // A file that was joined again has a 0 there.
+        for count: UInt16 in [0, 1] { #expect(small.with("split.count", .u16(count)).head != nil) }
+        #expect(small.with("split.count", .u32(1)).fault == .valueKind)
+    }
+
     // The engine counts its words by number and by name, and ends the whole app when that is not the same.
     @Test func aWordIsInTheListOnce() {
         func reading(_ words: [String]) -> HeadWriter {

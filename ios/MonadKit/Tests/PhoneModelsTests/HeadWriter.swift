@@ -5,7 +5,7 @@ import Foundation
 /// Writes the beginning of a GGUF file, right or wrong in any place: what a test does not name is as a real file has it.
 struct HeadWriter {
     enum Value {
-        case u8(UInt8), u32(UInt32), i32(Int32), u64(UInt64), f32(Float), flag(Bool), text(String)
+        case u8(UInt8), u16(UInt16), u32(UInt32), i32(Int32), u64(UInt64), f32(Float), flag(Bool), text(String)
         case u32s([UInt32]), i32s([Int32]), f32s([Float]), flags([Bool]), words([String])
         /// A list that says how many it has, and then the file ends after a few of them.
         case cutWords(Int)
@@ -119,6 +119,7 @@ extension Data {
         }
         switch value {
         case .u8(let number): add(UInt32(0)); add(number)
+        case .u16(let number): add(UInt32(2)); add(number)
         case .u32(let number): add(UInt32(4)); add(number)
         case .i32(let number): add(UInt32(5)); add(number)
         case .f32(let number): add(UInt32(6)); add(number.bitPattern)

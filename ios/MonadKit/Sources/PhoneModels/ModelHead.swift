@@ -109,6 +109,8 @@ public enum HeadFault: Error, Sendable, Hashable {
     case tensorCount, tensorName, tensorTwice, tensorShape, tensorKind
     /// A tensor does not lie where the one before it ends, or not within the file.
     case tensorPlace
+    /// It is one of several parts of a model and says so itself. Its size is not that of the model.
+    case part
 }
 
 extension ModelHead {
@@ -291,6 +293,10 @@ private struct HeadReader {
     // MARK: What the keys say
 
     private func head(isComplete: Bool) throws(Stop) -> ModelHead {
+        if let place = places["split.count"] {
+            guard place.kind == .u16, !place.isList else { throw .refused(.valueKind) }
+            guard value(UInt16.self, at: place.start) <= 1 else { throw .refused(.part) }
+        }
         let family = try word("general.architecture")
         let type = try word("general.type")
         var numbers: [HeadKey: HeadNumber] = [:]
