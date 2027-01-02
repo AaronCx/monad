@@ -188,8 +188,6 @@ interface Left extends Called {
   here?: true;
   /** monadd has its line to it, so it runs. One whose address leads to another server by now is not known to. */
   runs: boolean;
-  /** Its address leads to this relay, and the note does not say whether it did so before. So the two can be one server. */
-  isPerhapsIt: boolean;
 }
 
 /**
@@ -253,14 +251,15 @@ export async function movingTo(
     byHand: calls.filter((each) => !isIt(each) && !isOnThisMac(home, each) && !savedOnes(note).some((one) => one.address === each)),
     left: await Promise.all(
       left.map(async (one, index) => {
-        const words = await called(one, then);
+        const words = await called(one, then, [address, move.keeps].filter((each) => each !== undefined));
         return {
           ...words,
           address: one.address,
           server: one.server,
           here: one.here,
           runs: standsAt(one.address) && words.was === undefined && !isIt(one.address) && !left.slice(0, index).some((newer) => newer.address === one.address),
-          isPerhapsIt: words.isPerhapsPresent && isIt(one.address),
+          // A server whose address does not lead to this one is another one. One beside this Mac is not compared with this.
+          unlessToo: isHere || isIt(one.address) ? words.unlessToo : "",
         };
       }),
     ),
@@ -324,7 +323,7 @@ function endings({ ways, move, left }: Moving, next?: string): { address: string
       };
     }
     if (server !== undefined) {
-      const takes = `${one.isPerhapsIt ? ", unless the new one is on that server too" : ""}: ${ends}`;
+      const takes = `${one.unlessToo}: ${ends}`;
       return {
         address,
         now: `What monad put on ${name} is not taken off by that: ${runs ? "a relay there goes on running and stays" : "if that server still runs, a relay there stays"} open to everybody, also when nobody uses it. ${isNeeded ? `Once your phones know the new one: ${ends}` : `${isSame ? "Your phones find the new one at the same address" : "Nothing calls it any more then"}, so take it off${takes}`}`,

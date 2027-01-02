@@ -134,7 +134,7 @@ export async function whoHeard({ relay, relayBefore }: WaysResponse, devices: re
       ? `${name} has heard of the new relay${came === undefined ? "" : `, and last came through it on ${localTime(came)}`}.`
       : `${name} has not heard of the new relay yet${unnoted([device]).length > 0 ? ", as far as monadd knows" : ""}${cameBefore === undefined ? "" : `. It last came through the old one, on ${localTime(cameBefore)}`}.`;
   });
-  const old = await oldRelay(home, relayBefore.address);
+  const old = await oldRelay(home, relayBefore.address, callsOf({ relay, relayBefore }));
   const isTried = devices.some((device) => through(device, relay.address) !== undefined);
   return [...lines, ...howItEnds({ relay, relayBefore }, devices, old, { isTried, hasSteps, isOnMac: isOnThisMac(home, relayBefore.address) })];
 }
@@ -203,7 +203,7 @@ export async function phoneSteps({ relay, relayBefore }: WaysResponse, devices: 
       ? "  3. Open monad again. monad device list now says that it came through the new one."
       : "  3. Open monad again. In Settings the line under this computer now says that it comes through the relay.",
     "If it does, it works over mobile data. A hotel or an office can still have a network that lets nothing of this through.",
-    ...(relayBefore && !isSilent(relayBefore) ? [`If it does not: ${givenUp(await oldRelay(home, relayBefore.address))}`] : []),
+    ...(relayBefore && !isSilent(relayBefore) ? [`If it does not: ${givenUp(await oldRelay(home, relayBefore.address, callsOf({ relay, relayBefore })))}`] : []),
   ];
 }
 

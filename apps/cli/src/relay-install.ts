@@ -638,10 +638,15 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
   const open = note.saved && openOrder(note);
   const order = open && (await nameOf(open, allIn(note)));
   const isAnother = order === undefined ? "" : `The server that you ordered, ${order}, is another one. ${forgetOrder(order)}`;
+  const calls = async (): Promise<string[] | undefined> => {
+    const now = await control.ways().catch(() => undefined);
+    return now?.ok ? callsOf(now.ways) : undefined;
+  };
   if (note.saved && note.before) {
+    const called = await calls();
     say("monad relay uninstall needs the server, because there are two. Nothing was changed.");
-    say(`To end the old one, at ${note.before.address}: ${await howToEnd(note, note.before, false)}`);
-    say(`To end the present one, at ${note.saved.address}: ${await howToEnd(note, note.saved, true)}`);
+    say(`To end the old one, at ${note.before.address}: ${await howToEnd(note, note.before, false, called)}`);
+    say(`To end the present one, at ${note.saved.address}: ${await howToEnd(note, note.saved, true, called)}`);
     say("monad relay status says whether a phone still needs the old one.");
     if (isAnother !== "") {
       say(isAnother);
@@ -660,7 +665,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
   );
   const ssh = deps.ssh(target);
   try {
-    const which = await whichOfTwo(home, target, await savedOf(home, ssh));
+    const which = await whichOfTwo(home, target, await savedOf(home, ssh), await calls());
     if (which !== undefined) {
       say(which);
       return 1;
@@ -831,9 +836,9 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
     // While monadd calls it too, it is said above how that ends.
     const isSame = before !== undefined && before.address === saved?.address;
     if (before !== undefined && !before.here && (isSame || !callsOf(now.ways).includes(before.address))) {
-      const { name, was, unless, isPerhapsPresent, ends } = await called(before, allIn(note));
+      const { name, was, unless, unlessToo, ends } = await called(before, allIn(note), callsOf(now.ways));
       const where = isSame ? `on ${name}, which had the same address` : `at ${before.address}${was === undefined ? "" : ` when that led to ${was}`}, and monadd does not call that one`;
-      const takes = `This takes it off its server${isPerhapsPresent ? ", unless the new one is on that server too" : ""}`;
+      const takes = `This takes it off its server${unlessToo}`;
       say(`There is a note here of the relay from before too, ${where}. ${before.server === undefined ? `If the server still runs, delete it at the provider, ${unless}. Then this computer forgets it with` : takes}: ${ends()}`);
     }
     if (ordered !== undefined) {

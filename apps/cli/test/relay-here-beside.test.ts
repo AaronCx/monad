@@ -348,6 +348,34 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
     }
   });
 
+  test("but another relay that monadd calls can be on the server of the old one, which only got another address, so that is said", async () => {
+    // Nobody is there. The present one is asked from here, so it is on this computer.
+    const X = `[${SERVER}]:${ownPort()}`;
+    const onX = `at the provider, unless the relay at ${X} is on it, because it only got another address, or another computer of yours uses it`;
+    // Somebody named that one by hand, which the note does not know. The old one is silent, and monadd calls this Mac beside the other one, or the old one.
+    for (const isNoted of [true, false]) {
+      const s = atHomeWithMac();
+      await s.here({ address: HOME });
+      const here = { here: true, address: byNumber(s) } as const;
+      writeNote(s.home, { saved: here, before: A });
+      s.state.calls = [X, isNoted ? here.address : A.address];
+      s.silent.is = (address) => address === A.address;
+      expect((await s.run(relayStatus, [])).text).toContain(onX);
+      expect((await s.run(uninstallRelay, [])).text).toContain(`To end the old one, at ${A.address}: delete its server ${onX}, and then run: monad relay uninstall 203.0.113.9 --gone`);
+      // With ssh its relay is taken off it, and where it was the note does not say.
+      writeNote(s.home, { saved: here, before: { server: `me@${NAME}`, address: `${NAME}:443`, named: true } });
+      s.state.calls = [X, here.address];
+      expect((await s.run(relayStatus, [])).text).toContain(`This takes it off its server, unless the relay at ${X} is on that server too: monad relay uninstall me@${NAME}`);
+    }
+    // The note has one server twice, and monadd goes on calling it by the later address when this Mac becomes the relay.
+    const s = atHomeWithMac({ calls: [X, A.address] });
+    writeNote(s.home, { saved: { address: X, named: true }, before: A });
+    s.silent.is = (address) => address === A.address;
+    const { code, text } = await s.here({ address: HOME });
+    expect({ code, calls: s.state.calls }).toEqual({ code: 0, calls: [byNumber(s), X] });
+    inOrder(text, "If your server at 203.0.113.9 still runs", `so delete it ${onX}`, "Starting the relay.", `Delete it ${onX}`);
+  });
+
   test("is said to run here once the server that took its address is gone", async () => {
     const s = atHomeWithMac();
     await s.here({ address: NAME });
