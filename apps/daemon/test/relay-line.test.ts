@@ -538,6 +538,22 @@ describe("the line", () => {
     }
   });
 
+  test.skipIf(!twoAddresses)("a name server that says nothing holds the line to the relay here up no longer than a relay that says nothing", async () => {
+    const job = await keepsOne();
+    const { key, port } = job;
+    let isSilent = false;
+    const addressesOf = (host: string): Promise<string[]> => (isSilent ? new Promise(() => {}) : Promise.resolve(host === NOWHERE ? ["::1"] : [host]));
+    // Nobody is at the server's address, so the line here is the only one.
+    const server = open({ host: "::1", port, isServers: () => true, addressesOf }, key);
+    const { line } = open({ host: NOWHERE, port, other: () => server.line, isHere: () => true, sayMs: 200, addressesOf }, key);
+    await waitFor(() => line.state.state === "here", "its line");
+    isSilent = true;
+    job.relay.close();
+    await Bun.sleep(300);
+    await keepsOne({ key, at: port });
+    await waitFor(() => line.state.state === "here" && line.stand !== undefined, "its line again", 3_000);
+  });
+
   test.skipIf(!twoAddresses)("while one of them is away that is said, and the job takes no line from the server to which its name leads", async () => {
     for (const [which, states] of [
       ["job", ["unreachable", "connected"]],

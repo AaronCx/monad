@@ -407,8 +407,12 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
     }
     const server = other();
     if (here !== undefined && areTwo(server) && server?.place.port === place.port) {
-      const [mine, its] = [await addressesOf(place.host), await addressesOf(server.place.host)];
-      if (isOff() || mine.some((address) => its.includes(address))) {
+      // A name server that says nothing would keep this line from the relay here, which can be back by now.
+      const timer = Promise.withResolvers<undefined>();
+      const ends = setTimeout(timer.resolve, sayMs);
+      const found = await Promise.race([Promise.all([addressesOf(place.host), addressesOf(server.place.host)]), timer.promise]);
+      clearTimeout(ends);
+      if (isOff() || found === undefined || found[0].some((address) => found[1].includes(address))) {
         return here;
       }
     }
