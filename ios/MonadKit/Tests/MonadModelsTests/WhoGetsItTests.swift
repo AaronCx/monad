@@ -72,7 +72,8 @@ import Testing
             let who = Self.who(entry)
             guard let sentence = entry.receiver?.ask ?? entry.provider?.ask else { continue }
             said += 1
-            #expect(who.sentence.utf8.elementsEqual(sentence.utf8) && who.more == nil, "\(entry.id)")
+            // Where it says both, what it says of the server is the longer one.
+            #expect(who.sentence.utf8.elementsEqual(sentence.utf8) && who.more == (entry.receiver == nil ? nil : entry.provider?.ask), "\(entry.id)")
             if entry.id == "codex-acp" { openAI.append(who.sentence) }
         }
         #expect(said > 40 && !openAI.isEmpty)

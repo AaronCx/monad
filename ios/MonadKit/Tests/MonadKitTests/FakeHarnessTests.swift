@@ -99,10 +99,11 @@ private func options(
         #expect(info.backends?.allSatisfy { $0.harness == nil && $0.hint == nil && $0.version == nil && $0.receiver == nil && $0.models?.isEmpty == false } == true)
     }
 
-    /// Who gets a message, in the words of monadd.
+    /// Who gets a message to Claude Code or Codex, in the words of monadd. It can say that of a model on the computer itself too.
     @Test func whoGetsAMessageAsMonaddSaysIt() throws {
         struct Examples: Decodable { struct One: Decodable { var answer: MachineInfo }; var examples: [One] }
-        let said = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples.flatMap { $0.answer.backends ?? [] }.compactMap(\.receiver)
+        let all = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples.flatMap { $0.answer.backends ?? [] }
+        let said = all.filter { ["claude-acp", "codex-acp"].contains($0.id) }.compactMap(\.receiver)
         let own = try [FakeMachine.receiver(of: "Anthropic"), FakeMachine.receiver(of: "OpenAI"), FakeMachine.receiver(elsewhereOn: "Build box")].map {
             try JSONDecoder().decode(MachineInfo.Receiver.self, from: JSONEncoder().encode($0))
         }
