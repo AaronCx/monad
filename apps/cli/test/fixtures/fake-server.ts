@@ -191,9 +191,12 @@ export class FakeServer {
     // Every program of this computer's but those two: the script finds no other folder then.
     const tools = join(this.root, "tools");
     mkdirSync(tools);
+    // By name, and not by whether it is there: of a link that leads nowhere the disk says that it is not. GitHub's Ubuntu has one.
+    const taken = new Set(["curl", "wget"]);
     for (const folder of ["/bin", "/usr/bin", "/sbin", "/usr/sbin"]) {
       for (const name of readdirSync(folder)) {
-        if (!["curl", "wget"].includes(name) && !existsSync(join(tools, name))) {
+        if (!taken.has(name)) {
+          taken.add(name);
           symlinkSync(join(folder, name), join(tools, name));
         }
       }

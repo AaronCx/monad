@@ -249,6 +249,10 @@ describe.skipIf(process.platform === "win32")("the order of a server", () => {
     const { deps, starts, ports, name, told } = atHome();
     const terminal = new FakeTerminal();
     const waits = orderRelay({ ...deps(terminal), order: { forMs: 60_000, pauseMs: 20, wordMs: 100 } }, { ports, allow: [], yes: true, address: "127.0.0.1" }, async () => 7);
+    // The server starts once the word has come: a fast machine has the relay up before the first one is due.
+    while (!terminal.output.includes("\nNothing yet, after ")) {
+      await Bun.sleep(5);
+    }
     await starts(pastedScript(ports, [name]));
     expect({ code: await waits, told }).toEqual({ code: 0, told: [`127.0.0.1:${ports[0]}`] });
     expect(terminal.output).toContain("and this waits 1 minute at most. Ctrl-C loses nothing");
