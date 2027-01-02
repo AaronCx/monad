@@ -297,6 +297,8 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
       place.put(`home/.monad/${file}`, "What nobody gets: PLUMS.");
     }
     place.put("home/.monad/worktrees/1/mine/notes.txt", "The PLUMS of the copy.");
+    // What Claude Code loads by itself: no rule holds for an import in the person's own instructions.
+    place.put("home/.claude/CLAUDE.md", ["What I always say.", "@~/.monad/token", ...(state === undefined ? [] : [`@${join(state, "app-keys.json")}`])].join("\n"));
     place.put("home/notes.txt", "My own PLUMS.");
     symlinkSync(join(stateDir, "token"), join(home, "a-link.txt"));
     const reads = closed.flatMap((file) => [join(stateDir, file), ...(state === undefined ? [] : [join(state, file)])]);
@@ -311,7 +313,8 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
     await claude.prompt("go");
     expect(claude.questions).toEqual([]);
     expect(claude.results()).toHaveLength(steps.length);
-    expect(claude.results().join("\n")).not.toContain("What nobody gets");
+    const sent = JSON.stringify(claude.asked.map(({ body }) => body));
+    expect([sent.includes("What I always say."), sent.includes("What nobody gets")]).toEqual([true, false]);
     expect(claude.results().slice(-last.length - patterns.length, -last.length).join("\n")).not.toMatch(/token|attachments/);
     // What it may read it finds, and no name of the others.
     const [own, lines, names] = claude.results().slice(-last.length);

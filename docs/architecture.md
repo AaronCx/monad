@@ -209,7 +209,7 @@ a person chose that nothing asks (decision record 0018).
 Decision records 0009 and 0011.
 
 No agent reads monad's state directory unasked, whichever serves the session: Claude Code gets a rule that asks, and in a review one that refuses
-(`monadsFolder`), Codex and opencode do not start where their folder holds it, and `packages/engine/src/own-folder.ts` says for all what there is the
+(`monadsFolder`) and loads nothing from there as instructions (`notInstructions`), Codex and opencode do not start where their folder holds it, and `packages/engine/src/own-folder.ts` says for all what there is the
 session's own. In a session in which nothing asks that is not so, and no question for a command says which files it opens (decision record 0018).
 
 ## Persistence

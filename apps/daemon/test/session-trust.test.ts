@@ -36,6 +36,7 @@ const SETTINGS = {
   disableAutoMode: "disable",
   sandbox: { autoAllowBashIfSandboxed: false },
   disableAllHooks: true,
+  claudeMdExcludes: expect.any(Array), // What is in monad's own folder (own-folder.test.ts).
   env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
 };
 /** By what Claude Code says there an answer lasts as long as its workflow. */

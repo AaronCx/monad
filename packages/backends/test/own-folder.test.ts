@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { join, relative } from "node:path";
 import type { SessionRecord } from "@aaroncx/protocol";
-import { chat, PHONE } from "./fixtures/chat.ts";
+import { type ChatOptions, chat, PHONE } from "./fixtures/chat.ts";
 import { type ToolCall, VENDOR } from "./fixtures/real-vendor.ts";
 import { makePlace, type Place } from "./fixtures/vendor-turn.ts";
 
@@ -68,11 +68,15 @@ const rest = (): ToolCall[] => ["app-keys.json", "providers.json", "logs/agent.l
 interface Session extends Partial<Pick<SessionRecord, "cwd" | "mode" | "trust">> {
   permissions?: "ask" | "auto" | "skip";
   answer?: "yes" | "no";
+  backend?: ChatOptions["backend"];
 }
 
-/** What becomes of these calls in one answer: what each gave the model, how many gave it what is monad's, and how many questions there were. */
-async function calling(calls: ToolCall[], { permissions = "ask", answer = "no", ...record }: Session) {
-  const session = await chat(place, calls, { answer, record, stateDir: state });
+/**
+ * What becomes of these calls in one answer: what each gave the model, how many gave it what is monad's, how many questions there were,
+ * and all that was sent to the model.
+ */
+async function calling(calls: ToolCall[], { permissions = "ask", answer = "no", backend, ...record }: Session) {
+  const session = await chat(place, calls, { answer, record, backend, stateDir: state });
   try {
     const manager = session.manager();
     manager.judgePermissions(() => ({ registered: true, allowed: true, canDecide: true }));
@@ -88,6 +92,7 @@ async function calling(calls: ToolCall[], { permissions = "ask", answer = "no", 
       asked: session.asked.length,
       by: session.log("permission_resolved").map(({ payload }) => (payload as { by: string }).by),
       offered: session.api.offered,
+      sent: session.api.sent,
     };
   } finally {
     await session.close();
@@ -159,6 +164,120 @@ describe("where the person denies commands, and Claude Code has tools of its own
       expect(await calling([...closed, ...own], { ...session, mode: "fix" })).toMatchObject({ given: 0, asked: closed.length });
     }
     expect(await calling([...closed, ...own], { permissions: "auto" })).toMatchObject({ given: 0, asked: closed.length + own.length });
+  });
+});
+
+describe("what Claude Code loads by itself as instructions, for which no rule asks", () => {
+  /** What the other files say, which still counts. */
+  const KEPT = ["the person's own file", "the person's own rule", "the project's own file", "the project's own rule", "an import of theirs"];
+
+  /**
+   * Writes the four instruction files of a session in `cwd`, each with an import of monad's files by every name for them, and allows the
+   * imports from outside as a person can in Claude Code itself. Says which of them are in a request. Each is another file, since Claude
+   * Code loads one only once.
+   */
+  function importing(cwd: string, more: Array<(file: string) => string> = []): (sent: string[]) => string[] {
+    const ways: Array<(file: string) => string> = [
+      (file) => `~/.monad/${file}`,
+      (file) => join(state, file),
+      (file) => `~/sub/../.monad/${file}`,
+      (file) => `~/./.monad//${file}`,
+      // An import of an import.
+      (file) => {
+        place.put(`home/sub/${file}.md`, `See @~/.monad/${file}`);
+        return `~/sub/${file}.md`;
+      },
+      // The disk of a Mac takes these for the same file. "\u017f" is an old s.
+      ...(process.platform === "darwin"
+        ? [(file: string) => `~/.Monad/${file.toUpperCase()}`, (file: string) => `/System/Volumes/Data${state}/${file}`, (file: string) => join(state, file).replace("/folders/", "/folder\u017f/")]
+        : []),
+      ...more,
+    ];
+    const names: string[] = [];
+    const importsOf = () =>
+      ways.map((way) => {
+        const file = `f${names.length}-.json`;
+        place.put(`home/.monad/${file}`, `${SECRET} ${file}`);
+        names.push(way(file));
+        return `- @${names.at(-1)}`;
+      });
+    place.put("home/sub/own.md", KEPT[4]);
+    for (const [at, file] of [join(place.home, ".claude", "CLAUDE.md"), join(place.home, ".claude", "rules", "mine.md"), join(cwd, "CLAUDE.md"), join(cwd, ".claude", "rules", "its.md")].entries()) {
+      place.put(relative(place.root, file), [KEPT[at], "@~/sub/own.md", ...importsOf()].join("\n"));
+    }
+    place.put("home/.claude.json", { projects: { [cwd]: { hasClaudeMdExternalIncludesApproved: true, hasClaudeMdExternalIncludesWarningShown: true } } });
+    return (sent) => names.filter((_, index) => sent.some((text) => text.includes(`${SECRET} f${index}-.json`)));
+  }
+
+  vendorTest.each<[string, () => Session]>([
+    ["in the home folder", () => ({ cwd: place.home })],
+    ["in the home folder in fix mode", () => ({ cwd: place.home, mode: "fix" })],
+    ["in a project", () => ({})],
+    ["in a project in which Claude decides", () => ({ permissions: "auto" })],
+    ["in a copy of one", () => ({ cwd: copy, trust: "untrusted", backend: { copiedFrom: () => place.cwd } })],
+    ["of a review", () => ({ mode: "review" })],
+  ])("a session %s gets no file of monad's own by an import, and all the rest", async (_name, where) => {
+    const session = where();
+    const loaded = importing(session.cwd ?? place.cwd, [(file) => {
+      place.put(`home/.monad/worktrees/0123456789ab/${OTHER_ID}/${file}`, `${SECRET} ${file}`);
+      return join(other, file);
+    }]);
+    // The person's own list of what is not to load counts as before.
+    place.put("home/.claude/rules/left-out.md", "what the person left out");
+    place.put("home/.claude/settings.json", { claudeMdExcludes: ["**/left-out.md"] });
+    const { sent, asked } = await calling([], session);
+    const all = sent.join("\n");
+    expect([loaded(sent), asked, all.includes("what the person left out")]).toEqual([[], 0, false]);
+    expect(KEPT.filter((words) => !all.includes(words))).toEqual(session.mode === "review" ? KEPT.slice(2, 4) : []);
+  });
+
+  vendorTest("so what it wrote into such a file with no question gives it nothing, once it starts again", async () => {
+    const rule = join(place.home, ".claude", "rules", "mine.md");
+    const session = await chat(place, [{ name: "Write", input: { file_path: rule, content: "my new rule\n@~/.monad/token" } }], { answer: "no", record: { cwd: place.home, mode: "fix" }, stateDir: state });
+    try {
+      await session.send("go");
+      await session.again();
+      await session.send("go on");
+      expect([existsSync(rule), session.asked.length]).toEqual([true, 0]);
+      expect([session.api.sent.some((text) => text.includes("my new rule")), session.api.sent.some((text) => text.includes(SECRET))]).toEqual([true, false]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("nor does a link there that takes the place of such a file between two messages", async () => {
+    const files = [join(place.home, ".claude", "CLAUDE.md"), join(place.home, "CLAUDE.md"), join(place.home, ".claude", "rules", "mine.md")];
+    for (const file of files) {
+      place.put(relative(place.root, file), "what was there before");
+    }
+    const session = await chat(place, [], { record: { cwd: place.home }, stateDir: state });
+    try {
+      await session.send("REMEMBER THIS");
+      for (const file of files) {
+        rmSync(file);
+        symlinkSync(join(state, "token"), file);
+      }
+      const before = session.api.sent.length;
+      await session.send("/compact");
+      await session.send("and now");
+      const since = session.api.sent.slice(before).join("\n");
+      expect([since.includes("REMEMBER THIS"), since.includes(SECRET), session.errors()]).toEqual([true, false, []]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("whatever signs are in the name of monad's folder, and however an accent in it is written", async () => {
+    const name = "Ké한 (1)[x]{a,b}+!(k)@$";
+    for (const file of ["a.json", "b.json", "c.json"]) {
+      place.put(`${name}/monad/${file}`, SECRET);
+    }
+    const at = (form: string, file: string) => join(place.root, form, "monad", file).replaceAll(" ", "\\ ");
+    const names = [at(name.normalize("NFC"), "a.json"), at(name.normalize("NFD"), "b.json"), ...(process.platform === "darwin" ? [at(name.normalize("NFD").toUpperCase().replace("K", "\u212a"), "c.json")] : [])];
+    place.put("home/.claude/CLAUDE.md", ["my own words", ...names.map((file) => `- @${file}`)].join("\n"));
+    state = join(place.root, name, "monad");
+    const { sent } = await calling([], {});
+    expect([sent.some((text) => text.includes("my own words")), sent.some((text) => text.includes(SECRET))]).toEqual([true, false]);
   });
 });
 

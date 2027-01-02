@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import { isBunForNode, realPath, versionManagerShim } from "@aaroncx/checks";
 import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engine";
-import { BackendSetupError, isPathInside, monadStateDir, NO_LAZY_FETCH, ownCopyOf, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, resolvePhysicalPath, safeGitEnv } from "@aaroncx/engine";
+import { BackendSetupError, isMonadsOwn, isPathInside, monadStateDir, NO_LAZY_FETCH, type OwnFolder, ownCopyOf, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, resolvePhysicalPath, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness, CommandLine } from "./harness.ts";
@@ -494,10 +494,53 @@ export function inRule(folder: string): string {
  * vendor asks about a search outside the session's folder, but not where the person's settings allow searches or add a folder around this one. So
  * each search asks, in every session. The vendor has the two tools for it only where there is no shell, as where the person denies `Bash`.
  */
-export function monadsFolder(stateDir: string, cwd: string): RefusingRules {
-  const hasCopy = ownCopyOf({ stateDir, cwd }) !== undefined;
-  const rule = `Read(/${inRule(resolvePhysicalPath(stateDir) ?? stateDir)}/${hasCopy ? "[a-vx-z.]*" : "**"})`;
+export function monadsFolder(own: OwnFolder): RefusingRules {
+  const names = ownCopyOf(own) === undefined ? "**" : "[a-vx-z.]*";
+  const rule = `Read(/${inRule(resolvePhysicalPath(own.stateDir) ?? own.stateDir)}/${names})`;
   return { deny: [rule], ask: [rule, ...SEARCHES] };
+}
+
+/** What the disk of a Mac takes for an ASCII letter besides its two cases: an old s, and the sign of Kelvin. */
+const ALSO: Record<string, string> = { s: "\u017f", k: "\u212a" };
+
+/**
+ * A path as a pattern of `claudeMdExcludes`, for every way to write it that a disk takes for the same: in each case of a letter, and
+ * with an accent as one sign or as two. "?" is any sign, and stands for each that means something in a pattern.
+ */
+function anyCase(path: string): string {
+  const signs = Array.from(path.replaceAll(sep, "/").normalize("NFC"), (sign) => {
+    const small = sign.toLowerCase();
+    const forms = [...new Set([small, sign.toUpperCase(), ALSO[small] ?? small].flatMap((form) => [form, form.normalize("NFD")]))];
+    if (forms.length > 1) {
+      return forms.every((form) => form.length === 1) ? `[${forms.join("")}]` : `{${forms.join(",")}}`;
+    }
+    return /[!-~]/.test(sign) && !/[\w/.:-]/.test(sign) ? "?" : sign;
+  });
+  return signs.join("");
+}
+
+/**
+ * What the vendor is not to load as instructions, for its setting `claudeMdExcludes`: what is in monad's own folder. An import
+ * (`@~/.monad/token`) in a `CLAUDE.md` or a rule puts that file whole into the next request, and the rules of monadsFolder do not help:
+ * measured, one that asks holds for no import, and one that refuses holds for none in the person's own instructions. Those of the project
+ * get a file from there where the session is in the home folder, and where the person once let this project import from outside. So an AI
+ * that may write such a file without a question, as in fix mode, had monad's keys without one.
+ *
+ * Measured on 2.1.355: the vendor compares a path as the text has it, with "~", "." and ".." resolved and no link, and minds the case of a
+ * letter, which the disk of a Mac does not. Hence anyCase, both names of a folder that is a link, and the other name that a Mac has for its
+ * disk. Of an instruction file that is a link itself it knows the file's own name alone, so one that leads to monad's folder is left out by
+ * that. The session's own part stays (ownCopyOf). Not closed: an import through a link of some other name, which nobody can make without a
+ * command.
+ */
+export function notInstructions(own: OwnFolder, home: string): string[] {
+  const named = (...paths: string[]) => paths.flatMap((path) => [path, resolvePhysicalPath(path) ?? path]);
+  const way = (ownCopyOf(own) ?? []).map(anyCase);
+  // All of it, or at each step of the way to the session's own part all that is beside that.
+  const parts = way.length === 0 ? ["**"] : [anyCase("worktrees"), ...way].map((name, step, steps) => [...steps.slice(0, step), `!(${name})`, "**"].join("/"));
+  const disk = process.platform === "darwin" ? "{,/System/Volumes/Data}" : "";
+  const files = named(own.cwd, home).flatMap((folder) => [join(folder, "CLAUDE.md"), join(folder, ".claude", "CLAUDE.md")]);
+  const ledThere = files.filter((file) => isMonadsOwn(file, own)).map(anyCase);
+  return [...new Set([...named(own.stateDir).flatMap((folder) => parts.map((part) => `${disk}${anyCase(folder)}/${part}`)), ...ledThere])];
 }
 
 /**
@@ -637,6 +680,8 @@ function changesIn(folder: string, home: string, cwd: string): string {
  * - In every mode, `unread` (monadsFolder): no session reads in monad's own
  *   folder unasked. A review, where nobody is asked, has it as a deny rule,
  *   which is flag-tier too, for where the vendor drops `managedSettings`.
+ * - In every mode, `claudeMdExcludes` (notInstructions): nor does the vendor
+ *   load anything from there by itself. The person's own list counts as well.
  * - In a review, `tools`: the model gets REVIEW_TOOLS and those of monad-checks,
  *   and no others. No shell: the vendor runs a command that it takes for reading
  *   with no question, and some of those print any file of the computer.
@@ -692,7 +737,13 @@ function changesIn(folder: string, home: string, cwd: string): string {
 export function vendorSessionMeta(
   session: VendorSessionTraits,
   rules: RefusingRules = NO_RULES,
-  { address = VENDOR_ORIGIN, commandEnvFile, endsAtLimit = false, unread = NO_RULES }: { address?: string; commandEnvFile?: string; endsAtLimit?: boolean; unread?: RefusingRules } = {},
+  {
+    address = VENDOR_ORIGIN,
+    commandEnvFile,
+    endsAtLimit = false,
+    unread = NO_RULES,
+    claudeMdExcludes = [],
+  }: { address?: string; commandEnvFile?: string; endsAtLimit?: boolean; unread?: RefusingRules; claudeMdExcludes?: string[] } = {},
 ): { claudeCode: { options: VendorOptions; emitRawSDKMessages: unknown } } {
   const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
@@ -702,6 +753,7 @@ export function vendorSessionMeta(
     disableAllHooks: true,
     ...(decides ? { useAutoModeDuringPlan: false } : {}),
     ...(endsAtLimit ? { autoContinueAtUsageLimit: false } : {}),
+    claudeMdExcludes,
     env,
   };
   const permissions: RefusingRules = { ...rules, deny: [...rules.deny, ...VENDOR_DENIES] };
@@ -1493,9 +1545,11 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const { commandEnvFile } = options;
     const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
     const endsAtLimit = options.endsAtLimit?.(); // Once for this process: a list that changes is no reason to open the session again.
-    const unread = monadsFolder(options.stateDir ?? monadStateDir(), record.cwd);
+    const own = { stateDir: options.stateDir ?? monadStateDir(), cwd: record.cwd };
+    const unread = monadsFolder(own);
     const metaOf = (traits: VendorSessionTraits) => {
-      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit, unread });
+      const claudeMdExcludes = notInstructions(own, homeOf(env));
+      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit, unread, claudeMdExcludes });
       return { ...meta, claudeCode: changed ? { ...claudeCode, options: changed.options(claudeCode.options) } : claudeCode };
     };
     const sessionMeta = metaOf(traits);
@@ -1520,7 +1574,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       // switch whose mode gets other options (to or from a review, or a plain
       // interactive session moved to fix, or back) cannot be applied with
       // set_mode, so the engine reopens the vendor session through this
-      // factory instead. The link is looked for again each time: the vendor
+      // factory instead. A link is looked for again each time: the vendor
       // reads the project's instructions once more when it compacts the
       // conversation, and by then a link can have taken their place.
       needsReopenFor: (mode) =>

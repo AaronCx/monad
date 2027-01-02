@@ -10,6 +10,7 @@ import {
   type ClaudeBackendOptions,
   createClaudeBackend,
   defaultChildEnv,
+  notInstructions,
   refusingRules,
   vendorHasUltracode,
   vendorMayLoadProjectInstructions,
@@ -44,8 +45,6 @@ const PR: SessionPr = {
   title: "a pull request",
 };
 
-const SETTINGS = { remoteControlAtStartup: false, disableAutoMode: "disable", disableAllHooks: true };
-
 /** A folder's path in a rule: with a slash before the letter of a Windows drive. */
 const asTheVendorWrites = (folder: string) => folder.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
 
@@ -53,6 +52,10 @@ const asTheVendorWrites = (folder: string) => folder.replace(/^([A-Z]):/i, (_, d
 const STATE = resolve("/made-up/monad");
 const UNREAD = `Read(/${asTheVendorWrites(STATE)}/**)`;
 const UNREAD_ASKS = [UNREAD, "Grep", "Glob"];
+/** What no session loads as instructions, which is in that folder. */
+const NOT_LOADED = notInstructions({ stateDir: STATE, cwd: tmpdir() }, tmpdir());
+
+const SETTINGS = { remoteControlAtStartup: false, disableAutoMode: "disable", disableAllHooks: true, claudeMdExcludes: NOT_LOADED };
 
 /** The tools that ask monad, but for Bash, which a review leaves to the vendor. */
 const ASKS = [
@@ -342,7 +345,7 @@ describe("what counts of the user's and the project's configuration (decision re
         const [meta, strangers] = mode === "review" ? [REVIEW_META, UNTRUSTED_REVIEW_META] : [own, untrusted(own as typeof INSTRUCTED_META)];
         const hasWorkflows = mode === "interactive" && pr === undefined && copiedFrom !== undefined;
         expect(vendorHasUltracode(session)).toBe(mode === "interactive" && pr === undefined && (trust === "trusted" || copiedFrom !== undefined));
-        expect(vendorSessionMeta(session, undefined, { unread: { deny: [UNREAD], ask: UNREAD_ASKS } })).toEqual(trust === "trusted" ? meta : hasWorkflows ? withWorkflows(COPY_META) : strangers);
+        expect(vendorSessionMeta(session, undefined, { unread: { deny: [UNREAD], ask: UNREAD_ASKS }, claudeMdExcludes: NOT_LOADED })).toEqual(trust === "trusted" ? meta : hasWorkflows ? withWorkflows(COPY_META) : strangers);
       });
     }
   }
@@ -466,10 +469,15 @@ describe.skipIf(process.platform === "win32")("instructions that a link leads ou
       message: `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): <cwd>/${at} is a link that leads out of the folder, or nowhere`,
       notice: true,
     });
+    // One that leads nowhere could lead into monad's own folder one day, so the file itself is named too as one not to load.
+    const nowhere = <T extends { claudeCode: { options: { settings: object } } }>({ claudeCode }: T) => {
+      const settings = { ...claudeCode.options.settings, claudeMdExcludes: [...NOT_LOADED, expect.any(String)] };
+      return { claudeCode: { ...claudeCode, options: { ...claudeCode.options, settings } } };
+    };
     for (const [at, to] of links) {
-      expect({ at, to, ...(await open(at, to)) }).toEqual({ at, to, meta, errors: [told(at)] });
+      expect({ at, to, ...(await open(at, to)) }).toEqual({ at, to, meta: to === "nowhere" ? nowhere(meta) : meta, errors: [told(at)] });
     }
-    expect(await open("CLAUDE.md", "nowhere", "fix")).toEqual({ meta: USER_TIER_ONLY_META, errors: [told("CLAUDE.md")] });
+    expect(await open("CLAUDE.md", "nowhere", "fix")).toEqual({ meta: nowhere(USER_TIER_ONLY_META), errors: [told("CLAUDE.md")] });
   });
 
   test("are given to the model where the link stays in the folder, and a session without them says nothing", async () => {
@@ -693,8 +701,10 @@ describe("a session opened inside a review worktree (decision record 0009)", () 
     const run = await manager.create({ cwd: worktree });
 
     expect(run.trust).toBe("untrusted");
-    const beside = `Read(/${asTheVendorWrites(realpathSync.native(home))}/[a-vx-z.]*)`;
-    expect(recordedOpens(worktree)[0]?._meta).toEqual(JSON.parse(JSON.stringify(UNTRUSTED_META).replace(JSON.stringify(UNREAD), JSON.stringify(beside))));
+    const { options, ...more } = UNTRUSTED_META.claudeCode;
+    const ask = ASKING.permissions.ask.map((rule) => (rule === UNREAD ? `Read(/${asTheVendorWrites(realpathSync.native(home))}/[a-vx-z.]*)` : rule));
+    const claudeMdExcludes = notInstructions({ stateDir: home, cwd: worktree }, tmpdir());
+    expect(recordedOpens(worktree)[0]?._meta).toEqual({ claudeCode: { ...more, options: { ...options, settings: { ...options.settings, permissions: { ask }, claudeMdExcludes } } } });
   });
 });
 

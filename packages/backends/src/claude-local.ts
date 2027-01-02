@@ -227,7 +227,7 @@ export function createClaudeLocalBackend({ localModel, stateDir, managed, ...opt
             // no search has to ask (monadsFolder).
             permissions: {
               ask: [...(settings.permissions?.ask ?? []).filter((rule) => !SEARCHES.includes(rule)), ...SECRET_FILES.ask],
-              deny: [...SECRET_FILES.deny, ...monadsFolder(stateDir, session.cwd).deny],
+              deny: [...SECRET_FILES.deny, ...monadsFolder({ stateDir, cwd: session.cwd }).deny],
             },
             // The model of its process, which is not named here. The person's own would come before it, with a size of its own.
             model: "default",

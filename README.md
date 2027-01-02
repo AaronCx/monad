@@ -291,7 +291,7 @@ nothing in your own Claude Code settings changes any of this:
 - To read in monad's own folder, `~/.monad`, is a question in every session with Claude but one in which nothing asks, also in one in your
   home folder and in one where Claude decides by itself. monad's token, the keys of your paid models, the pairing of your phones and
   the log of every chat are there. Only the copy or the folder that monad made there for that session is
-  free. Where you deny Claude its shell it has tools of its own that search, and then each search is a question too, since it can begin above that folder. A question about a command does not say which files it opens: with a yes to `grep -r word .` in your home folder
+  free. Where you deny Claude its shell it has tools of its own that search, and then each search is a question too, since it can begin above that folder. What a line with `@` in a `CLAUDE.md` or a rule of yours would bring in from there is left out. A question about a command does not say which files it opens: with a yes to `grep -r word .` in your home folder
   Claude gets what is in `~/.monad` too. In fix mode git and your project's own scripts, which run without a question
   there when you trust the code, can read it as well.
 - Your Claude Code hooks do not run in these sessions, and `/goal`, which needs them, is off. A

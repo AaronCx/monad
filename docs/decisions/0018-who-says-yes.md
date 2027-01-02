@@ -229,7 +229,8 @@ another letter case on a Mac, with a pattern, and with the home folder, monad's 
 | Claude Code in fix mode | the same, and the fix policy would have said yes | asks |
 | Claude Code that decides by itself | every file, from every project | asks. A command is the judge's: see below |
 | Claude Code in a review | every file where the review is of the home folder (`monad run --mode review`), and both searches | refused, and the searches leave it out |
-| Claude Code on a local model | nothing (record 0025) | as before |
+| Claude Code on a local model | nothing by its tools (record 0025) | as before |
+| Claude Code by itself, in each of these but a review of a stranger's pull request | each file that an import in its instructions names: see 3 below | leaves it out |
 | opencode | nothing, from a project: it asks about a read and a search there, and about one that begins above it. A link or a pattern leads no search of the project there. In the home folder it does not start | as before |
 | Codex | nothing: each read is a command, and asks. In the home folder it does not start | as before |
 | monad's own loop | nothing: its tools refuse that folder in every mode, `skip` too, and its searches are commands, which ask | as before |
@@ -246,6 +247,18 @@ How it is held:
    where monad's policy says yes to those.
 2. RULE `isMonadsOwn` (packages/engine/src/own-folder.ts): the one place that says what is monad's and what the session's. The policies of a review and of
    fix mode ask it about each read, and so do the file tools of monad's own loop and the start of Codex and opencode.
+3. RULE `notInstructions` (packages/backends/src/claude.ts), for the setting `claudeMdExcludes` of each Claude Code: what it does not load by itself. A line
+   `@~/.monad/token` in a `CLAUDE.md` or a rule puts that file whole into the next request. MEASURED: no rule that asks holds for that, and one that refuses only
+   for the project's import, not for one in the person's own `~/.claude/CLAUDE.md` and `~/.claude/rules`. Those count in every session but a review of a
+   stranger's pull request, so a trusted review and a local model had such a file too. The project's own import counts in a session in the home folder, and where the person once let that project
+   import from outside. In fix mode in the home folder monad's policy says yes to writing each of these files, so Claude could write the line and have
+   the keys after its next start, with the question about the file answered with no. Where it decides by itself only its judge saw the line.
+
+   The setting compares names and not places. MEASURED: it resolves `~`, `.` and `..`, follows no link, and minds the case of a letter, which the disk of a
+   Mac does not. So monad names its folder in every case, with the two signs that a Mac takes for an s and a k, as it is written and as it is on the disk,
+   and below `/System/Volumes/Data`. A `CLAUDE.md` of the person's or the project's that is a link there itself is left out by its own name, also one
+   that takes the place of a file between two messages. The person's own list in that setting goes on counting. Its memory, its skills, its
+   commands and its output styles bring in no such file (MEASURED).
 
 Why a question, and no refusal, where Claude decides: a person is there, and can want Claude to look at monad's log. A rule that refuses would
 have had one more effect. MEASURED: Claude Code then also refuses a command that names such a file plainly (`cat ~/.monad/token`), and not one that reaches it
@@ -272,6 +285,9 @@ What else is left:
   folders of other sessions without a question. Everything else in monad's folder asks there too. MEASURED with a draft,
   where Claude decided: one rule for each letter of the names of the session's own folder asks about those as well. That would be some fifty rules in each such
   session, for folders with projects of the person's and nothing of monad's own, so they are not there.
+- **An import through a link of some other name** that leads to monad's folder, such as `@~/x/token` where `~/x` is a link there. MEASURED: it is loaded, and
+  so is its memory's `MEMORY.md` where that file is such a link. No tool for files makes a link, only a command, and what one can is above. One that a repository brings counts like
+  an import from outside.
 - A database that `monadd --db` has in another place, a folder that `MONAD_HOME` named once, a hard link and a copy are files like any other.
 - This is about reading. MEASURED: where Claude decides and the session's folder is the home folder, it wrote a new file into `~/.monad` with no question, as
   into any folder below its own.
@@ -616,7 +632,7 @@ for each change in a session.
 
 ## Tests
 
-That nobody reads in monad's own folder: `packages/backends/test/own-folder.test.ts` (the pinned Claude Code in each mode, by every name for it),
+That nobody reads in monad's own folder: `packages/backends/test/own-folder.test.ts` (the pinned Claude Code in each mode, by every name for it, and what it loads by itself),
 `opencode/opencode-own-folder.test.ts`, `claude-local.test.ts`, `codex/codex-start.test.ts`, `opencode/opencode-start.test.ts` and `native/write-tools.test.ts` there, and
 `packages/engine/test/own-folder.test.ts` (what is monad's and what the session's, and the two policies).
 
