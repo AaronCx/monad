@@ -406,6 +406,10 @@ private struct HeadReader {
                 throw .refused(.words)
             }
         }
+        // This is one of the asserts too: a word with the type 6 stands for one byte, and here the engine cannot say which.
+        if try word("tokenizer.ggml.model") == "bert", let types = places["tokenizer.ggml.token_type"] {
+            for index in 0..<Int(words.count) where value(Int32.self, at: types.start + index * 4) == 6 { throw .refused(.words) }
+        }
     }
 
     private func alignment() throws(Stop) -> UInt64 {

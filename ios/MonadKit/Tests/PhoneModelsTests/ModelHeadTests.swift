@@ -220,6 +220,20 @@ import Testing
         }
     }
 
+    // A word that stands for one byte has a 6 as its type. Where texts are split as for bert the engine cannot say which byte that is,
+    // and ends the whole app.
+    @Test func bertHasNoWordsForSingleBytes() {
+        func reading(_ split: String, _ types: [Int32]) -> HeadWriter {
+            small.with("tokenizer.ggml.model", .text(split)).with("tokenizer.ggml.token_type", .i32s(types))
+        }
+        #expect(reading("bert", [1, 6]).fault == .words)
+        #expect(reading("bert", [6, 1]).fault == .words)
+        #expect(reading("bert", [1, 3]).head != nil)
+        #expect(reading("llama", [1, 6]).head != nil)
+        // Of a type without a word the engine never hears.
+        #expect(reading("bert", [1, 1, 6]).head != nil)
+    }
+
     // The size of a part is not that of the model, and the engine would look for the other parts next to it. The later ones have no
     // family at all.
     @Test func onePartOfSeveralIsRefusedByWhatItSaysItself() {
