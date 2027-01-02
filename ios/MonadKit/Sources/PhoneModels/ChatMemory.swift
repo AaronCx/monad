@@ -15,8 +15,10 @@ public enum ModelFault: Error, Sendable, Hashable {
 /// What a chat takes in the memory of the phone, next to the weights.
 ///
 /// It is counted the way the engine does it, layer by layer, for one chat at a time and with these settings, which the app has to
-/// give it: numbers of two bytes (`type_k` and `type_v` F16, as they are by default), flash attention, `swa_full = false`, and a
-/// step of at most 512 tokens (`n_ubatch`). With `swa_full` left at true every layer with a window would take the whole room.
+/// give it: numbers of two bytes (`type_k` and `type_v` F16, as they are by default), flash attention, `swa_full = false`, a step of
+/// at most 512 tokens (`n_ubatch`), and `n_outputs_max = 1`. With `swa_full` left at true every layer with a window would take the
+/// whole room. Without the last one the engine keeps room to rate every word behind each token of a step, hundreds of MB that
+/// nothing here counts.
 public struct ChatMemory: Sendable, Equatable {
     /// Bytes for each token of the room.
     let wholePerToken: UInt64

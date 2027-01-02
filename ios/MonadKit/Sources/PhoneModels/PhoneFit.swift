@@ -5,7 +5,8 @@ enum FitNumbers {
     static let rooms = [32_768, 16_384, 8_192]
     static let tightRooms = [8_192, 4_096]
     static let smallestRoom = 4_096
-    /// What the engine takes while it works, next to the weights and the chat.
+    /// What the engine takes while it works, next to the weights and the chat. It holds with `n_outputs_max = 1` alone: with 262,144
+    /// words and a step of 512 tokens a small Gemma 4 took 67 MiB that way, and 563 MiB with the setting that the engine has by default.
     static let work: UInt64 = 300_000_000
     /// Percent of the phone's whole memory for everything together.
     static let fits: UInt64 = 50
