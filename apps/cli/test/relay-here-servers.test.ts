@@ -289,6 +289,19 @@ describe.skipIf(process.platform === "win32")("a name that still leads to this h
     }
   });
 
+  test("is taken for no server also where the phones know this Mac by the number of the home", async () => {
+    const s = atHomeWithMac();
+    await s.here({ address: HOME });
+    const before = { note: s.note(), told: s.told(), calls: s.state.calls };
+    const server = s.serverAt();
+    server.server.set({ "as-typed": "" });
+    for (const { code, text } of [await server.order(), await server.run(installRelay, ["y"], { server: `me@${NAME}`, port: s.port })]) {
+      expect({ code, note: s.note(), told: s.told(), calls: s.state.calls }).toEqual({ code: 1, ...before });
+      expect(text).toContain(ITS);
+    }
+    expect(server.server.files()).toEqual([]);
+  });
+
   test("and where the router does not say where the home is, the person reads that it can be so before the yes", async () => {
     const s = atHomeWithMac();
     await s.here({ address: NAME });
