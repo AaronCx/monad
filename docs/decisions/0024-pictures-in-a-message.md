@@ -2,7 +2,8 @@
 
 Date: 2026-12-30
 Status: accepted. The computer's side is built: pictures (`photos-v1`), and text files on the same ways (`files-v1`, "Text files" below). The app sends
-pictures (`ios/README.md`, "Photos in a message") and no text files yet. No iPhone has sent any.
+pictures (`ios/README.md`, "Photos in a message") and text files ("Text files in a message" there). Nobody has told of an iPhone that sent
+either yet.
 Context: a person who is not at the computer photographs a screen, a drawing or an error, and wants to ask about it, or has a log, a table or a PDF on the
 phone. Until now a phone's message was text alone.
 
@@ -116,6 +117,11 @@ log, and uses none of them itself. The terminal shows `[file build.log, 12 KB]`.
 
 **monad's own loop** reads the log before each message, and puts the files in then. They count as text. Every request has the whole chat, so one long log would end a chat with a small model for good. Where there is no room, the files of earlier messages go out of the request, behind the pictures and before
 what the model wrote is cut. A message whose own files have no room is not sent, and the log says so (record 0017, "Text files").
+
+**What a person sees before the finger.** Where a message in a conversation needs the fingerprint, the card of each of its files has to have been on the
+screen, with the whole name, the size and the first lines, and one of the cards, or the photos, at that moment. It is not all of the text, and the person
+is not made to read it: all of it is one tap away, exactly as it is sent. A new session shows the same cards on its sheet, and nobody checks there that
+each was seen.
 
 **A PDF** is the phone's work. It sends the text that it read out of it as a text file, named like the PDF with `.txt` behind it: `Report.pdf` is `Report.pdf.txt`, so the person and the agent both see where it came from. Where that has more than 120 letters, the front is cut and not the
 ending. A PDF without text, a scan for one, is pictures: the phone offers its pages as those.
