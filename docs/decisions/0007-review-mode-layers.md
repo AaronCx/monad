@@ -870,6 +870,8 @@ and it grows. So there is no list of what is bad any more, but one of what is th
    link called `l(1)` is judged as one. A test fails when one of the two gets a new parameter. Neither follows a link below the
    folder that it searches (MEASURED). In fix mode what is not inside and what the vendor asks about goes to a person.
    monad's own `read_file` opens the path that it names, so for a native session the spelling does not count.
+   Since 2027-01-01 monad's own folder is not inside, also where the review's folder is the home folder: a deny rule refuses it and keeps
+   it out of the searches, and the policy says no as well (record 0018, "monad's own folder is read by nobody unasked").
 4. RULE vendorSessionMeta: `autoMemoryEnabled: false` in every review, and CLAUDE_CODE_DISABLE_CLAUDE_MDS in one of
    an untrusted pull request. In a trusted one the user's `CLAUDE.md` still counts.
 5. `show_diff`, a tool of monad-checks, in place of `git diff`: the session's own diff, all of it or one file, in parts
@@ -917,7 +919,8 @@ What is left:
 
 A fix session is not closed in this way, because a person sees its commands before they run: there the
 vendor reads without a question where an allow rule of the user's says so, in the folders of their `additionalDirectories`
-and in its own store (MEASURED), and the model is told what the vendor remembers and the user's `CLAUDE.md`.
+and in its own store (MEASURED), and the model is told what the vendor remembers and the user's `CLAUDE.md`. monad's own folder
+asks there since 2027-01-01 (record 0018).
 
 ### The question in a terminal
 

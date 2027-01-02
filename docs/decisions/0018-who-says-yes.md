@@ -66,7 +66,7 @@ under way, or that was allowed and not called yet, starts nothing more once some
 result says `monad allowed it by itself, and may not any more`. What a person allowed goes on.
 
 **What it means.** Such a session can do what the account of the person can do on this computer. It can read any file of theirs
-and send it away, and it can change monad's own files, its database and its log among them. So its log is a help, and no
+and send it away, and it can read and change monad's own files: its token, the keys of paid models, its database and its log among them. So its log is a help, and no
 proof against it. And what it did outlives it: a changed file, a hook in the repository, a line in `CLAUDE.md`, a program that it
 started. The sentences for people say so, and none promises that something is taken back.
 
@@ -96,7 +96,7 @@ on loopback that plays the judge too. `packages/backends/test/vendor-auto.test.t
   to everything. In a session that asks Claude Code asks before it reads outside the folder. A rule cannot bring that back: the
   list of what to ask knows no exception, so one for the folders outside asked about each file inside too (MEASURED, with an
   exception for the folder and with one at each step of its path). So the sentences say it, and what `permissions.deny` of the
-  person refuses is not read.
+  person refuses is not read. For monad's own folder a rule can: see "monad's own folder is read by nobody unasked".
 - **An address on the web asks a person** (`WebFetch`), because of that. MEASURED: Claude Code sends one to the hosts that it knows
   with no word to the judge, and to those that an allow rule of the person's names, and an address can carry out what was read. The
   judge sees a search.
@@ -211,6 +211,68 @@ everything, which is `skip` under another name. Codex has one, but uses it only 
 everything, and monad's gate rests on that (record 0019).
 
 Claude Code on a local model has neither `auto` nor `skip` (`harness_cannot`): its judge is Claude, and with a command that nobody is asked about the model could have the sign-in to Claude (record 0025).
+
+## monad's own folder is read by nobody unasked
+
+Since 2027-01-01. In `~/.monad`, or where `MONAD_HOME` says, are monadd's token, the keys of paid models, the pairing of the phones and the log of
+every chat. RULE: to read there is a question to the person, in every mode but `skip`. Where nobody is asked, in a review, it is refused.
+What an AI needs there stays free: the session's own copy of a project or its worktree (`worktrees/<repository>/<session>`), the folder of its chat
+(`worktrees/chat/<session>`), and what monad put there for it. A session that somebody opened in `worktrees` itself, or in the folder of one
+repository there, has no such part: the copies of other sessions are in it.
+
+What read there with no question until then. MEASURED with the pinned Claude Code and the pinned opencode, by the path, through `..`, `~` and a link, in
+another letter case on a Mac, with a pattern, and with the home folder, monad's folder and the folder around the copies as the session's:
+
+| Who | Before | Now |
+|---|---|---|
+| Claude Code that asks, also while it plans | every file, where the session's folder is the home folder or monad's own or the one around the copies: it asks about no read below its folder. Nothing from a project | asks |
+| Claude Code in fix mode | the same, and the fix policy would have said yes | asks |
+| Claude Code that decides by itself | every file, from every project | asks. A command is the judge's: see below |
+| Claude Code in a review | every file where the review is of the home folder (`monad run --mode review`), and both searches | refused, and the searches leave it out |
+| Claude Code on a local model | nothing (record 0025) | as before |
+| opencode | nothing, from a project: it asks about a read and a search there, and about one that begins above it. A link or a pattern leads no search of the project there. In the home folder it does not start | as before |
+| Codex | nothing: each read is a command, and asks. In the home folder it does not start | as before |
+| monad's own loop | nothing: its tools refuse that folder in every mode, `skip` too, and its searches are commands, which ask | as before |
+| The last three in a session that was opened in the folder around the copies (READ, not measured) | the loop and opencode read the copies of others there, and with Codex a command that was allowed could change them in its sandbox | the loop refuses, the other two do not start there |
+
+How it is held:
+
+1. RULE `monadsFolder` (packages/backends/src/claude.ts): a rule for `Read` in the settings that each Claude Code is started with, above the
+   person's own. It asks, and stands above an allow rule and above the mode in which Claude decides. In a review it refuses. MEASURED: a rule
+   that asks does not hold for a search that begins above the folder. Claude Code has tools for that, `Grep` and `Glob`, only where it has no shell, as
+   where the person denies `Bash`. There each search asks, where the session's folder holds monad's or where Claude decides.
+2. RULE `isMonadsOwn` (packages/engine/src/own-folder.ts): the one place that says what is monad's and what the session's. The policies of a review and of
+   fix mode ask it about each read, and so do the file tools of monad's own loop and the start of Codex and opencode.
+
+Why a question, and no refusal, where Claude decides: a person is there, and can want Claude to look at monad's log. A rule that refuses would
+have had one more effect. MEASURED: Claude Code then also refuses a command that names such a file plainly (`cat ~/.monad/token`), and not one that reaches it
+another way (`cat .mon*/tok*`, `grep -r x .`, a line of Python).
+
+**What a command still can.** A question for a command shows the command, and not which files it opens. So
+
+- where a person is asked, a yes to `grep -r word .` in the home folder gives the model what is in monad's folder too, and so does a yes to
+  any program that looks for itself;
+- where Claude decides, its judge looks at the command, and nobody else. MEASURED: one that objects stops `cat ~/.monad/token`, and with one that agrees it
+  ran with no question;
+- in fix mode of a session that is trusted, what runs without a question (record 0009) can read there: `git diff --no-index /dev/null <file>` shows
+  any file by its whole path, and the project's own tests run code that the agent may have written. The same goes for a run of monad's checks;
+- with Codex, its sandbox does not help here. MEASURED: after a yes a command in it read a file in another folder, and could not write beside it. The
+  sandbox holds what a command writes and sends, and not what it reads.
+
+**In `skip` nothing asks, and that holds for these files as well.** Such a session can read monadd's token, the keys, the pairing and every chat, and
+send them away. Only what refuses by itself goes on refusing: the file tools of monad's own loop, and Codex and opencode, which do not start in a folder
+that holds monad's.
+
+What else is left:
+
+- Where the person's own settings allow Claude Code to read everywhere (`permissions.allow` with `Read`), a session in a copy reads the copies and the chat
+  folders of other sessions without a question. Everything else in monad's folder asks there too. MEASURED with a draft,
+  where Claude decided: one rule for each letter of the names of the session's own folder asks about those as well. That would be some fifty rules in each such
+  session, for folders with projects of the person's and nothing of monad's own, so they are not there.
+- A database that `monadd --db` has in another place, a folder that `MONAD_HOME` named once, a hard link and a copy are files like any other.
+- This is about reading. MEASURED: where Claude decides and the session's folder is the home folder, it wrote a new file into `~/.monad` with no question, as
+  into any folder below its own.
+- On Windows none of it was measured with Claude Code.
 
 ## Which sessions
 
@@ -532,7 +594,7 @@ for each change in a session.
   its work.
 - A sign-in that leads to a company's gateway: the look at the address does not see it. There the message that the judge is missing ends it, and
   until that comes, what changes only the folder runs unjudged. The address that monad gives does not stand above what an administrator sets.
-- What Claude reads. No judge looks at it, wherever the file is, and what was read is in the next request to Anthropic, as in every session. That it
+- What Claude reads. No judge looks at it, wherever the file is, but for monad's own folder, about which a person is asked, and what was read is in the next request to Anthropic, as in every session. That it
   goes somewhere else needs a command, which the judge sees, or an address, which a person is asked about.
 - Other sessions that read what it wrote. A later session in that folder follows a `CLAUDE.md` that this one changed.
 - A command that ends in the middle of the next answer and makes Claude go on by itself: what it does then counts as that answer. So does
@@ -550,6 +612,10 @@ for each change in a session.
   0010). It works as before.
 
 ## Tests
+
+That nobody reads in monad's own folder: `packages/backends/test/own-folder.test.ts` (the pinned Claude Code in each mode, by every name for it),
+`opencode/opencode-own-folder.test.ts`, `claude-local.test.ts`, `codex/codex-start.test.ts`, `opencode/opencode-start.test.ts` and `native/write-tools.test.ts` there, and
+`packages/engine/test/own-folder.test.ts` (what is monad's and what the session's, and the two policies).
 
 For `auto`: `packages/backends/test/vendor-auto.test.ts` (the pinned Claude Code behind monad's own session manager, with a judge that
 agrees, objects, says nothing, fails, says rubbish or is not there; a model without the mode; the person's rules; a hostile repository;

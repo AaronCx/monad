@@ -592,7 +592,7 @@ sandbox included:
   link, an unreadable directory, Windows device names and `\\.\`, `\\?\` and UNC forms); and
   anything inside monad's state directory (`providers.json`, the daemon token, the database), with two
   exceptions: `read_file` of the session's own scratch directory, where background logs are, and the
-  session's own directory when it is a review worktree under the state directory.
+  session's own directory when it lies in the worktree, the copy or the chat folder that monad made for it there.
 - What is opened is the resolved path, with `O_NOFOLLOW` and `O_NONBLOCK`, and only a regular file;
   a file over 20 MiB is not read at all (the call fails and says to use `head`, `tail` or `grep`).
 - The title names what will really be touched: relative inside the session directory, absolute
