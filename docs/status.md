@@ -344,10 +344,10 @@ session, and every model reads them. The computer's half is `files-v1`, above. [
 
 | Command | Result |
 |---|---|
-| `make test` | 2,707 pass, 0 fail: 1,115 of the engine (`MonadKit`), 1,592 of what the screens show (`MonadModels`) |
+| `make test` | 2,709 pass, 0 fail: 1,117 of the engine (`MonadKit`), 1,592 of what the screens show (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the made-up files is in the release |
-| the UI tests of files and photos, the pictures of the gallery | on the simulator of the iPhone Duo 19 pass, and 5 skip: the picker and the browser of iOS, which run only when asked for, and the end of 3 that turn the phone, which that simulator did not do. The 92 pictures of files are drawn and looked at |
-| `make realtest` | its two tests with files and photos pass, against a real monadd with pretend models. A local model got the name and the text of a file, and after a new start of the app a photo and a file that went to Claude Code came back from the computer |
+| the UI tests and the pictures of the gallery, a simulated iPhone Duo with iOS 27.1 at GitHub | 142 pass, 0 fail, 10 skipped: eight turn the phone, which does nothing in this simulator, and two open the photo picker and the file browser of iOS, which run only when asked for. The 92 pictures of files are drawn and looked at |
+| `make realtest` | 14 pass, 0 fail, against a real monadd with pretend models, two of them with files and photos. A local model got the name and the text of a file, and after a new start of the app a photo and a file that went to Claude Code came back from the computer |
 | an iPhone | not tried |
 
 - **A file in UTF-8 goes out as it is, byte for byte.** A few broken places get a sign each, and the app counts them. UTF-16 is known by its mark, and of anything else the encoding is guessed, which the
