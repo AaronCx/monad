@@ -112,6 +112,8 @@ public struct Unseen: Equatable, Sendable {
             // Before the last vowel of a word.
             case 0x180E: return isMongolian(before.last) && isMongolian(next(place))
             case 0x200D where isEmoji(before.last) || [0xFE0E, 0xFE0F].contains(before.last?.value) && isEmoji(before.first): return isEmoji(next(place))
+            // Before an ending that is not joined to what it belongs to, also where that is a Latin word, a number or a quote.
+            case 0x200C where before.last.map { !$0.properties.isWhitespace && !isInQuestion($0, isFile) } ?? false && isJoining(next(place)): return true
             case 0x200C, 0x200D: return isJoining(before.last)
             // Typed like a blank, so it also stands beside one, beside a sign or a number, or twice. It is none within a word of another script.
             case 0x200B:

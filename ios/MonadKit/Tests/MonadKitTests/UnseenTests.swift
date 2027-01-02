@@ -19,6 +19,9 @@ import Testing
         // Persian: within a word, before a quote, behind a number, and in the sign for the year, which ends with a letter that is not joined to anything.
         "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}", "\u{6A9}\u{645}\u{627}\u{646}\u{200C}\u{BB}", "\u{6F1}\u{6F0}\u{200C}\u{633}\u{627}\u{644}\u{647}",
         "\u{6F1}\u{6F4}\u{6F0}\u{6F2}/\u{6F1}/\u{6F5} \u{647}\u{200D}.\u{634}.",
+        // And before the ending of a Latin word, of a number and of a word in quotes, as people write of code there. In Telugu too.
+        "API\u{200C}\u{647}\u{627}\u{6CC} \u{648} PR\u{200C}\u{647}\u{627}", "GPT-4\u{200C}\u{627}\u{6CC}", "\u{AB}\u{645}\u{648}\u{642}\u{62A}\u{BB}\u{200C}\u{634}\u{627}\u{646}", "`prop`\u{200C}\u{647}\u{627}",
+        "\u{C08} PDF\u{200C}\u{C28}\u{C41}",
         // Hindi, Bengali before its sign for a joined letter, Malayalam at the end of a word, Kannada, Sinhala, Syriac.
         "\u{915}\u{94D}\u{200D}\u{937}", "\u{9B0}\u{200D}\u{9CD}\u{9AF}\u{9BE}\u{9AC}", "\u{D05}\u{D35}\u{D28}\u{D4D}\u{200D} \u{D35}", "\u{C85}\u{CB0}\u{CAC}\u{CCD}\u{200C} \u{C8E}",
         "\u{DC1}\u{DCA}\u{200D}\u{DBB}\u{DD3}", "\u{70F}\u{712}\u{71B}\u{200C}",
@@ -78,6 +81,9 @@ import Testing
         Hidden("\u{1F468}\u{200D}\u{200B}\u{1F469}", "\u{1F468}\u{200D}\\u{200B}\u{1F469}", "\u{1F468}\u{200D}\u{1F469}", "\u{200B}"),
         Hidden("\u{645}\u{6CC}\u{200C}\u{200C}\u{62E}", "\u{645}\u{6CC}\u{200C}\\u{200C}\u{62E}", "\u{645}\u{6CC}\u{200C}\u{62E}", "\u{200C}"),
         Hidden("\u{1780}\u{200B}\u{200B}\u{200B}\u{1781}", "\u{1780}\u{200B}\u{200B}\\u{200B}\u{1781}", "\u{1780}\u{200B}\u{200B}\u{1781}", "\u{200B}"),
+        Hidden("API\u{200C}\u{200C}\u{647}\u{627}", "API\u{200C}\\u{200C}\u{647}\u{627}", "API\u{200C}\u{647}\u{627}", "\u{200C}"),
+        // Between a blank and a letter, or behind a Latin one, it keeps nothing apart.
+        Hidden("\u{200C}\u{647} \u{200C}\u{647}", "\\u{200C}\u{647} \\u{200C}\u{647}", "\u{647} \u{647}", "\u{200C}\u{200C}"), Hidden("\u{647} PR\u{200C} ", "\u{647} PR\\u{200C} ", "\u{647} PR ", "\u{200C}"),
         // Within a Latin word it is no blank, in a line of Thai either, and the next line has no Thai.
         Hidden("\u{E01} pay\u{200B}pal\n5\u{200B}", "\u{E01} pay\\u{200B}pal\n5\\u{200B}", "\u{E01} paypal\n5", "\u{200B}\u{200B}"),
         Hidden("\u{1F468}\u{200D}a", "\u{1F468}\\u{200D}a", "\u{1F468}a", "\u{200D}"), Hidden("\u{1820}\u{180E} a\u{180B}", "\u{1820}\\u{180E} a\\u{180B}", "\u{1820} a", "\u{180E}\u{180B}"),
