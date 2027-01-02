@@ -99,6 +99,9 @@ extension View {
                     .overlay(alignment: .top) { Fade().offset(y: -Look.fade) }
             }
         }
+        // A bar that is higher than what the keyboard leaves would make the page as high, half of the rest above it and half below. Whoever measures that page to
+        // know what the bar may take would find what it has taken, and it would never become smaller.
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
     }
 }
 

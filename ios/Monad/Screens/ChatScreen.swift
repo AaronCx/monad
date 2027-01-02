@@ -592,10 +592,11 @@ struct ChatScreen: View {
     /// A sentence below the field has at least one line.
     private var fewestSentences: CGFloat { max(44, sentence) }
     private var sentencesHeight: CGFloat { max(fewestSentences, min(max(100, room * 0.3), roomToWrite - textHeight - Look.Gap.small)) }
-    /// So many rows of the text its field shows. No more than there is room for, or the line below it would name rows that nobody sees.
+    /// So many rows of the text its field shows. No more than there is room for, or the line below it would name rows that nobody sees. With usual letters there
+    /// is always room for two, see `scrollsWhole`. With very large ones the edge above the text may be out of sight.
     private var most: Int {
-        let highest = talk.tray.isEmpty ? 6 : type.isAccessibilitySize ? 2 : 3
-        return room > 0 ? max(2, min(highest, Int((roomToWrite - fewestSentences - Look.Gap.small) / row))) : highest
+        let isLarge = type.isAccessibilitySize, highest = talk.tray.isEmpty ? 6 : isLarge ? 2 : 3
+        return room > 0 ? max(isLarge ? 1 : 2, min(highest, Int((roomToWrite + (isLarge ? Look.Gap.large : 0) - fewestSentences - Look.Gap.small) / row))) : highest
     }
 
     @ViewBuilder private var commands: some View {
