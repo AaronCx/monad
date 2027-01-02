@@ -374,9 +374,10 @@ struct Capped: Layout {
 /// Before the lower edge of what scrolls, or a line that ends just there would look like the last one.
 struct Fade: View {
     var color = Look.page
+    var height = Look.fade
 
     var body: some View {
-        LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom).frame(height: Look.fade).allowsHitTesting(false)
+        LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom).frame(height: height).allowsHitTesting(false)
     }
 }
 
@@ -392,19 +393,20 @@ extension EnvironmentValues {
 private struct ScrollBox<Content: View>: View {
     var isEndFirst: Bool
     var ground: Color
+    var fade: CGFloat
     var content: Content
     @State private var name = UUID()
     @Environment(\.boxBeingRead) private var boxBeingRead
 
     var body: some View {
-        ScrollView { content.padding(isEndFirst ? .top : .bottom, Look.fade).environment(\.fadesAbove, isEndFirst) }
+        ScrollView { content.padding(isEndFirst ? .top : .bottom, fade).environment(\.fadesAbove, isEndFirst) }
             .defaultScrollAnchor(isEndFirst ? .bottom : nil).scrollIndicatorsFlash(onAppear: true)
             .onScrollPhaseChange { _, phase in
                 // A quick finger is gone before the first of the two is told.
                 if phase == .interacting || phase == .decelerating, boxBeingRead?.wrappedValue != name { boxBeingRead?.wrappedValue = name }
             }
             .onDisappear { if boxBeingRead?.wrappedValue == name { boxBeingRead?.wrappedValue = nil } }
-            .overlay(alignment: isEndFirst ? .top : .bottom) { Fade(color: ground).scaleEffect(y: isEndFirst ? -1 : 1) }
+            .overlay(alignment: isEndFirst ? .top : .bottom) { Fade(color: ground, height: fade).scaleEffect(y: isEndFirst ? -1 : 1) }
     }
 }
 
@@ -414,24 +416,27 @@ struct EndInSight<Content: View>: View {
     var height: CGFloat
     @ViewBuilder var content: Content
     @State private var whole: CGFloat = 0
+    @State private var position = ScrollPosition(edge: .bottom)
 
     var body: some View {
         ScrollView {
             content.frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { whole = $0 }
         }
-        .defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.never)
+        .scrollPosition($position).defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.never)
+        // Once a finger has moved it, iOS keeps its beginning at a new size. A new position is one that no finger has moved.
+        .onChange(of: [whole, height]) { position = ScrollPosition(edge: .bottom) }
         .frame(height: min(whole, height))
     }
 }
 
 extension View {
     /// Scrolls where it is higher than this, as some sentences are with very large letters. `isEndFirst`: it begins at its end, for the most important
-    /// words are there. `ground`: what it stands on.
-    func scrolls(above height: CGFloat, isEndFirst: Bool = false, on ground: Color = Look.page) -> some View {
+    /// words are there. `ground`: what it stands on. `fade`: how much of it is pale there, less where it is hardly higher than a line.
+    func scrolls(above height: CGFloat, isEndFirst: Bool = false, on ground: Color = Look.page, fade: CGFloat = Look.fade) -> some View {
         Capped(height: height) {
             ViewThatFits(in: .vertical) {
                 self
-                ScrollBox(isEndFirst: isEndFirst, ground: ground, content: self)
+                ScrollBox(isEndFirst: isEndFirst, ground: ground, fade: fade, content: self)
             }
         }
     }

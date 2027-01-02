@@ -75,6 +75,16 @@ struct WrittenRow: View {
 
     private var hasUnseen: Bool { photos.unseenWords != nil }
     private var isLonger: Bool { rows.map { $0 > most } == true }
+    /// Both sentences in one piece: two would take a line more, and above the keyboard that is one of the text. Where the letters are very large the second
+    /// one is short, and whoever hears it gets the long one.
+    private func words(inShort: Bool) -> AttributedString {
+        var words = AttributedString(hasUnseen ? WrittenWords.hasUnseen : "")
+        guard let rows, isLonger else { return words }
+        var length = AttributedString(inShort ? WrittenWords.showsSomeInShort(rows, most) : WrittenWords.showsSome(rows, most))
+        length.foregroundColor = Look.quiet
+        if hasUnseen { words += AttributedString(" ") }
+        return words + length
+    }
     var isEmpty: Bool { !hasUnseen && !isLonger }
 
     var body: some View {
@@ -84,14 +94,8 @@ struct WrittenRow: View {
             layout {
                 Button { large?.wrappedValue = .words } label: {
                     HStack(spacing: Look.Gap.small) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            if hasUnseen { Text(verbatim: WrittenWords.hasUnseen) }
-                            if let rows, isLonger {
-                                Text(verbatim: isLarge ? WrittenWords.showsSomeInShort(rows, most) : WrittenWords.showsSome(rows, most))
-                                    .foregroundStyle(Look.quiet).accessibilityLabel(Text(verbatim: WrittenWords.showsSome(rows, most)))
-                            }
-                        }
-                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        Text(words(inShort: isLarge)).accessibilityLabel(Text(words(inShort: false)))
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         Image(systemName: "chevron.right").fontWeight(.bold).foregroundStyle(Look.quiet).accessibilityHidden(true)
                         if !isLarge { Spacer(minLength: 0) }
                     }

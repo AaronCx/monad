@@ -201,8 +201,9 @@ final class WrittenTests: XCTestCase {
             checkThatSoManyAreShown(below: bar)
             // Who decides there stays in sight while somebody writes. With the largest letters there is no room for both.
             if letters.isEmpty {
-                let ask = app.buttons["asking.ask"].firstMatch
-                XCTAssert(ask.isHittable && ask.frame.minY >= bar && ask.frame.maxY <= message.frame.minY, "nobody sees that Claude decides: \(ask.frame)")
+                let asks = app.descendants(matching: .any).matching(identifier: "asking").firstMatch
+                XCTAssert(app.buttons["asking.ask"].firstMatch.isHittable && asks.frame.minY >= bar && asks.frame.maxY <= message.frame.minY, "nobody sees that Claude decides: \(asks.frame), and the field is at \(message.frame)")
+                XCTAssert(row.isHittable && remove.isHittable, "what is to be said of the text is out of sight: \(row.frame), \(remove.frame)")
             }
             for one in letters.isEmpty ? [row, remove, starts] : [starts, row, remove] { bringIntoTheBox(one) }
             picture("the end of the box")

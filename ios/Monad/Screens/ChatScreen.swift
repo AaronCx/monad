@@ -348,14 +348,13 @@ struct ChatScreen: View {
 
     /// What sends is at its end, and that stays in sight. With the keyboard up the rest can be higher than what is left, and scrolls then.
     private var foot: some View {
-        // With very large letters there is no room for a part that stays.
-        let isLarge = type.isAccessibilitySize, all = room > 0 ? room - 2 * Look.Gap.small : .infinity
+        let isWhole = scrollsWhole, all = room > 0 ? room - 2 * Look.Gap.small : .infinity
         return VStack(spacing: Look.Gap.small) {
-            if !isLarge { above.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { aboveHeight = $0 } }
-            if isLarge || hasBelow {
-                EndInSight(height: max(60, isLarge ? all : all - aboveHeight - Look.Gap.small)) {
+            if !isWhole { above.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { aboveHeight = $0 } }
+            if isWhole || hasBelow {
+                EndInSight(height: max(60, isWhole ? all : all - aboveHeight - Look.Gap.small)) {
                     VStack(spacing: Look.Gap.small) {
-                        if isLarge { above }
+                        if isWhole { above }
                         if hasBelow { below.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { belowHeight = $0 } }
                     }
                 }
@@ -397,17 +396,26 @@ struct ChatScreen: View {
                 if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
                 composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
             } else if canStop {
-                stop
+                // All that a finger can tap of it, for what scrolls cuts off the rest.
+                stop.padding(.vertical, 3)
             }
         }
     }
 
+    /// The lines above the field stay where they are while that leaves room for two rows of it, a sentence below them and what sends. With very large
+    /// letters it never does.
+    private var scrollsWhole: Bool {
+        let left = room - 3 * Look.Gap.small - linesHeight - askingPart - questionPart
+        return type.isAccessibilitySize || room > 0 && left < 2 * row + fewestSentences + buttonsHeight + 3 * Look.Gap.small
+    }
+    /// What a question takes at least: it is a line of this height where its card has no room.
+    private var questionPart: CGFloat { talk.questions.isEmpty ? 0 : 60 + Look.Gap.small }
     private var hasBelow: Bool { hasComposer || canStop }
     /// The line that says who decides, and what is between it and the next one.
     private var askingPart: CGFloat { talk.askingLine == nil ? 0 : askingHeight + Look.Gap.small }
 
-    /// It gives way to nothing, neither to a question nor to the keyboard. Only with very large letters it goes up, out of sight, while somebody writes: a
-    /// finger brings it back, and so does the end of writing. There is a time of day in it.
+    /// It gives way to nothing, neither to a question nor to the keyboard: it is the last that stays above the field. Only with very large letters it goes up,
+    /// out of sight, while somebody writes. A finger brings it back, and so does the end of writing. There is a time of day in it.
     @ViewBuilder private var asking: some View {
         if talk.askingLine != nil {
             TimelineView(.everyMinute) { _ in
@@ -522,14 +530,14 @@ struct ChatScreen: View {
                     ForEach(Array(said.enumerated()), id: \.offset) { Text(verbatim: $0.element).fixedSize(horizontal: false, vertical: true) }
                     if isLarge { written }
                 }
-                .font(.caption).foregroundStyle(Look.quiet).scrolls(above: sentencesHeight, on: Look.raised)
+                .font(.caption).foregroundStyle(Look.quiet).scrolls(above: sentencesHeight, on: Look.raised, fade: Look.Gap.small)
             }
             HStack(spacing: Look.Gap.small) {
-                if hasPhotos, isLarge {
-                    // The field would have no room beside a row of their own. What stops and sends stays in sight.
+                if isLarge {
+                    // The text would have no room beside a row of their own, nor beside a name in two lines. What stops and sends stays in sight.
                     HStack(spacing: Look.Gap.small) {
                         AddPhotosButton(photos: talk, picking: $picking)
-                        ChosenPhotos(photos: talk)
+                        if hasPhotos { ChosenPhotos(photos: talk) }
                         commands
                         model
                     }
@@ -567,9 +575,7 @@ struct ChatScreen: View {
     /// very large letters those lines go out of sight.
     private var roomToWrite: CGFloat {
         let isLarge = type.isAccessibilitySize, hasRow = !talk.tray.isEmpty && !isLarge
-        // A question that has no room for its card is a line of this height.
-        let question = talk.questions.isEmpty ? 0 : 60 + Look.Gap.small
-        return room - 2 * Look.Gap.small - (isLarge ? 0 : linesHeight + Look.Gap.small + askingPart + question)
+        return room - 2 * Look.Gap.small - (isLarge ? 0 : linesHeight + Look.Gap.small + askingPart + questionPart)
             - (2 * Look.Gap.small + 4) - (hasRow ? photosHeight + Look.Gap.small : 0) - (buttonsHeight + Look.Gap.small)
     }
     /// A sentence below the field has at least one line.

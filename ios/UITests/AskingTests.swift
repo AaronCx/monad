@@ -27,7 +27,7 @@ final class AskingTests: XCTestCase {
     private func checkThatItCanBeTapped(_ when: String) {
         XCTAssert(button.wait(for: \.isHittable, toEqual: true, timeout: 10), "\(when): out of reach")
         let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0, keyboard = app.keyboards.firstMatch
-        let end = keyboard.exists ? keyboard.frame.minY : app.windows.firstMatch.frame.maxY
+        let end = keyboard.exists ? app.keyboardEdge() : app.windows.firstMatch.frame.maxY
         XCTAssert(button.frame.minY >= bars && button.frame.maxY <= end, "\(when): it is at \(button.frame), between \(bars) and \(end)")
     }
 
@@ -38,6 +38,13 @@ final class AskingTests: XCTestCase {
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         checkThatItCanBeTapped("with the keyboard")
         XCTAssert(app.buttons["chat.waiting"].firstMatch.exists, "what a tap starts is not said any more")
+        // A question, this line and a longer text: that is all there can be.
+        field.typeText("\nfor the\ntwo others")
+        XCTAssert(field.waitForValue(containing: "two others"))
+        let edge = app.keyboardEdge(), send = app.buttons["Send"].firstMatch, text = field.standsStill()
+        checkThatItCanBeTapped("above a longer text")
+        XCTAssert(text.minY >= button.frame.maxY && text.height > 1.5 * UIFont.preferredFont(forTextStyle: .body).lineHeight, "the text is out of sight: \(text)")
+        XCTAssert(send.isHittable && send.frame.minY >= text.maxY && send.frame.maxY <= edge, "Send is out of reach: \(send.frame), and the keyboard is at \(edge)")
     }
 
     func testItCanBeTappedWithTheLargestLetters() {
