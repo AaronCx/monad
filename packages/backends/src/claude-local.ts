@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { RequestError, type SessionNotification } from "@agentclientprotocol/sdk";
-import { type BackendFactory, type BackendHooks, BackendSetupError, hasFileText, isPathInside, MONAD_HOME_ENV, replaceOwnFile, resolvePhysicalPath, type SessionBackend, worktreesRoot } from "@aaroncx/engine";
+import { type BackendFactory, type BackendHooks, BackendSetupError, hasFileText, replaceOwnFile, type SessionBackend } from "@aaroncx/engine";
 import type { SessionRecord } from "@aaroncx/protocol";
 import {
   administratorsFiles,
@@ -10,13 +10,14 @@ import {
   ELSEWHERE,
   envFile,
   homeOf,
-  inRule,
   MANAGED,
+  monadsFolder,
   namesAddress,
   ownEnv,
   policyProgram,
   quoted,
   type RefusingRules,
+  SEARCHES,
 } from "./claude.ts";
 import type { AcpHarness } from "./harness.ts";
 
@@ -125,17 +126,6 @@ const SECRET_FILES: RefusingRules = {
   ask: ["Read(~/.claude/**)"],
 };
 
-/**
- * The same for monad's own folder, which has monadd's token, the keys of the phone's door, and what a phone sent to any chat: Claude Code asks about no
- * read below the session's folder, and that can be the home folder. A copy of the person's folder and the folder of a chat are in `worktrees` there. A
- * session in one gets all but `worktrees` closed, and Claude Code asks about the copies of others, as about every folder outside its own. Measured: a rule
- * of this kind knows no exception, and takes "[^w]" for a w, so the letters that a name may begin with are there. It has a star, so it needs the real path.
- */
-function monadsFolder(stateDir: string, cwd: string): string {
-  const isInWorktrees = isPathInside(worktreesRoot({ [MONAD_HOME_ENV]: stateDir }), cwd);
-  return `Read(/${inRule(resolvePhysicalPath(stateDir) ?? stateDir)}/${isInWorktrees ? "[a-vx-z.]*" : "**"})`;
-}
-
 const LEADS_AWAY = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|(HTTPS?|ALL)_PROXY|CLAUDE_CODE_ENABLE_TELEMETRY|ENABLE_BETA_TRACING_DETAILED)$/i;
 
 /**
@@ -205,6 +195,7 @@ export function createClaudeLocalBackend({ localModel, stateDir, managed, ...opt
   const commandEnvFile = join(stateDir, "claude-local-command-env.sh");
   const start = createClaudeBackend({
     ...options,
+    stateDir,
     change: async (session, hooks, env, signal) => {
       const unavailable = claudeLocalUnavailable();
       if (unavailable !== undefined) {
@@ -232,7 +223,12 @@ export function createClaudeLocalBackend({ localModel, stateDir, managed, ...opt
           settings: {
             ...settings,
             env: { ...settings.env, ...over, ANTHROPIC_MODEL: "", CLAUDE_ENV_FILE: commandEnvFile },
-            permissions: { ask: [...(settings.permissions?.ask ?? []), ...SECRET_FILES.ask], deny: [...SECRET_FILES.deny, monadsFolder(stateDir, session.cwd)] },
+            // With Claude it is a question to read in monad's own folder. Here it is refused: this one always has the tools that search, and then
+            // no search has to ask (monadsFolder).
+            permissions: {
+              ask: [...(settings.permissions?.ask ?? []).filter((rule) => !SEARCHES.includes(rule)), ...SECRET_FILES.ask],
+              deny: [...SECRET_FILES.deny, ...monadsFolder(stateDir, session.cwd).deny],
+            },
             // The model of its process, which is not named here. The person's own would come before it, with a size of its own.
             model: "default",
             availableModels: [],

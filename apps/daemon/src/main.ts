@@ -288,6 +288,7 @@ const lookAtOpencode = opencodeLooks(opencodeTest);
 /** The same for both ways to run Claude Code. */
 const claudeOptions = {
   logDir,
+  stateDir,
   startedByPhone: (id: string) => store.writing.startedByPhone(id),
   copiedFrom: (id: string) => store.writing.copiedFrom(id),
   isChat: (id: string) => store.writing.origin(id)?.kind === "chat",
@@ -325,7 +326,6 @@ const manager: SessionManager = new SessionManager({
     }),
     claudeLocal: createClaudeLocalBackend({
       ...claudeOptions,
-      stateDir,
       localModel: async ({ id, backend }) => ({
         ...(await harnesses.forClaude(backend, computer())),
         model: modelInId(backend) as string,

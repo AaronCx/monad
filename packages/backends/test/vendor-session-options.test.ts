@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProjectRulesError, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { ErrorPayload, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
@@ -46,6 +46,13 @@ const PR: SessionPr = {
 
 const SETTINGS = { remoteControlAtStartup: false, disableAutoMode: "disable", disableAllHooks: true };
 
+/** A folder's path in a rule: with a slash before the letter of a Windows drive. */
+const asTheVendorWrites = (folder: string) => folder.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
+
+/** monad's own folder in these tests, and the rule for it that every session has (own-folder.test.ts). */
+const STATE = resolve("/made-up/monad");
+const UNREAD = `Read(/${asTheVendorWrites(STATE)}/**)`;
+
 /** The tools that ask monad, but for Bash, which a review leaves to the vendor. */
 const ASKS = [
   "PowerShell",
@@ -83,7 +90,7 @@ const DENIES = ["Skill(loop)", "Skill(proactive)"];
 
 /** What an interactive and a fix session get on top: nothing acts before monad was asked. */
 const ASKING = {
-  permissions: { ask: ["Bash", ...ASKS] },
+  permissions: { ask: ["Bash", ...ASKS, UNREAD] },
   sandbox: { autoAllowBashIfSandboxed: false },
 };
 /** No plugin, which could bring a program that nothing asks about, and no file that a message names. */
@@ -142,9 +149,9 @@ const REVIEW_META = {
   claudeCode: {
     ...TOLD_ON,
     options: {
-      settings: { ...SETTINGS, autoMemoryEnabled: false, agent: "", env: ENV },
+      settings: { ...SETTINGS, permissions: { deny: [UNREAD] }, autoMemoryEnabled: false, agent: "", env: ENV },
       ...EVERY,
-      managedSettings: { strictKnownMarketplaces: [], allowManagedPermissionRulesOnly: true, permissions: { deny: DENIES, ask: REVIEW_ASKS } },
+      managedSettings: { strictKnownMarketplaces: [], allowManagedPermissionRulesOnly: true, permissions: { deny: [...DENIES, UNREAD], ask: REVIEW_ASKS } },
       strictMcpConfig: true,
       tools: REVIEW_TOOLS,
       disallowedTools: WORKTREE_MAKERS,
@@ -179,7 +186,7 @@ const COPY_META = untrusted(INSTRUCTED_META);
  * person is asked.
  */
 function withWorkflows({ claudeCode: { options } }: ReturnType<typeof untrusted>) {
-  const settings = { ...options.settings, permissions: { ask: ["Bash", ...ASKS, "Read(//**/.claude/worktrees/**)"] } };
+  const settings = { ...options.settings, permissions: { ask: ["Bash", ...ASKS, "Read(//**/.claude/worktrees/**)", UNREAD] } };
   return { claudeCode: { ...TOLD_ON, options: { ...options, settings, disallowedTools: ["Agent", "EnterWorktree"] } } };
 }
 /** And of a review none of the user's own instructions, which a stranger's pull request could have it write down. */
@@ -256,6 +263,7 @@ function managerWith(store: SessionStore, more: Partial<ClaudeBackendOptions>, .
       startedByPhone: (id) => store.writing.startedByPhone(id),
       copiedFrom: (id) => store.writing.copiedFrom(id),
       isChat: (id) => store.writing.origin(id)?.kind === "chat",
+      stateDir: STATE,
       ...more,
     }),
   });
@@ -273,9 +281,6 @@ function noteStart(store: SessionStore, sessionId: string, cwd: string, origin?:
     store.writing.setOrigin({ sessionId, kind: origin.kind, path: cwd, projectId });
   }
 }
-
-/** A folder's path in a rule: with a slash before the letter of a Windows drive. */
-const asTheVendorWrites = (folder: string) => folder.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
 
 function memoryStore(): SessionStore {
   const store = new SessionStore({ dbPath: ":memory:" });
@@ -336,7 +341,7 @@ describe("what counts of the user's and the project's configuration (decision re
         const [meta, strangers] = mode === "review" ? [REVIEW_META, UNTRUSTED_REVIEW_META] : [own, untrusted(own as typeof INSTRUCTED_META)];
         const hasWorkflows = mode === "interactive" && pr === undefined && copiedFrom !== undefined;
         expect(vendorHasUltracode(session)).toBe(mode === "interactive" && pr === undefined && (trust === "trusted" || copiedFrom !== undefined));
-        expect(vendorSessionMeta(session)).toEqual(trust === "trusted" ? meta : hasWorkflows ? withWorkflows(COPY_META) : strangers);
+        expect(vendorSessionMeta(session, undefined, { unread: { deny: [UNREAD], ask: [UNREAD] } })).toEqual(trust === "trusted" ? meta : hasWorkflows ? withWorkflows(COPY_META) : strangers);
       });
     }
   }
@@ -494,7 +499,7 @@ describe("the user's own rules in a review", () => {
       allowManagedPermissionRulesOnly: true,
       permissions: {
         // A path with one slash is meant from the folder of the user's settings.
-        deny: ["Bash(rm:*)", "Bash(/usr/bin/env:*)", "Read(~/a)", "Read(//b)", "Read(~/.claude/c)", "Edit(!~/.claude/d)", ...DENIES],
+        deny: ["Bash(rm:*)", "Bash(/usr/bin/env:*)", "Read(~/a)", "Read(//b)", "Read(~/.claude/c)", "Edit(!~/.claude/d)", ...DENIES, UNREAD],
         ask: ["Bash(git push:*)", ...REVIEW_ASKS],
       },
     });
@@ -539,7 +544,7 @@ describe("the project's own rules", () => {
       [{ mode: "interactive", trust: "untrusted", fromPhone: true }, all],
       [{ mode: "fix", trust: "untrusted", fromPhone: true }, all],
       // A pull request could keep a file from its reviewer.
-      [{ mode: "review", trust: "trusted" }, { deny: DENIES, ask: REVIEW_ASKS }],
+      [{ mode: "review", trust: "trusted" }, { deny: [...DENIES, UNREAD], ask: REVIEW_ASKS }],
       [{ mode: "fix", trust: "trusted", pr: PR }, { deny: DENIES, ask: [] }],
       [{ mode: "interactive", trust: "untrusted" }, { deny: DENIES, ask: [] }],
     ];
@@ -654,11 +659,11 @@ describe("a restored session never comes back with the vendor's default sources"
 
 describe("a session opened inside a review worktree (decision record 0009)", () => {
   /** A manager whose worktrees root is under a scratch MONAD_HOME. */
-  function managerWithHome(store: SessionStore): { manager: SessionManager; home: string } {
+  function managerWithHome(store: SessionStore, stateDir?: string): { manager: SessionManager; home: string } {
     const home = tempDir("monad-vendor-options-home-");
     const manager = new SessionManager({
       store,
-      createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE] }),
+      createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE], stateDir: stateDir ?? home }),
       env: { MONAD_HOME: home },
     });
     cleanups.push(() => manager.shutdown());
@@ -667,7 +672,7 @@ describe("a session opened inside a review worktree (decision record 0009)", () 
 
   test("in the cwd of a stored PR review, session/new carries the user tier only", async () => {
     const cwd = tempDir("monad-vendor-options-");
-    const { manager } = managerWithHome(memoryStore());
+    const { manager } = managerWithHome(memoryStore(), STATE);
     // The record runReviewPlaybook makes for an untrusted PR, then the call
     // apps/daemon/src/acp-agent.ts session/new makes for any ACP client.
     manager.createRecord({ cwd, mode: "review", trust: "untrusted", pr: PR });
@@ -680,14 +685,15 @@ describe("a session opened inside a review worktree (decision record 0009)", () 
     expect(opens[0]?._meta).toEqual(UNTRUSTED_META);
   });
 
-  test("under the worktrees root, session/new carries the user tier only", async () => {
+  test("under the worktrees root, session/new carries the user tier only, and its rule for monad's own folder leaves the worktree free", async () => {
     const { manager, home } = managerWithHome(memoryStore());
     const worktree = join(home, "worktrees", "0123456789ab", "a-session-id");
     mkdirSync(worktree, { recursive: true });
     const run = await manager.create({ cwd: worktree });
 
     expect(run.trust).toBe("untrusted");
-    expect(recordedOpens(worktree)[0]?._meta).toEqual(UNTRUSTED_META);
+    const beside = `Read(/${asTheVendorWrites(realpathSync.native(home))}/[a-vx-z.]*)`;
+    expect(recordedOpens(worktree)[0]?._meta).toEqual(JSON.parse(JSON.stringify(UNTRUSTED_META).replace(JSON.stringify(UNREAD), JSON.stringify(beside))));
   });
 });
 

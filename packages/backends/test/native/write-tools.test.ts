@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { editFile } from "../../src/native/tools/edit-file.ts";
+import { readFile } from "../../src/native/tools/read-file.ts";
 import { writeFile } from "../../src/native/tools/write-file.ts";
 import { cleanUp, makeSession, NEVER, type Session, WINDOWS } from "./helpers.ts";
 
@@ -160,6 +161,11 @@ describe("what neither of them opens", () => {
     // A session opened in the state directory itself, or beside the worktrees, owns nothing there.
     expect(refuse("providers.json", stateDir)).toContain("monad's state directory");
     expect(refuse("a.txt", join(stateDir, "worktrees-not"))).toContain("monad's state directory");
+    // Nor does one that was opened around the worktrees: those of other sessions are in it.
+    for (const around of [join(stateDir, "worktrees"), join(stateDir, "worktrees", "repo")]) {
+      expect(refuse(join(other, "a.txt"), around)).toContain("monad's state directory");
+      expect(readFile.view({ path: join(other, "a.txt") }, { ...ctx, cwd: around }).refuse).toContain("monad's state directory");
+    }
   });
 
   test("a dangling link, which a write would create a file through", async () => {

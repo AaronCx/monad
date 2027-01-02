@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, parse } from "node:path";
-import { BackendSetupError, containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
+import { BackendSetupError, containmentOf, isMonadsOwn, monadStateDir, resolvePhysicalPath } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
 import { defaultChildEnv, isCompiled, vendorGitEnv, withNodeFolder } from "../claude.ts";
 import { GateError } from "./gate.ts";
@@ -145,13 +145,13 @@ function gateProgram(folder: string): { path: string; env: Env } {
 
 /**
  * Whether Codex's sandbox, in which a command may write anywhere in the session's folder, could hold what monad keeps:
- * the settings of its Codex, the programs, and the files of each start, which lie in the temp folder. The worktrees and folders that
- * monad makes for sessions hold none of it.
+ * the settings of its Codex, the programs, and the files of each start, which lie in the temp folder. A worktree or folder that
+ * monad made for one session holds none of it. What is around those has the copies of other sessions.
  */
 export function holdsOwnFiles(folder: string, env: Env): boolean {
-  const [state, worktrees, starts] = [monadStateDir(env), worktreesRoot(env), tmpdir()].map((path) => resolvePhysicalPath(path) ?? path) as [string, string, string];
+  const [state, starts] = [monadStateDir(env), tmpdir()].map((path) => resolvePhysicalPath(path) ?? path) as [string, string];
   const isRoot = parse(folder).root === folder;
-  const isIn = containmentOf(state, folder) !== "outside" && containmentOf(worktrees, folder) !== "inside";
+  const isIn = isMonadsOwn(folder, { stateDir: state, cwd: folder });
   return isRoot || isIn || [state, starts].some((path) => containmentOf(folder, path) !== "outside");
 }
 

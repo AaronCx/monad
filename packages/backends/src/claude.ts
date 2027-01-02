@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import { isBunForNode, realPath, versionManagerShim } from "@aaroncx/checks";
 import type { BackendFactory, BackendHooks, SessionBackend } from "@aaroncx/engine";
-import { BackendSetupError, isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { BackendSetupError, isPathInside, monadStateDir, NO_LAZY_FETCH, ownCopyOf, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, resolvePhysicalPath, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness, CommandLine } from "./harness.ts";
@@ -136,6 +136,8 @@ export interface ClaudeBackendOptions {
   commandEnvFile?: string;
   /** Whether another AI goes on where Claude reaches the limit of its plan, asked at each start. Without it none does. */
   endsAtLimit?: () => boolean;
+  /** monad's own folder, which no session reads unasked (monadsFolder). Without it that of this process (monadStateDir). */
+  stateDir?: string;
   /** What is otherwise in this start than in one with Claude (claude-local.ts). Throws where none may begin. */
   change?: (session: SessionRecord, hooks: BackendHooks, env: Record<string, string | undefined>, signal: AbortSignal) => Promise<ChangedStart>;
 }
@@ -327,6 +329,9 @@ export const VENDOR_ASKS: readonly string[] = [
  */
 export const REVIEW_TOOLS = ["Read", "Grep", "Glob"] as const;
 
+/** Those of them that search. */
+export const SEARCHES: readonly string[] = ["Grep", "Glob"];
+
 /** An output style that nobody has. The vendor then takes its own, where "default" could be a file of the user's. */
 const NO_STYLE = "monad: none of the user's";
 
@@ -477,6 +482,24 @@ export function inRule(folder: string): string {
 }
 
 /**
+ * What keeps an AI from reading in monad's own folder unasked, which has monadd's token, the keys of paid models, the pairing of the phones and the
+ * log of every chat. The vendor asks about no read below the session's folder, and that can be the home folder, nor about any read at all where it
+ * decides by itself. `deny` is for a session in which nobody is asked, and `ask` for every other. The session's own copy of a project, or the folder
+ * of its chat, is in `worktrees` there and stays free (ownCopyOf): a session in one gets a rule for all but `worktrees`, and the vendor asks about
+ * the copies of others, as about every folder outside its own.
+ *
+ * Measured on 2.1.355: a rule of this kind knows no exception, and takes "[^w]" for a w, so the letters that a name may begin with are there. It has
+ * a star, so it needs the real path, and then it holds by whatever name a call has for the file. Only as "deny" it holds for a search that begins
+ * above the folder, which shows lines of it otherwise. So where a search can do that, each one asks. The vendor has the two tools for it only where
+ * there is no shell, as where the person denies `Bash`.
+ */
+export function monadsFolder(stateDir: string, cwd: string, decides = false): RefusingRules {
+  const hasCopy = ownCopyOf({ stateDir, cwd }) !== undefined;
+  const rule = `Read(/${inRule(resolvePhysicalPath(stateDir) ?? stateDir)}/${hasCopy ? "[a-vx-z.]*" : "**"})`;
+  return { deny: [rule], ask: [rule, ...(decides || isPathInside(cwd, stateDir) ? SEARCHES : [])] };
+}
+
+/**
  * The deny and ask rules of the project's two settings files, in the session's
  * folder. For a copy also those of the registered folder: git carries neither
  * file into it where they are not committed.
@@ -610,6 +633,9 @@ function changesIn(folder: string, home: string, cwd: string): string {
  *   user's own hooks run, also not one that forbids something, nor does `/goal`,
  *   which is built on them. The adapter's own callbacks still do.
  * - In every mode, VENDOR_DENIES.
+ * - In every mode, `unread` (monadsFolder): no session reads in monad's own
+ *   folder unasked. A review, where nobody is asked, has it as a deny rule,
+ *   which is flag-tier too, for where the vendor drops `managedSettings`.
  * - In a review, `tools`: the model gets REVIEW_TOOLS and those of monad-checks,
  *   and no others. No shell: the vendor runs a command that it takes for reading
  *   with no question, and some of those print any file of the computer.
@@ -665,7 +691,7 @@ function changesIn(folder: string, home: string, cwd: string): string {
 export function vendorSessionMeta(
   session: VendorSessionTraits,
   rules: RefusingRules = NO_RULES,
-  { address = VENDOR_ORIGIN, commandEnvFile, endsAtLimit = false }: { address?: string; commandEnvFile?: string; endsAtLimit?: boolean } = {},
+  { address = VENDOR_ORIGIN, commandEnvFile, endsAtLimit = false, unread = NO_RULES }: { address?: string; commandEnvFile?: string; endsAtLimit?: boolean; unread?: RefusingRules } = {},
 ): { claudeCode: { options: VendorOptions; emitRawSDKMessages: unknown } } {
   const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
@@ -702,9 +728,11 @@ export function vendorSessionMeta(
     }
     managedSettings.allowManagedPermissionRulesOnly = true;
     permissions.ask = [...rules.ask, ...VENDOR_ASKS, ...REVIEW_TOOLS];
+    permissions.deny.push(...unread.deny);
+    settings.permissions = { deny: unread.deny };
   } else {
     const asks = decides ? [...VENDOR_ASKS.filter((rule) => !VENDOR_DECIDES.includes(rule)), ...STILL_ASKS] : [...VENDOR_ASKS];
-    settings.permissions = { ask: session.trust !== "trusted" && vendorHasWorkflows(session) ? [...asks, IN_WORKTREES] : asks };
+    settings.permissions = { ask: [...asks, ...(session.trust !== "trusted" && vendorHasWorkflows(session) ? [IN_WORKTREES] : []), ...unread.ask] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
@@ -1464,8 +1492,9 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const { commandEnvFile } = options;
     const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
     const endsAtLimit = options.endsAtLimit?.(); // Once for this process: a list that changes is no reason to open the session again.
+    const unread = monadsFolder(options.stateDir ?? monadStateDir(), record.cwd, decidesItself(traits));
     const metaOf = (traits: VendorSessionTraits) => {
-      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit });
+      const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit, unread });
       return { ...meta, claudeCode: changed ? { ...claudeCode, options: changed.options(claudeCode.options) } : claudeCode };
     };
     const sessionMeta = metaOf(traits);

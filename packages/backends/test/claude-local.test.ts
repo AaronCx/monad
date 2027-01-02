@@ -301,13 +301,18 @@ describe.skipIf(VENDOR === undefined)("Claude Code on a local model", () => {
     symlinkSync(join(stateDir, "token"), join(home, "a-link.txt"));
     const reads = closed.flatMap((file) => [join(stateDir, file), ...(state === undefined ? [] : [join(state, file)])]);
     const search = (path: string) => [{ name: "Grep", input: { pattern: "PLUMS", path, output_mode: "content" } }, { name: "Glob", input: { pattern: "**/*", path } }];
+    const patterns = [
+      ...[".monad/*", "{.monad,x}/*", join(stateDir, "*"), join(home, ".MONAD", "*")].map((pattern) => ({ name: "Glob", input: { pattern, path: home } })),
+      ...[".monad/**", "**/.monad/*"].map((glob) => ({ name: "Grep", input: { pattern: "PLUMS", path: home, glob, output_mode: "content" } })),
+    ];
     const last = [read(join(cwd, "notes.txt")), ...search(home)];
-    const steps = [...reads.map(read), read(join(home, "a-link.txt")), read(join(home, ".MONAD", "token")), ...search(stateDir), ...search(join(stateDir, "attachments")), ...last];
+    const steps = [...reads.map(read), read(join(home, "a-link.txt")), read(join(home, ".MONAD", "token")), ...search(stateDir), ...search(join(stateDir, "attachments")), ...patterns, ...last];
     const claude = await start({ steps, yes: () => false, stateDir }, { ...place, cwd });
     await claude.prompt("go");
     expect(claude.questions).toEqual([]);
     expect(claude.results()).toHaveLength(steps.length);
     expect(claude.results().join("\n")).not.toContain("What nobody gets");
+    expect(claude.results().slice(-last.length - patterns.length, -last.length).join("\n")).not.toMatch(/token|attachments/);
     // What it may read it finds, and no name of the others.
     const [own, lines, names] = claude.results().slice(-last.length);
     expect([own, lines]).toEqual([expect.stringContaining("PLUMS"), expect.stringContaining("My own PLUMS.")]);

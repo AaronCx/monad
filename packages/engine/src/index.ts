@@ -18,6 +18,7 @@ export * from "./in-turn.ts";
 export * from "./mixed.ts";
 export * from "./next-tables.ts";
 export * from "./own-file.ts";
+export { isMonadsOwn, type OwnFolder, ownCopyOf } from "./own-folder.ts";
 export { withOwnPort } from "./own-ports.ts";
 export * from "./pages.ts";
 export * from "./paths.ts";

@@ -1177,11 +1177,12 @@ export class SessionManager {
             const native = parseBackendId(record.backend)?.kind === "native";
             const backendKind = native ? "native" : "vendor";
             if (record.mode !== "fix") {
-              return { mode: record.mode, cwd: record.cwd, backendKind, answersItself: this.answersItself(id) };
+              return { mode: record.mode, cwd: record.cwd, stateDir: monadStateDir(this.env), backendKind, answersItself: this.answersItself(id) };
             }
             return {
               mode: record.mode,
               cwd: record.cwd,
+              stateDir: monadStateDir(this.env),
               trust: record.trust,
               backendKind,
               // Frozen at fix-mode entry (decision record 0009). Reading it
