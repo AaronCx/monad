@@ -202,7 +202,13 @@ describe("the line", () => {
       await waitFor(() => relay.heard.length >= signs + 2, "two signs behind it");
     }
     expect(states).toEqual([{ state: "connected" }]);
-    relay.came[0]?.write(much.repeat(3));
+    // Without an end, and not one large piece: a sign of life in the middle of that makes two small ones of it.
+    const talk = (): void => {
+      if (relay.came[0]?.destroyed === false) {
+        relay.came[0].write(much, talk);
+      }
+    };
+    talk();
     await waitFor(() => line.state.state === "unreachable", "its end", 5_000);
     expect(line.state).toEqual(unreachable("what answers there is no relay of monad's"));
   });
