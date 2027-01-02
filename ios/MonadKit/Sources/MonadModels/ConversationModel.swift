@@ -1791,18 +1791,21 @@ public final class ConversationModel: Identifiable, OffersModels, TakesPhotos {
         return unseen
     }
     @ObservationIgnored private var unseenBelow: [String: Unseen?] = [:]
-    /// What stands below a message that can still go out. Nil where all of it can be seen.
+    /// What stands below a message that can still go out. Nil where all of it can be seen, and all of its files.
     public func unseenNote(for one: Outgoing) -> String? {
         switch one.state {
         case .sending, .sent: nil
-        case .waiting, .queued, .withdrawn, .failed, .unsure: unseen(of: one) == nil ? nil : WrittenWords.messageHasUnseen
+        case .waiting, .queued, .withdrawn, .failed, .unsure: unseen(of: one) != nil || hasUnseen(one.prompt.photos) ? WrittenWords.messageHasUnseen : nil
         }
     }
     /// The same in the conversation, where the agent did not get it.
     public func unseenNote(on item: ConversationItem) -> String? {
-        guard item.unseen != nil, offersTakeBack(item.id) || didNotArrive(item.id) && [.again, .chooseFirst].contains(lost(item.id)) else { return nil }
+        guard item.unseen != nil || hasUnseen(item.row.attachments), offersTakeBack(item.id) || didNotArrive(item.id) && [.again, .chooseFirst].contains(lost(item.id)) else { return nil }
         return WrittenWords.messageHasUnseen
     }
+
+    /// One of its files does, as far as this phone has looked at them.
+    private func hasUnseen(_ files: [Attachment]) -> Bool { files.contains { file($0.sha256)?.note?.hasUnseen == true } }
 
     private func heldMessage(_ row: Int64) -> String? { items.first { $0.id == row }?.row.held?.promptId }
 

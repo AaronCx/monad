@@ -54,6 +54,18 @@ import Testing
         #expect(text.blocks == blocks && text.lines == lines)
     }
 
+    /// What a command printed has more written out, as what somebody allows has.
+    @Test func aFileIsWrittenOutNarrowly() throws {
+        let words = "\u{1F468}\u{200D}\u{1F469} \u{645}\u{6CC}\u{200C}\u{62E} caf\u{E9}\u{A0}!", text = try Self.text(words)
+        #expect(text.blocks.count == 1 && text.blocks[0].utf8.elementsEqual(words.utf8))
+        #expect(Printed.lines(words) == [Exact.shown(words)] && Exact.shown(words).contains(#"\u{200D}"#) && Exact.shown(words).contains(#"\u{200C}"#))
+        // Of a log too, where the app says nothing of it.
+        #expect(try Self.text("\u{1B}[31mred\u{200B}").blocks == [#"\u{1B}[31mred\u{200B}"#])
+        // iOS goes on below at these two.
+        let ends = try Self.text("a\u{2028}b\u{2029}\u{5D0}")
+        #expect(ends.blocks == ["a\nb\n\u{5D0}"] && ends.lines == 3)
+    }
+
     /// A file can begin with it to say that it is UTF-8. It is not something in the text.
     @Test func theMarkIsNoLetter() throws {
         let text = try Self.text(Data([0xEF, 0xBB, 0xBF]) + Data("a\u{FEFF}".utf8))

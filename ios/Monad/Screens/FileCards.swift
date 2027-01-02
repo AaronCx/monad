@@ -21,7 +21,7 @@ struct SentFile: View {
     }
 }
 
-/// A text file of a message that has not gone out. What a finger is asked for there is what this shows: the whole name, the size and how the file begins. Half
+/// A text file of a message that has not gone out. What a finger is asked for there is what this shows: the whole name, how long the file is and how it begins. Half
 /// of it has to fit between the bar and the field of a folded phone at every size of the letters, or nobody could ever sign. So it is not higher than that,
 /// and a tap shows all of the file.
 struct FileCard: View {
@@ -69,7 +69,7 @@ struct FileCard: View {
             ask: { sha256 async throws(PhotoMiss) in try await photos.text(sha256, isFirst: false) }
         ) { text, miss in
             let name = FileName.shown(name), size = sha256.flatMap(photos.file)?.size, why = miss.map { photos.words(for: $0, .file) }
-            let below = size.map(FileWords.size) ?? (isAsking ? FileWords.waitsForAnswer : " ")
+            let below = text.map { FileWords.length($0.size, lines: $0.lines) } ?? size.map(FileWords.size) ?? (isAsking ? FileWords.waitsForAnswer : " ")
             VStack(alignment: .leading, spacing: 0) {
                 Button { if !isAsking { large?.wrappedValue = shown } } label: {
                     VStack(alignment: .leading, spacing: Look.Gap.small) {
@@ -81,7 +81,7 @@ struct FileCard: View {
                     .insideACard(atLeast: place == .field ? 56 : nil, isOpenBelow: place == .start).contentShape(.rect)
                 }
                 .buttonStyle(ChoiceButton())
-                .accessibilityLabel(Text(verbatim: place == .outbox ? FileWords.yours(name, size) : FileWords.chosen(name, size)))
+                .accessibilityLabel(Text(verbatim: place == .outbox ? FileWords.yours(name, size, lines: text?.lines) : FileWords.chosen(name, size, lines: text?.lines)))
                 .accessibilityValue(Text(verbatim: value(text, why))).accessibilityHint(isAsking ? "" : miss == nil ? "Opens it" : "Opens it and tries again")
                 .accessibilityInputLabels([Text(verbatim: name)])
                 .accessibilityActions { if let chosen { Button("Remove") { photos.takeOut(chosen) } } }

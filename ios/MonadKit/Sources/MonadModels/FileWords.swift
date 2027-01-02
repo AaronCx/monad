@@ -13,11 +13,13 @@ public enum FileWords {
         return all % 10 == 0 ? "\(all / 10) \(unit)" : "\(all / 10).\(all % 10) \(unit)"
     }
 
-    /// Where one writes. `name`: as it is shown.
-    public static func chosen(_ name: String, _ size: Int?) -> String { "File \(named(name, size))" }
+    /// Where one writes. `name`: as it is shown. `lines`: nil where its text is not there.
+    public static func chosen(_ name: String, _ size: Int?, lines: Int? = nil) -> String { "File \(named(name, size, lines))" }
     /// In a conversation, as the words there are called.
-    public static func yours(_ name: String, _ size: Int?) -> String { "You: file \(named(name, size))" }
-    private static func named(_ name: String, _ size: Int?) -> String { [name, size.map(self.size)].compactMap(\.self).joined(separator: ", ") }
+    public static func yours(_ name: String, _ size: Int?, lines: Int? = nil) -> String { "You: file \(named(name, size, lines))" }
+    private static func named(_ name: String, _ size: Int?, _ lines: Int?) -> String {
+        [name, size.map { size in lines.map { length(size, lines: $0) } ?? self.size(size) }].compactMap(\.self).joined(separator: ", ")
+    }
 
     /// Below those of a message that can be seen, where it has more than any app of monad sends.
     public static func notShown(_ count: Int) -> String { "\(count) more \(count == 1 ? "file is" : "files are") not shown here." }
@@ -29,10 +31,9 @@ public enum FileWords {
     public static let nothingInIt = "Only blanks and empty lines."
     /// For those who hear the card. `lines`: as it shows them.
     public static func begins(_ lines: [String]) -> String { lines.isEmpty ? nothingInIt : "It begins with: \(lines.joined(separator: "\n"))" }
-    /// Above its text.
-    public static func length(_ bytes: Int, lines: Int) -> String {
-        "\(size(bytes)), \(lines == 1 ? "1 line" : "\(lines.formatted(.number.locale(Locale(identifier: "en_US")))) lines")"
-    }
+    /// On its card and above its text.
+    public static func length(_ bytes: Int, lines: Int) -> String { "\(size(bytes)), \(self.lines(lines))" }
+    static func lines(_ count: Int) -> String { count == 1 ? "1 line" : "\(count.formatted(.number.locale(Locale(identifier: "en_US")))) lines" }
     /// Of the text of a PDF. White letters on white are text too, and an agent follows them where nobody has seen them.
     static func ofPDF(isPart: Bool) -> String { "This is \(isPart ? "a part of the" : "all the") text in the PDF, also what its pages do not show." }
 
@@ -81,6 +82,8 @@ public enum FileWords {
                 ? "1 letter in \(name) could not be read. \u{201C}\u{FFFD}\u{201D} stands in its place."
                 : "\(broken) letters in \(name) could not be read. \u{201C}\u{FFFD}\u{201D} stands in their place.",
             empty == 0 ? nil : "\(ofPages) little text in \(empty == 1 ? "it" : "them") or none. The agent does not get what is only a picture.",
+            // Other bytes would be another file with the same name, so nothing is taken out of it.
+            note.hasUnseen == true ? "\(name) has letters that cannot be seen. Open it to see where. It is sent as it is." : nil,
         ].compactMap(\.self)
     }
 

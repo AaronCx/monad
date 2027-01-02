@@ -42,9 +42,15 @@ import Testing
 
     /// The hash of a file is the one that everybody has for it, so nothing in it is another than it was.
     @Test func aFileInUTF8GoesAsItIs() throws {
-        for bytes in [Array("a".utf8), Array("\r\n\u{1B}[31m\u{2713}\u{1F600}e\u{301}\u{FEFF}\u{FFFD} \n".utf8), Self.mark + Array("a".utf8), Array(" \n".utf8)] {
+        // Within a text the mark is a letter that nobody can see. It is only said, and at the beginning it is none.
+        let all: [([UInt8], hasUnseen: Bool?)] = [
+            (Array("a".utf8), nil), (Array("\r\n\u{1B}[31m\u{2713}\u{1F600}e\u{301}\u{FEFF}\u{FFFD} \n".utf8), true), (Self.mark + Array("a".utf8), nil), (Array(" \n".utf8), nil),
+        ]
+        for (bytes, hasUnseen) in all {
             let file = try read(bytes)
-            #expect([UInt8](file.file.bytes) == bytes && file.name == "build.log" && file.note == FileNote())
+            var note = FileNote()
+            note.hasUnseen = hasUnseen
+            #expect([UInt8](file.file.bytes) == bytes && file.name == "build.log" && file.note == note)
         }
     }
 

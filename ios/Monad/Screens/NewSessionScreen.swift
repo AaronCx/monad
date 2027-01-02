@@ -29,6 +29,8 @@ struct NewSessionScreen: View {
     @State private var large: ShownPhoto?
     /// Some that were chosen are not there yet, after a second.
     @State private var isLoadingLong = false
+    /// How many the message has in its field.
+    @State private var rows: Int?
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
 
@@ -132,6 +134,9 @@ struct NewSessionScreen: View {
         .onChange(of: phase == .active) { if phase == .active { Task { await new.load() } } }
     }
 
+    /// So many rows of the message its field shows. Of the largest letters no phone has room for more.
+    private var most: Int { type.isAccessibilitySize ? 3 : 8 }
+
     /// The first message. The button for photos stands beside the lines that the field always has, so the card is as high as it is without.
     private var what: some View {
         let isLarge = type.isAccessibilitySize
@@ -139,8 +144,8 @@ struct NewSessionScreen: View {
         return VStack(alignment: .leading, spacing: Look.Gap.medium) {
             if !new.tray.isEmpty { ChosenPhotos(photos: new, isInOneRow: false) }
             layout {
-                TextField("What should it do?", text: $new.text, prompt: Text("What should it do?").foregroundStyle(Look.quiet), axis: .vertical).lineLimit(3...8)
-                    .foregroundStyle(Look.ink).focused($isWriting)
+                TextField("What should it do?", text: $new.text, prompt: Text("What should it do?").foregroundStyle(Look.quiet), axis: .vertical).lineLimit(3...most)
+                    .foregroundStyle(Look.ink).focused($isWriting).countsRows(of: new.text, $rows)
                 AddPhotosButton(photos: new, picking: $picking).padding(isLarge ? 0 : -6)
             }
         }
@@ -254,7 +259,7 @@ struct NewSessionScreen: View {
                 notices
                 // The keyboard leaves room for little more than the text.
                 if !isWriting, let line = new.asksLine { asks(line) }
-                WrittenRow(photos: new).disabled(new.isBusy)
+                WrittenRow(photos: new, rows: rows, most: most).disabled(new.isBusy)
                 // Right above what it is about.
                 if let notice = new.changeNotice { ProblemLine(text: notice) }
                 // Nothing stands between who gets the message and where the session runs.

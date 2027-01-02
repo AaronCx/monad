@@ -7,7 +7,11 @@ public struct ReadFile: Equatable, Sendable {
     public var file: TextFile
     public var note: FileNote
 
-    public init(name: String, file: TextFile, note: FileNote) { (self.name, self.file, self.note) = (name, file, note) }
+    /// Whatever the note says of letters that nobody can see, they are looked for anew: this can be a part of the file that it was made for.
+    public init(name: String, file: TextFile, note: FileNote) {
+        (self.name, self.file, self.note) = (name, file, note)
+        self.note.hasUnseen = Unseen(file.text, isFile: true) == nil ? nil : true
+    }
 }
 
 /// Why a file is not simply there.

@@ -41,6 +41,8 @@ struct ChatScreen: View {
     @State private var large: ShownPhoto?
     /// Some that were chosen are not there yet, after a second.
     @State private var isLoadingLong = false
+    /// How many the message has in its field.
+    @State private var rows: Int?
     /// Where "Send" was is "Stop" a moment later, and a second tap would stop what the first one began.
     @State private var isJustSent = false
     /// VoiceOver is on the line that says who decides.
@@ -470,17 +472,17 @@ struct ChatScreen: View {
     }
 
     private var composer: some View {
-        let hasPhotos = !talk.tray.isEmpty, isLarge = type.isAccessibilitySize
+        let hasPhotos = !talk.tray.isEmpty, isLarge = type.isAccessibilitySize, most = !hasPhotos ? 6 : isLarge ? 2 : 3
         return VStack(alignment: .leading, spacing: Look.Gap.small) {
             if hasPhotos, !isLarge { ChosenPhotos(photos: talk).scrollsSideways() }
             TextField("Message", text: $talk.draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
                 .accessibilityIdentifier("Message")
-                .lineLimit(1...(!hasPhotos ? 6 : isLarge ? 2 : 3)).foregroundStyle(Look.ink).focused($isWriting)
+                .lineLimit(1...most).foregroundStyle(Look.ink).focused($isWriting).countsRows(of: talk.draft, $rows)
             // Whoever reads that a photo could not be loaded still has to read what sending does. In one box: with very large letters two of them would
             // push what sends below the keyboard.
             let starts = talk.whyNotSend == nil ? talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) : nil
             let said = [talk.underTheField(isLoading: isLoadingLong)].compactMap(\.self) + talk.fileLines + [starts].compactMap(\.self)
-            let written = WrittenRow(photos: talk)
+            let written = WrittenRow(photos: talk, rows: rows, most: most)
             if !isLarge { written }
             if !said.isEmpty || isLarge && !written.isEmpty {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {

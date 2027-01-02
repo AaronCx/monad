@@ -1,7 +1,7 @@
 import MonadKit
 
-/// What a text file says, as a screen shows it. Nobody allows anything by it, so a script from the right is laid out as it is read. What shows nothing or
-/// steers a line is written out all the same.
+/// What a text file says, as a screen shows it. Nobody allows anything by it, so it is laid out as it is read, and what is ordinary in a script or in an
+/// emoji stays. What nobody can see is written out all the same, and so are the control letters of a log.
 public final class FileText: Sendable {
     /// One below the other, because iOS draws nothing of a text that is too high. A line that is too long for one goes on in the next.
     public let blocks: [String]
@@ -18,7 +18,7 @@ public final class FileText: Sendable {
     public static let linesOfABeginning = 3
 
     init(_ file: TextFile) {
-        let lines = Printed.lines(file.text) { Exact.shown($0, fromTheLeft: false) }
+        let lines = Self.lines(of: file.text)
         (self.lines, self.file) = (lines.count, file)
         beginning = lines.lazy.filter { !$0.allSatisfy(\.isWhitespace) }.prefix(Self.linesOfABeginning).map { line in
             let parts = Self.parts(of: line, atMost: Self.most.ofABeginning)
@@ -27,7 +27,7 @@ public final class FileText: Sendable {
         blocks = Self.blocks(of: lines)
     }
 
-    /// The lines of a text that somebody writes, with what nobody can see written out. Unicode has two more ends of a line, and iOS goes on below at them.
+    /// The lines of a text that somebody writes or chose, with what nobody can see written out. Unicode has two more ends of a line, and iOS goes on below at them.
     /// So they are some here too, or one of these texts could be too high.
     static func lines(of words: String) -> [String] {
         Printed.lines(words) { words in

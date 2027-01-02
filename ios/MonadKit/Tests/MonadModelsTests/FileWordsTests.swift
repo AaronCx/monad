@@ -16,12 +16,15 @@ import Testing
 
     @Test func whatIsSaidOfOneThatWasSent() {
         #expect(FileWords.yours("build.log", 12_288) == "You: file build.log, 12 KB" && FileWords.yours("build.log", nil) == "You: file build.log")
+        #expect(FileWords.yours("build.log", 12_288, lines: 41) == "You: file build.log, 12 KB, 41 lines" && FileWords.yours("build.log", nil, lines: 41) == "You: file build.log")
         #expect(FileWords.waits("build.log") == "Text file build.log" && FileWords.andMore(1) == "and 1 more file" && FileWords.andMore(3) == "and 3 more files")
         #expect(FileWords.notShown(1) == "1 more file is not shown here." && FileWords.notShown(3) == "3 more files are not shown here.")
     }
 
     @Test func whatIsSaidOnACardAndAboveAText() {
         #expect(FileWords.chosen("build.log", 12_288) == "File build.log, 12 KB" && FileWords.chosen("build.log", nil) == "File build.log")
+        #expect(FileWords.chosen("build.log", 12_288, lines: 41) == "File build.log, 12 KB, 41 lines" && FileWords.chosen("build.log", 1, lines: 1) == "File build.log, 1 byte, 1 line")
+        #expect(FileWords.chosen("build.log", 12_288, lines: 1204) == "File build.log, 12 KB, 1,204 lines")
         #expect(FileWords.keep(.first, 76_800) == "Keep the first 75 KB" && FileWords.keep(.last, 1024) == "Keep the last 1 KB")
         #expect(FileWords.length(12_288, lines: 1204) == "12 KB, 1,204 lines" && FileWords.length(1, lines: 1) == "1 byte, 1 line")
     }
@@ -143,6 +146,9 @@ import Testing
         #expect(lines { ($0.pages, $0.emptyPages) = (12, 3) } == ["3 of 12 pages in \(name) have little text in them or none. \(agent)"])
         #expect(lines { ($0.pages, $0.emptyPages) = (12, 1) } == ["1 of 12 pages in \(name) has little text in it or none. \(agent)"])
         #expect(lines { ($0.pages, $0.emptyPages) = (1, 1) } == ["The page in \(name) has little text in it or none. \(agent)"])
+        // The last one: to open it is what the others ask for too.
+        let unseen = "\(name) has letters that cannot be seen. Open it to see where. It is sent as it is."
+        #expect(lines { $0.hasUnseen = true } == [unseen] && lines { ($0.isGuessed, $0.broken, $0.hasUnseen) = (true, 2, true) }.last == unseen)
         #expect(lines { ($0.isGuessed, $0.broken) = (true, 2) }.count == 2)
     }
 

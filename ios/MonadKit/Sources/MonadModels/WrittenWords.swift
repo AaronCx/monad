@@ -4,6 +4,8 @@ import MonadKit
 /// What the app says of the words that somebody writes, and how it shows all of them.
 public enum WrittenWords {
     public static let hasUnseen = "This text has letters that cannot be seen."
+    /// Of a text that is longer than its field. Both are rows, as the field breaks them.
+    public static func showsSome(_ rows: Int, _ shown: Int) -> String { "\(FileWords.lines(rows)), \(shown) \(shown == 1 ? "is" : "are") shown" }
     public static let remove = "Remove them"
     /// For whoever does not see it.
     public static let removed = "They are gone."

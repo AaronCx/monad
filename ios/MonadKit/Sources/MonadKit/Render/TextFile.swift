@@ -80,6 +80,8 @@ public struct FileNote: Codable, Hashable, Sendable {
     public var broken = 0
     /// Of a PDF, of those that were read. 0 where it is none.
     public var pages = 0, emptyPages = 0
+    /// It has letters that nobody can see. Nil where it has none, and in a note that an older app kept.
+    public var hasUnseen: Bool?
 
     public init() {}
 

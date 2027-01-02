@@ -187,6 +187,65 @@ import Testing
         await stage.end()
     }
 
+    // MARK: Files
+
+    nonisolated private static let notes = "\u{201C}notes.txt\u{201D} has letters that cannot be seen. Open it to see where. It is sent as it is."
+
+    /// Other bytes would be another file with the same name. So it is only said, and nothing waits for it.
+    @Test func aFileWithThem() async throws {
+        let stage = try await PhotoStage(set: { await $0.set(takesFiles: true) }), talk = stage.talk
+        // The colours of a log are no such letters.
+        let (words, log) = ("Ask \(Self.pal).\n", "\u{1B}[31merror\u{1B}[0m\n")
+        await stage.choose(files: .text("notes.txt", words), .text("build.log", log))
+        let (first, second) = (try #require(TextFile(Data(words.utf8))), try #require(TextFile(Data(log.utf8))))
+        #expect(talk.fileLines == [Self.notes] && talk.lines(above: first.sha256, "notes.txt") == [Self.notes] && talk.lines(above: second.sha256, "build.log").isEmpty)
+        #expect(talk.unseenWords == nil && !talk.isUnseenUnsaid && talk.canSendThis)
+        await talk.send()
+        try await stage.got("notes.txt build.log")
+        let row = try #require(talk.items.last { $0.row.isPrompt })
+        #expect(row.row.attachments.map(\.sha256) == [first.sha256, second.sha256] && talk.unseenNote(on: row) == nil)
+        let bytes = await stage.host.bodies.map(\.body)
+        #expect(bytes.contains(Data(words.utf8)) && bytes.contains(Data(log.utf8)))
+        await stage.end()
+    }
+
+    /// The whole file had some, and the part that goes can have none.
+    @Test(arguments: [(FileName.End.first, true), (.last, false)]) func aPartIsLookedAtAnew(end: FileName.End, isSaid: Bool) async throws {
+        let field = FileField(), words = "\(Self.pal)\n" + (1000..<1600).map { "\($0)\n" }.joined()
+        await field.tray.add(files: [.text("notes.txt", words)])
+        #expect(field.fileLines == [Self.notes])
+        field.keep(end, of: try #require(field.tray.items.first).id, FileText(try #require(TextFile(Data(words.utf8)))))
+        #expect(field.names == [end == .first ? "First part of notes.txt" : "Last part of notes.txt"])
+        #expect(field.tray.items.first?.file?.known?.note?.hasUnseen == (isSaid ? true : nil) && field.fileLines.count == (isSaid ? 1 : 0))
+    }
+
+    /// It is kept with the drafts.
+    @Test func aNoteOfAnOlderAppIsRead() throws {
+        let old = #"{"isGuessed":true,"broken":0,"pages":12,"emptyPages":3}"#, note = try JSONDecoder().decode(FileNote.self, from: Data(old.utf8))
+        #expect(note.hasUnseen == nil && note.isGuessed && note.pages == 12 && FileWords.lines(note, "a.pdf").count == 2)
+        let now = ReadFile(name: "a", file: try #require(TextFile(Data(Self.pal.utf8))), note: note).note
+        #expect(now.hasUnseen == true && now.pages == 12)
+        #expect(try JSONDecoder().decode(FileNote.self, from: JSONEncoder().encode(now)) == now)
+    }
+
+    @Test func aMessageSaysItOfItsFilesToo() async throws {
+        let stage = try await PhotoStage(set: { await $0.set(takesFiles: true) }), talk = stage.talk
+        for (words, isSaid) in [(Self.pal, true), ("paypal", false)] {
+            await stage.line.before("POST prompt") { throw URLError(.cannotConnectToHost) }
+            await stage.choose(files: .text("notes.txt", words))
+            await stage.send("look")
+            try await eventually("it did not go out") { talk.outbox.first?.why != nil }
+            let one = try talk.firstBelow()
+            #expect(talk.unseen(of: one) == nil && talk.unseenNote(for: one) == (isSaid ? WrittenWords.messageHasUnseen : nil))
+            // The agent ends before it has it, so it can go out once more.
+            await stage.host.endNext(.failed("The agent ended."))
+            await talk.sendAgain(one.id)
+            try await eventually("it can be sent once more") { talk.items.last { $0.row.isPrompt }.map { $0.row.promptId == one.id && talk.lost($0.id) == .again } == true }
+            #expect(talk.unseenNote(on: try #require(talk.items.last { $0.row.isPrompt })) == (isSaid ? WrittenWords.messageHasUnseen : nil))
+        }
+        await stage.end()
+    }
+
     // MARK: All of it on a screen
 
     @Test func allOfItStandsInBlocks() {
@@ -206,6 +265,8 @@ import Testing
             (WrittenWords.hasUnseen, "This text has letters that cannot be seen."), (WrittenWords.remove, "Remove them"), (WrittenWords.removed, "They are gone."),
             (WrittenWords.showsAll, "Shows all of it"), (WrittenWords.title, "Your message"), (WrittenWords.messageHasUnseen, "Has letters that cannot be seen."),
         ]
+        // And how long it is.
+        #expect(WrittenWords.showsSome(41, 8) == "41 lines, 8 are shown" && WrittenWords.showsSome(2, 1) == "2 lines, 1 is shown" && WrittenWords.showsSome(1204, 3) == "1,204 lines, 3 are shown")
         for (words, expected) in all { #expect(words == expected && !words.contains("\u{2013}") && !words.contains("\u{2014}")) }
     }
 }
