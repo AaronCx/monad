@@ -397,7 +397,7 @@ request of its own, and the app shows it above **Start**. [The iPhone guide](../
   company that it is set up with, usually Anthropic, and asks again until the computer says it, six times in all. A program that somebody put in the place of Claude Code gets no such sentence: there the app says that the computer does not say it.
 - **What was not on screen starts nothing.** All of the sentence has to have been there. Where it has no room, the button is **Next** and opens the page with it, and whoever scrolls through the lines above the button needs no page.
 - **The answer right before the finger counts.** What stands on the sheet can be minutes old. When that answer names somebody else than the person read, nothing is signed, and the new sentence is read first. From "usually Anthropic" to Anthropic
-  is no such change: it stands there for a second, and the finger follows.
+  is no such change: it stands there for a second, and the finger follows. On the page of its own it is read first.
 - **The app says which letters cannot be seen, and changes nothing by itself.** The first tap opens the text with each of them written out, and the one after that sends it. The rule is a narrow one of its own, because an alarm at each joined emoji
   would teach people to tap it away. Commands and names keep the strict one, by which somebody allows something.
 - **A long text says how many rows it has**, counted as the field breaks them and beside the main thread. A file goes as it is, and the app says of it that it has such letters.

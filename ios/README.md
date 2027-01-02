@@ -278,10 +278,11 @@ that the session reads." Where something on the computer may lead Claude Code to
 says so. The computer looks at Claude Code only now and then. When its last look is old, or on an older `monadd`,
 the app says "Claude Code sends this message and all that the session reads to the company that it is set up with,
 usually Anthropic.", and asks again for up to ten seconds. Right before the finger it asks once more. When the
-answer names Anthropic, it stands there for a second and the finger follows. When it is any other one than you
-read, nothing is signed, and you read the new one first. For a model of a server on the computer itself it is what
-the computer says of that server. Where it says something longer besides, that stands under the chosen model. When
-somebody else stands there than you read, a sentence above it says so, and the button is **Next**.
+answer names Anthropic, it stands there for a second and the finger follows, but on the page (see below) you read it
+first. When it is any other one than you read, nothing is signed, and you read the new one first. For a model of a
+server on the computer itself it is what the computer says of that server. Where it says something longer besides,
+that stands under the chosen model. When somebody else stands there than you read, a sentence above it says so, and
+the button is **Next**.
 
 When the provider is paid by use or runs elsewhere, and on a `monadd` without `details-v1`, the button of the sheet
 is **Next** and starts nothing: it opens a page with the computer's words. **Start** is there, once all of them

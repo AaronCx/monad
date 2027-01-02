@@ -23,7 +23,7 @@ enum StartPage: String, CaseIterable {
     case allLarge = "78-start-all-models-large"
     /// The sheet as the app opens it, with nothing done there yet.
     case fromTheList = "78-start-from-the-list"
-    /// Its sentence stands under the chosen one, and the start went out.
+    /// The sentence of the chosen one stands above the button, and the start went out.
     case underWay = "78-start-under-way"
 
     var shot: Gallery.Shot {
