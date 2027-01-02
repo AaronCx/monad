@@ -120,6 +120,13 @@ describe("a session in the home folder, where Claude Code asks about no read by 
     expect(await calling(calls, { cwd: place.home, answer: "yes" })).toMatchObject({ given: 3, asked: calls.length });
   });
 
+  vendorTest("in fix mode asks before it writes there, and not elsewhere", async () => {
+    const files = [join(state, "new.json"), ".monad/new.json", join(place.home, "a-folder", "new.json")];
+    const calls = [...files, join(place.home, "new.txt")].map((file_path) => ({ name: "Write", input: { file_path, content: "new" } }));
+    const { asked } = await calling(calls, { cwd: place.home, mode: "fix" });
+    expect([asked, existsSync(join(state, "new.json")), existsSync(join(place.home, "new.txt"))]).toEqual([files.length, false, true]);
+  });
+
   vendorTest("in which nothing asks reads there, as the person chose", async () => {
     const calls = ways();
     const { given, asked, by } = await calling(calls, { cwd: place.home, permissions: "skip" });

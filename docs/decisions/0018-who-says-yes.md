@@ -289,8 +289,11 @@ What else is left:
   so is its memory's `MEMORY.md` where that file is such a link. No tool for files makes a link, only a command, and what one can is above. One that a repository brings counts like
   an import from outside.
 - A database that `monadd --db` has in another place, a folder that `MONAD_HOME` named once, a hard link and a copy are files like any other.
-- This is about reading. MEASURED: where Claude decides and the session's folder is the home folder, it wrote a new file into `~/.monad` with no question, as
-  into any folder below its own.
+- **Writing there.** In a session that asks, each change of a file is a question. In fix mode in the home folder monad's policy said yes to one in `~/.monad` (MEASURED: it wrote new files there with
+  no question), and since 2027-01-02 that is a question too. Where Claude decides, the session's folder never holds monad's, since no such folder can be registered
+  (`placeRefusal`). A new file in `~/.monad` is then its judge's, like each outside the session's folder. MEASURED: with one that agrees it was written with no question, with one that objects it was not.
+- **Fix mode in the home folder** still changes everything else below it with no question, also what programs of the person's run or read by themselves. MEASURED with `.zshrc` and
+  Claude Code's own `settings.json`. What a line there starts later can read monad's folder, and nobody is asked.
 - On Windows none of it was measured with Claude Code.
 
 ## Which sessions

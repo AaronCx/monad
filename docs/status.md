@@ -96,7 +96,7 @@ the phones and the log of every chat. Decision record 0018, "monad's own folder 
 - **And what Claude Code loads by itself, MEASURED:** a line `@~/.monad/token` in a `CLAUDE.md` or a rule put that file into the next request with no question, from the person's own instructions in a trusted review and with a local model too. Now
   nothing from that folder is loaded so, by whatever case or path the line names it. One through a link of another name still is.
 - **Now it is a question,** by every name for the folder, and in a review it is refused. The session's own copy, its worktree and the folder of its chat stay free. A session that was opened in the folder around those
-  copies has none, and Codex and opencode do not start there any more.
+  copies has none, and Codex and opencode do not start there any more. Where the person denies Claude Code its shell, each of its searches asks. In fix mode a change in that folder asks as well.
 - **Not closed:** a command. Its question does not say which files it opens, where Claude decides only the judge looks at it, and in a trusted fix session git and the project's scripts run without one. In a session in which
   nothing asks these files are as open as all others, as the README says now.
 - Not tried: Windows with the pinned Claude Code, and Anthropic's real judge.

@@ -1371,7 +1371,10 @@ export interface FixPolicyContext {
   containment?: ContainmentHost;
   /** Whether the session is monad's own loop and not a vendor's agent. */
   native?: boolean;
-  /** monad's own folder (monadStateDir), in which no read is allowed but of the session's own part. Without it no place is taken for one there. */
+  /**
+   * monad's own folder (monadStateDir), in which no read and no change is allowed but of the session's own part. Without it no place is
+   * taken for one there.
+   */
   stateDir?: string;
   /**
    * The session's trust level (decision record 0009). Unless it is
@@ -1973,8 +1976,10 @@ function fixVerdictFor(
       // tool must open it as written (vendorOpensAsWritten): it trims, expands
       // "~", normalizes to NFC and resolves a relative path against its own
       // cwd first, so for any other spelling where monad placed it is not
-      // surely where the write lands. Those go to a human, unless another
-      // location is rejected.
+      // surely where the write lands. Those go to a human, and so does a
+      // place in monad's own folder (isMonadsOwn), which the worktree can
+      // hold, as where it is the home folder, unless another location is
+      // rejected.
       let forward = false;
       for (const location of locations) {
         const below = componentsInside(context.worktree, location.path, {
@@ -2000,7 +2005,8 @@ function fixVerdictFor(
               `${kind} was blocked by policy:fix`,
           };
         }
-        if (!vendorOpensAsWritten(location.path, context.containment)) {
+        const own = context.stateDir === undefined ? undefined : { stateDir: context.stateDir, cwd: context.worktree };
+        if (!vendorOpensAsWritten(location.path, context.containment) || (own !== undefined && isMonadsOwn(location.path, own, context.containment))) {
           forward = true;
         }
       }

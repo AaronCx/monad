@@ -4,8 +4,9 @@ import { worktreesRoot } from "./worktree.ts";
 
 /**
  * monad's own folder (monadStateDir) has monadd's token, the keys of paid models, the pairing of the phones and the log of every chat.
- * No AI reads there unasked, in no mode but the one in which nothing asks. What is free is the session's own part: the copy of a project
- * or the worktree of a pull request, `worktrees/<repository>/<session>`, and the folder of a chat, `worktrees/chat/<session>`.
+ * No AI reads there unasked, in no mode but the one in which nothing asks, and fix mode changes nothing there by itself. What is free
+ * is the session's own part: the copy of a project or the worktree of a pull request, `worktrees/<repository>/<session>`, and the
+ * folder of a chat, `worktrees/chat/<session>`.
  */
 
 /** Whose reading is judged: monad's own folder, and the folder of the session. */

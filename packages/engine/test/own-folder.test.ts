@@ -75,6 +75,16 @@ describe("the policies of a review and of fix mode", () => {
     expect(reads(home, join(stateDir, "scratch", "s", "bg.log"), true)).toEqual(["allow", "allow"]);
   });
 
+  test("and in fix mode a change there is a question, also of a file that is not there yet", () => {
+    for (const kind of ["edit", "delete", "move"] as const) {
+      const changes = (worktree: string, ...paths: string[]) => verdicts(worktree, kind, { locations: paths.map((path) => ({ path })) })[1];
+      for (const path of [join(stateDir, "token"), join(stateDir, "new.json"), join(home, "link", "new.json"), join(other, "a.txt")]) {
+        expect([kind, path, changes(home, path), changes(home, join(home, "project", "a.txt"), path)]).toEqual([kind, path, "forward", "forward"]);
+      }
+      expect([changes(home, join(home, "project", "a.txt")), changes(copy, join(copy, "src", "new.txt")), changes(worktrees, join(copy, "a.txt"))]).toEqual(["allow", "allow", "forward"]);
+    }
+  });
+
   test("so with a search, and in fix mode one that begins above it is a question", () => {
     const searches = (input: object, worktree = home) => verdicts(worktree, "search", { name: "Grep", rawInput: { pattern: "a", ...input } });
     expect([searches({ path: ".monad" }), searches({ path: join(home, "link") })]).toEqual([["reject", "forward"], ["reject", "forward"]]);
