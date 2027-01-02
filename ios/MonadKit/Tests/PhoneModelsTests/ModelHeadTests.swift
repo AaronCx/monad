@@ -137,12 +137,13 @@ import Testing
         #expect(ModelHead.read(longer, fileSize: 1_000_000) == .refused(.length))
     }
 
-    @Test func theDistanceOfTheWeightsIsAPowerOfTwoWithALimit() {
-        for alignment: UInt32 in [0, 3, 33, 131_072, .max] {
-            #expect(small.with("general.alignment", .u32(alignment)).fault == .alignment)
+    // Below 32 the engine ends the whole app: it wants the weights in memory at a multiple of that.
+    @Test func theDistanceOfTheWeightsIsAPowerOfTwoBetweenTwoLimits() {
+        for alignment: UInt32 in [0, 1, 2, 4, 8, 16, 33, 48, 131_072, .max] {
+            #expect(small.with("general.alignment", .u32(alignment)).fault == .alignment, "\(alignment)")
         }
         #expect(small.with("general.alignment", .u64(32)).fault == .alignment)
-        for alignment: UInt32 in [1, 64, 65_536] {
+        for alignment: UInt32 in [32, 64, 65_536] {
             var other = small.with("general.alignment", .u32(alignment))
             other.alignment = Int(alignment)
             #expect(other.head != nil)
@@ -235,11 +236,11 @@ import Testing
     ])
     func aRowOf256NumbersHasItsBytes(kind: UInt32, size: Int) {
         var other = small
-        other.alignment = 1
-        other = other.with("general.alignment", .u32(1))
         other.tensors = [.init(name: "a", shape: [256], kind: kind, size: size), .init(name: "b", shape: [256], kind: kind, size: size)]
         #expect(other.head != nil)
-        let file = other.file
+        // A file may end with the last byte of its last tensor, and not one byte before it.
+        let file = other.file.dropLast((32 - size % 32) % 32)
+        #expect(ModelHead.read(file, fileSize: UInt64(file.count)) == other.reading)
         #expect(ModelHead.read(file.dropLast(), fileSize: UInt64(file.count - 1)) == .refused(.tensorPlace))
     }
 

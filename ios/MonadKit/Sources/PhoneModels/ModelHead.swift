@@ -127,7 +127,9 @@ private enum HeadLimit {
     static let tensorName: UInt64 = 63
     /// Of the family and the type.
     static let word: UInt64 = 64
-    static let alignment: UInt64 = 65_536
+    /// The engine hands the weights over where they lie in the mapped file, and it ends the whole app when that is not a multiple of
+    /// 32: `ggml_backend_cpu_buffer_from_ptr` in ggml/src/ggml-backend.cpp. So this has a lower limit too.
+    static let alignment: ClosedRange<UInt64> = 32...65_536
     /// `LLAMA_MAX_LAYERS` in src/llama-hparams.h.
     static let layers: UInt64 = 512
     /// The longest word list of a real model that we met has 262,144 words.
@@ -347,7 +349,7 @@ private struct HeadReader {
         guard let place = places["general.alignment"] else { return 32 }
         guard place.kind == .u32, !place.isList else { throw .refused(.alignment) }
         let alignment = UInt64(value(UInt32.self, at: place.start))
-        guard (1...HeadLimit.alignment).contains(alignment), alignment.nonzeroBitCount == 1 else { throw .refused(.alignment) }
+        guard HeadLimit.alignment.contains(alignment), alignment.nonzeroBitCount == 1 else { throw .refused(.alignment) }
         return alignment
     }
 
