@@ -314,7 +314,7 @@ describe.skipIf(process.platform === "win32")("a third server while the old one 
     const no = await c.install(["n"]);
     expect({ code: no.code, places: await places(), files: c.server.files() }).toEqual({ code: 1, places: [b.address, a.address], files: [] });
     expect(no.text).toContain(`\nmonadd calls the relay at ${b.address} now, and goes on calling it beside this one until you end that,`);
-    expect(no.text).toContain(`\nIt calls the one from before that too, at ${a.address}, and will not any more. Pad and Book have not heard of a later one yet. ${STRANDED}\n`);
+    expect(no.text).toContain(`\nIt calls the one from before that too, at ${a.address}, and will not any more. Pad and Book have not heard of the relay at ${b.address} yet. ${STRANDED}\n`);
     expect(no.text).toContain(`also when nobody uses it. Nothing calls it any more then, so take it off: monad relay uninstall ${A}\n`);
     const yes = await c.install();
     expect({ code: yes.code, places: await places(), note: note() }).toEqual({ code: 0, places: [c.address, b.address], note: { ...noted(c), before: noted(b) } });
@@ -471,7 +471,7 @@ Pocket has not heard of the relay at ${second.address} yet. ${STRANDED}
   test("a third one says before the yes who has heard only of the oldest", async () => {
     const { first, second, third, places, expose } = await exposed("Pocket");
     await expose(second);
-    const late = `\nIt calls the one from before that too, at ${first.address}, and will not any more. Pocket has not heard of a later one yet. ${STRANDED}\n`;
+    const late = `\nIt calls the one from before that too, at ${first.address}, and will not any more. Pocket has not heard of the relay at ${second.address} yet. ${STRANDED}\n`;
     const no = await expose(third, ["n"]);
     expect({ code: no.code, says: no.text.includes(late), places: await places() }).toEqual({ code: 1, says: true, places: [second.address, first.address] });
     expect((await expose(third)).code).toBe(0);

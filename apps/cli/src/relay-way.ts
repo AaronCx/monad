@@ -189,8 +189,9 @@ export interface RelayMove {
 export function relayMove({ relay, relayBefore }: WaysResponse, devices: readonly DeviceSummary[], address: string, isSame: (other: string) => boolean = () => false): RelayMove {
   const others = callsOf({ relay, relayBefore }).filter((other) => other !== address && !isSame(other));
   const isOlder = relay !== undefined && devices.some(({ relays }) => relays === undefined);
-  // Of two the present one stays, unless only the other one answers and a phone may know no later one: it would be lost then, and comes through that one now.
-  const byNeed = others.length > 1 && relay && isSilent(relay) && stands(relayBefore) && unaware(devices, relay.address).length > 0 ? others.toReversed() : others;
+  // Of two the present one stays, unless only the other one answers and a phone heard last of that: it would be lost then, and comes through that one now.
+  // One of which monadd has noted nothing is no reason: nobody knows whether the old one helps it, and every other phone would lose its way for that.
+  const byNeed = others.length > 1 && isSilent(relay) && stands(relayBefore) && devices.some((device) => unaware([device], relayBefore?.address ?? "").length === 0) ? others.toReversed() : others;
   // Without a phone nobody knows the one from before, and monadd does not keep it then. One can be paired until monadd hears of this, and then it does.
   const [keeps, drops] = devices.length === 0 ? [] : byNeed;
   return { keeps, drops, isOlder, beside: { ...(devices.length === 0 ? {} : { before: keeps ?? null }), calls: callsOf({ relay, relayBefore }) } };
@@ -226,14 +227,12 @@ export function moveText({ relay, relayBefore }: WaysResponse, { keeps, drops }:
   if (keeps === undefined) {
     return [];
   }
-  const late = unaware(devices, keeps);
   const isDead = isSilent([relay, relayBefore].find((one) => one?.address === keeps));
   const drop = (at: string): string => {
-    if (at === relay?.address) {
-      const lost = whoLoses({ relay }, devices, keeps);
-      return `It calls the one at ${at} too, which does not answer, and will not any more. ${lost.length === 0 ? "Every phone has heard last of the one that stays." : lost.join(" ")}`;
-    }
-    return `It calls the one from before that too, at ${at}, and will not any more. ${late.length === 0 ? "Every phone has heard of a later one." : `${names(late)} ${have(late)} not heard of a later one yet. ${STRANDED}`}`;
+    const lost = whoLoses({ relay }, devices, keeps).join(" ");
+    return at === relay?.address
+      ? `It calls the one at ${at} too, which does not answer, and will not any more. ${lost || "Every phone has heard last of the one that stays."}`
+      : `It calls the one from before that too, at ${at}, and will not any more. ${lost || "Every phone has heard of a later one."}`;
   };
   return [
     isDead

@@ -212,7 +212,7 @@ The line to the relay at ${a.address} stands.
     const [before = "", end = ""] = text.split("  1. Open an account at a provider");
     expect(before).toContain(`\nmonadd calls the relay at ${b.address} now, and goes on calling it beside this one until you end that,`);
     expect(before).toContain(`
-It calls the one from before that too, at ${oldest}, and will not any more. Pad has not heard of a later one yet. ${STRANDED}
+It calls the one from before that too, at ${oldest}, and will not any more. Pad has not heard of the relay at ${b.address} yet. ${STRANDED}
 Your server at ${ONE} is not ended by that: it goes on, and costs what it costs. Once your phones know the new one, delete it at the provider, unless another computer of yours uses it. Then this computer forgets it with: monad relay uninstall ${ONE} --gone
 What monad put on ${A} is not taken off by that: a relay there goes on running and stays open to everybody, also when nobody uses it. Nothing calls it any more then, so take it off: monad relay uninstall ${A}
 `);

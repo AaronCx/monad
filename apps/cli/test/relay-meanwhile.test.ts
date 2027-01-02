@@ -38,8 +38,13 @@ describe("which of two relays stays beside a third", () => {
     expect(stays(ways("unreachable", "unreachable"), phone(A))).toEqual([B, A]);
   });
 
-  test("the old one where that alone answers and a phone has heard of no later one: it is lost without it", () => {
+  test("the old one where that alone answers and a phone heard last of it: it is lost without it", () => {
     expect(stays(ways("unreachable", "connected"), phone(B), phone(A))).toEqual([A, B]);
+  });
+
+  test("but not for a phone of which nothing is noted: every other one would lose its way, and nobody knows whether that helps", () => {
+    expect(stays(ways("unreachable", "connected"), phone(B), phone(B), phone())).toEqual([B, A]);
+    expect(stays(ways("unreachable", "connected"), phone(B), phone(), phone(A))).toEqual([A, B]);
   });
 });
 
