@@ -498,6 +498,26 @@ describe("the line", () => {
     }
   });
 
+  test.skipIf(!twoAddresses)("a line that was closed while its name was looked up asks nobody any more", async () => {
+    const job = await keepsOne();
+    const { key, port } = job;
+    const first = open({ host: NOWHERE, port, isHere: () => true, addressesOf: async () => ["::1"] }, key);
+    await first.line.tryNow();
+    const there = await serve(() => {}, port, "::1");
+    const found = Promise.withResolvers<string[]>();
+    const asked = Promise.withResolvers<void>();
+    const addressesOf = (): Promise<string[]> => {
+      asked.resolve();
+      return found.promise;
+    };
+    const { line } = open({ host: "::1", port, other: () => first.line, addressesOf }, key);
+    await asked.promise;
+    line.close();
+    found.resolve(["::1"]);
+    await Bun.sleep(300);
+    expect(there.came).toHaveLength(0);
+  });
+
   test("the times that hold where nobody names others", async () => {
     const [timers, signs] = [spyOn(globalThis, "setTimeout"), spyOn(globalThis, "setInterval")];
     cleanups.push(() => {

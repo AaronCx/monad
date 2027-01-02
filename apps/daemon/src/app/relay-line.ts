@@ -276,9 +276,12 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
 
   /**
    * Whether who asks for this computer at the relay there, as a phone does, hears that it is not there. Any other answer, or none, can come from the
-   * relay at which the other line stands.
+   * relay at which the other line stands. For a line that was closed meanwhile nobody is asked.
    */
   function isMissedAt(host: string): Promise<boolean> {
+    if (closed) {
+      return Promise.resolve(false);
+    }
     return new Promise((resolve) => {
       const socket = talkTo(host);
       const timer = setTimeout(() => socket.destroy(), sayMs);
@@ -338,7 +341,7 @@ export function openRelayLine(options: RelayLineOptions): RelayLine {
       }
     }
     const stand = other()?.stand;
-    return stand === undefined || (stand.address !== HERE && !closed && (await isMissedAt(HERE)));
+    return stand === undefined || (stand.address !== HERE && (await isMissedAt(HERE)));
   }
 
   /**
