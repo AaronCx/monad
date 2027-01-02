@@ -176,8 +176,8 @@ that loop that has `models`, and the sentence and the mark are what a person sig
 
 ### Who gets a message
 
-Since 2027-01-01 the entries of Claude Code and Codex have a `receiver` while they are `ready`, and that of Claude Code in one case of `unknown` too
-(below): `ask`, a finished sentence that an app shows as it is right above what sends the message, and `name`, the company's name alone where it is
+Since 2027-01-01 the entries of Claude Code and Codex have a `receiver` while they are `ready`, that of Claude Code in one case of `unknown` too, and those of
+models on the computer itself (both below): `ask`, a finished sentence that an app shows as it is right above what sends the message, and `name`, the company's name alone where it is
 certain. `apps/daemon/src/harnesses.ts` makes it, with the names and the words that the list of the next AIs uses too (record 0026).
 
 | Session with | The sentence |
@@ -186,7 +186,8 @@ certain. `apps/daemon/src/harnesses.ts` makes it, with the names and the words t
 | Claude Code, where something may lead it elsewhere | `Claude Code on Build box may talk to another address than Anthropic's. Whoever answers there gets this message and all that the session reads.`, without `name` |
 | Codex | `OpenAI gets this message and all that the session reads.` monad starts its own copy of Codex with OpenAI as the provider, and not where settings of somebody else's are in force (record 0019) |
 | opencode | No `receiver`. The chosen model decides it, and its `description` says it: `Anthropic gets this whole chat. ...` (record 0021) |
-| monad's own loop, Claude Code on a local model | No `receiver`. `provider` says it (records 0017 and 0025) |
+| monad's own loop, and Claude Code on a local model, with an Ollama, LM Studio or llama.cpp that monad found on this computer | `Ollama on Build box gets this message and all that the session reads.`, without `name`, beside the `provider` |
+| monad's own loop, and Claude Code on a local model, with any other server or a company | No `receiver`. `provider` says it (records 0017 and 0025) |
 
 - **Elsewhere** is a setting of the person's or of an administrator's with another address, those of a Mac's device management among them, a program that
   says at each start what an administrator sets, or a file of those that monad cannot read (`otherAddress`, record 0018), read for each list. And it is a
@@ -201,6 +202,12 @@ certain. `apps/daemon/src/harnesses.ts` makes it, with the names and the words t
 - **A look without an answer** makes the entry `unknown`. Then no name is said, whatever the look before it heard. But where that one heard of a sign-in
   elsewhere, or a setting leads there, the sentence with "may" is said all the same: a phone that read it and then nothing would take it that it is over. So
   nobody reads one claim and then the other unless Claude Code or a setting said so in between. The list of the next AIs goes by the same answer (record 0026).
+- **A model on the computer** has both. The `provider` is what a person agrees to, with its mark, and it goes by the name that monad has for a server:
+  `The server ollama, on Build box, gets this whole chat: ...`. The `receiver` is one line for right above what sends the message, and goes by the program's own
+  name. It is there while the entry is `ready`, so only once that program has answered as what it is, on the port where it listens by itself. Not for a name of
+  somebody's own, behind which anything can be, and not for vLLM: nobody has looked yet whether one can pass on what it gets. Of an Ollama's models those
+  that run at another company are in no list as `ready`. An LM Studio can have a model on another computer of its person (LM Link), and monad does not see that (record
+  0017): the sentence then names who gets it first. It never says that a company gets nothing, which monad cannot know of another program.
 - **No file of a project changes it,** in a registered folder, a copy or a picked folder (record 0007, "What a project brings").
 - **Not seen:** an address that the registry of Windows gives, and a proxy that opens the connection. In WSL also what an administrator of Windows sets, in
   `C:\Program Files\ClaudeCode` or the registry, which Claude Code reads from there too where `wslInheritsWindowsSettings` is set (READ in the pinned program). A setting that changes between the list and the start

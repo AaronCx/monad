@@ -258,9 +258,16 @@ import Testing
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
         let another = "Claude is ready, and may talk to another address than Anthropic's"
         var names: Set<String?> = []
+        var local: Set<String> = []
         for example in examples {
             for one in try #require(Self.read(example.answer).backends) {
                 let isProgram = ["claude-acp", "codex-acp"].contains(one.id) && one.state == .ready
+                // A model on the computer itself can have the sentence beside its provider. It names the program there, and no company.
+                if let receiver = one.receiver, let provider = one.provider {
+                    #expect(provider.here && one.state == .ready && receiver.name == nil && receiver.ask != provider.ask, "\(example.name), \(one.id)")
+                    local.insert(receiver.ask)
+                    continue
+                }
                 #expect((one.receiver != nil) == isProgram, "\(example.name), \(one.id)")
                 guard let receiver = one.receiver else { continue }
                 names.insert(receiver.name)
@@ -271,6 +278,7 @@ import Testing
             }
         }
         #expect(names == ["Anthropic", "OpenAI", nil])
+        #expect(local == Set(["Ollama", "LM Studio", "llama.cpp"].map { "\($0) on Build box gets this message and all that the session reads." }))
     }
 
     /// Without its sentence, or in a form that this version does not know, the computer has not said who gets it. The rest of the entry stays.

@@ -327,11 +327,11 @@ export const ModelProviderSchema = z.strictObject({
 export type ModelProvider = z.infer<typeof ModelProviderSchema>;
 
 /**
- * Who gets what a person sends to a session with a vendor's program (decision record 0016). `ask` is a finished text of monad's
- * own, to be shown as it is, right above what sends it. No address, path or setting is in it.
+ * Who gets what a person sends to a session with a vendor's program, or to a model on the computer itself (decision record 0016). `ask` is a
+ * finished text of monad's own, to be shown as it is, right above what sends it. No address, path or setting is in it.
  */
 export const BackendReceiverSchema = z.strictObject({
-  /** The company's name alone, where it is certain. Absent where another server may answer: only `ask` says that. */
+  /** The company's name alone, where it is certain. Absent where another server may answer, and where no company is named: only `ask` says that. */
   name: z.string().optional(),
   ask: z.string(),
 });
@@ -361,13 +361,15 @@ export const MachineBackendSchema = z.strictObject({
   /** harness-v1: of the harness, where monadd starts the version it was checked against. */
   version: z.string().optional(),
   /**
-   * Who gets a message to a session with Claude Code or Codex. Absent is not known: while it is not `ready`, with a program that somebody
+   * Who gets a message to a session with it, for the line above what sends one. Of Claude Code and Codex absent is not known: while it is not `ready`, with a program that somebody
    * put in Claude Code's place, once the last look at Claude Code is more than five minutes old, and from an older monadd. An "unknown"
    * Claude Code can have one without a name, where the look before heard of a sign-in elsewhere or a setting leads there. An answer that
    * lacks it for its age begins a new look, and the first answer after that look has ended has it, if the look heard who is signed in. That
-   * is not simply the next answer: the look took 0.4 to 0.9 seconds on a Mac mini, and takes longer on a busy computer. Of the others
-   * something else says it: the `provider` of monad's own loop and of Claude Code on a local model, and with opencode the `description` of
-   * the chosen model.
+   * is not simply the next answer: the look took 0.4 to 0.9 seconds on a Mac mini, and takes longer on a busy computer.
+   *
+   * Of a model of an Ollama, LM Studio or llama.cpp that monadd found on this computer it names that program, without a `name`, while the entry is `ready`,
+   * and stands beside its `provider`. That is what a person agrees to, and this is what is shown. Every other entry of monad's own loop, and of Claude Code on a
+   * local model, has the `provider` alone, and with opencode the `description` of the chosen model says it.
    */
   receiver: BackendReceiverSchema.optional(),
   /** Of a backend of monad's own loop. Absent where the provider has no address, and from an older monadd. */

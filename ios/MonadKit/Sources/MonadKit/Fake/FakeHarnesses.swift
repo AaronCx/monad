@@ -108,7 +108,7 @@ struct FakeHarnesses: Sendable {
     var listed: [JSONValue] {
         let known = backends.map { one -> JSONValue in
             guard var fields = one.object else { return one }
-            if !capabilities.contains("providers-v1") { for name in ["provider", "modes", "readsUnasked"] { fields[name] = nil } }
+            if !capabilities.contains("providers-v1") { for name in ["provider", "receiver", "modes", "readsUnasked"] { fields[name] = nil } }
             if let models = fields["id"]?.string.flatMap({ catalog[$0] }) { fields["models"] = models.isEmpty ? nil : .array(models.map(Self.fields)) }
             return .object(fields)
         }

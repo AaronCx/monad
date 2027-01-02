@@ -101,6 +101,8 @@ that the session reads." Of monad's own loop and of opencode something else said
   is none. The list of the next AIs at a limit goes by the same, and offers Claude only where that is so.
 - To find out what can lead it elsewhere, the pinned Claude Code was run against servers on loopback. The settings of a project moved nothing. What did was the node that it runs in: a Bun under that name reads a
   project's `.env`, and a version manager's shim starts what the project names. Now no Bun is taken, and the node behind a shim is asked for outside of every project and then run itself (decision record 0007).
+- **A model on the computer itself** has such a sentence too, on `feat/local-gets-it`: "Ollama on Build box gets this message and all that the session reads." So has one of LM Studio and of llama.cpp,
+  in monad's own loop and in Claude Code, where monad found the program by itself and it has answered. What a person agrees to stays the longer text of its `provider`.
 - Tried with stand-ins for a version manager, a device management and a sign-in through a gateway. Not tried: real ones of these, and Windows but by CI.
 
 ## The computer stays awake while it is needed from a phone

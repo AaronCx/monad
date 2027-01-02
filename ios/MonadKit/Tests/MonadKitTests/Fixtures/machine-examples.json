@@ -495,6 +495,7 @@
             "name": "qwen3:8b",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
+            "receiver": { "ask": "Ollama on Build box gets this message and all that the session reads." },
             "provider": {
               "id": "ollama",
               "name": "ollama",
@@ -512,6 +513,7 @@
             "name": "llama3.2:1b",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
+            "receiver": { "ask": "Ollama on Build box gets this message and all that the session reads." },
             "provider": {
               "id": "ollama",
               "name": "ollama",
@@ -529,6 +531,7 @@
             "name": "gemma3:4b",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
+            "receiver": { "ask": "Ollama on Build box gets this message and all that the session reads." },
             "provider": {
               "id": "ollama",
               "name": "ollama",
@@ -601,6 +604,7 @@
             "name": "qwen3-0.6b",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
+            "receiver": { "ask": "LM Studio on Build box gets this message and all that the session reads." },
             "provider": {
               "id": "lm-studio",
               "name": "lm-studio",
@@ -618,6 +622,7 @@
             "name": "smollm2-135m-instruct",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
+            "receiver": { "ask": "LM Studio on Build box gets this message and all that the session reads." },
             "provider": {
               "id": "lm-studio",
               "name": "lm-studio",
@@ -635,6 +640,7 @@
             "name": "Qwen3-0.6B-Q4_K_M.gguf",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
+            "receiver": { "ask": "llama.cpp on Build box gets this message and all that the session reads." },
             "provider": {
               "id": "llama-cpp",
               "name": "llama-cpp",

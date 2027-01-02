@@ -84,11 +84,12 @@ describe.skipIf(process.platform === "win32")("Claude Code on a local model", ()
       models: { "anthropic/claude-x": { contextWindow: 200_000 }, "keyed/big:8b": { contextWindow: 131_072 }, "ollama/big:8b": { contextWindow: 131_072, maxOutputTokens: 5000 } },
     });
     expect(await names()).toEqual(["ollama/big:8b", "ollama/enough:8b", "lm-studio/asleep", "llama-cpp/Qwen3.gguf", "vllm/granite"]);
-    const [first] = await local();
+    const [first, ...others] = await local();
     expect(first).toEqual({
       id: "claude-local:ollama/big:8b",
       name: "big:8b",
       harness: { id: "claude-local", name: "Local model" },
+      receiver: { ask: "Ollama on Mac mini gets this message and all that the session reads." },
       provider: { id: "ollama", name: "ollama", here: true, paid: false, ask: expect.any(String), mark: expect.any(String) },
       models: [{ id: "big:8b", name: "big:8b", description: "Runs in Claude Code, in the place of Claude.", efforts: [] }],
       modes: ["interactive"],
@@ -97,6 +98,8 @@ describe.skipIf(process.platform === "win32")("Claude Code on a local model", ()
       state: "ready",
       version: CLAUDE_CODE_VERSION,
     });
+    const gets = (who: string) => `${who} on Mac mini gets this message and all that the session reads.`;
+    expect(others.map(({ receiver }) => receiver?.ask)).toEqual([gets("Ollama"), gets("LM Studio"), gets("llama.cpp"), undefined]);
     // Behind Claude and the models of monad's own loop: an app takes the first of a list.
     const all = (await harnesses.look(BOX)).filter(({ state }) => state === "ready").map(({ id }) => id.split(":")[0]);
     expect(all.lastIndexOf("native")).toBeLessThan(all.indexOf("claude-local"));

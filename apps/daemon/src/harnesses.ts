@@ -94,6 +94,15 @@ function receiverOfClaude({ state, version, elsewhere }: HarnessLook, machine: s
   return elsewhere ? { ask: `Claude Code on ${machine} ${MAY_GO_ELSEWHERE}. Whoever answers there ${GETS}` } : companyGets(COMPANIES["claude-acp"]);
 }
 
+/**
+ * Who gets a message to a model of a server that monad found on this computer by itself, once that has answered as what it is. Its
+ * `provider` says more, and goes by the name that monad has for it. Who listens at an address of somebody's own choice monad does not know,
+ * nor whether a vLLM passes on what it gets.
+ */
+function receiverOfFound({ builtIn, here }: ProviderPlace, look: ServerLook | undefined, machine: string): BackendReceiver | undefined {
+  return builtIn && here && look && "models" in look && look.is !== "vllm" ? { ask: `${SERVER_NAMES[look.is]} on ${machine} ${GETS}` } : undefined;
+}
+
 /** An entry that a phone can get too. Its `detail` is for the computer alone. */
 export type ListedHarness = MachineBackend & Pick<HarnessEntry, "detail">;
 
@@ -130,13 +139,14 @@ const LOCAL = "claude-local:";
 export const inOwnLoop = (backend: string): string => (backend.startsWith(LOCAL) ? `native:${backend.slice(LOCAL.length)}` : backend);
 
 /** The entry of Claude Code on a local model, from that of the same model in monad's own loop (decision record 0025). */
-function localEntry({ id, name, models, state, seesPictures }: ListedHarness, place: ProviderPlace, computer: Computer, version: string | undefined): ListedHarness {
+function localEntry({ id, name, models, state, receiver, seesPictures }: ListedHarness, place: ProviderPlace, computer: Computer, version: string | undefined): ListedHarness {
   const own = HARNESSES["claude-local"];
   const backend = `${LOCAL}${id.slice("native:".length)}`;
   return {
     id: backend,
     name,
     harness: { id: own.id, name: own.name },
+    receiver,
     provider: providerOf(place, computer, true),
     models: models?.map((model) => ({ id: model.id, name: model.name, description: "Runs in Claude Code, in the place of Claude.", efforts: [] })),
     modes: modesToStart(backend),
@@ -189,7 +199,8 @@ export function harnessList(
     const models = [{ id: model, name, ...(marks.length > 0 ? { description: marks.join(" ") } : {}) }];
     // The loop gives one that only talks no tools, so it reads and changes nothing.
     const holds = { modes: modesToStart(id, !onlyTalks), readsUnasked: HARNESSES.native.readsUnasked && !onlyTalks, seesPictures };
-    const entry: ListedHarness = { id, name, harness: loop, ...provider(providerName(id)), models, ...holds, ...look };
+    const receiver = place && look.state === "ready" ? receiverOfFound(place, asked.get(place.id), computer.machine) : undefined;
+    const entry: ListedHarness = { id, name, harness: loop, receiver, ...provider(providerName(id)), models, ...holds, ...look };
     list.push(entry);
     if (isLocalHere && place && forClaude && forClaude.size >= LEAST_FOR_CLAUDE) {
       local.push(localEntry(entry, place, computer, claude.version));
