@@ -225,7 +225,7 @@ another letter case on a Mac, with a pattern, and with the home folder, monad's 
 
 | Who | Before | Now |
 |---|---|---|
-| Claude Code that asks, also while it plans | every file, where the session's folder is the home folder or monad's own or the one around the copies: it asks about no read below its folder. Nothing from a project | asks |
+| Claude Code that asks, also while it plans | every file, where the session's folder is the home folder or monad's own or the one around the copies: it asks about no read below its folder. From a project nothing but a search, where the person denies `Bash` and allows searches, or adds the home folder, in their own settings | asks |
 | Claude Code in fix mode | the same, and the fix policy would have said yes | asks |
 | Claude Code that decides by itself | every file, from every project | asks. A command is the judge's: see below |
 | Claude Code in a review | every file where the review is of the home folder (`monad run --mode review`), and both searches | refused, and the searches leave it out |
@@ -240,7 +240,10 @@ How it is held:
 1. RULE `monadsFolder` (packages/backends/src/claude.ts): a rule for `Read` in the settings that each Claude Code is started with, above the
    person's own. It asks, and stands above an allow rule and above the mode in which Claude decides. In a review it refuses. MEASURED: a rule
    that asks does not hold for a search that begins above the folder. Claude Code has tools for that, `Grep` and `Glob`, only where it has no shell, as
-   where the person denies `Bash`. There each search asks, where the session's folder holds monad's or where Claude decides.
+   where the person denies `Bash`. There each search asks, in every session. By itself Claude Code asks about one outside the session's folder, but
+   MEASURED: not where the person's settings allow `Grep` and `Glob` or have the home folder in `additionalDirectories`, and from a copy it then
+   searched monad's folder itself too. The cost: who denies `Bash` is asked about each search of their own project as well, but in fix mode,
+   where monad's policy says yes to those.
 2. RULE `isMonadsOwn` (packages/engine/src/own-folder.ts): the one place that says what is monad's and what the session's. The policies of a review and of
    fix mode ask it about each read, and so do the file tools of monad's own loop and the start of Codex and opencode.
 

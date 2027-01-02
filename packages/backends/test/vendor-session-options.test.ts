@@ -49,9 +49,10 @@ const SETTINGS = { remoteControlAtStartup: false, disableAutoMode: "disable", di
 /** A folder's path in a rule: with a slash before the letter of a Windows drive. */
 const asTheVendorWrites = (folder: string) => folder.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
 
-/** monad's own folder in these tests, and the rule for it that every session has (own-folder.test.ts). */
+/** monad's own folder in these tests, and the rules for it that every session has (own-folder.test.ts). A search can begin above it. */
 const STATE = resolve("/made-up/monad");
 const UNREAD = `Read(/${asTheVendorWrites(STATE)}/**)`;
+const UNREAD_ASKS = [UNREAD, "Grep", "Glob"];
 
 /** The tools that ask monad, but for Bash, which a review leaves to the vendor. */
 const ASKS = [
@@ -90,7 +91,7 @@ const DENIES = ["Skill(loop)", "Skill(proactive)"];
 
 /** What an interactive and a fix session get on top: nothing acts before monad was asked. */
 const ASKING = {
-  permissions: { ask: ["Bash", ...ASKS, UNREAD] },
+  permissions: { ask: ["Bash", ...ASKS, ...UNREAD_ASKS] },
   sandbox: { autoAllowBashIfSandboxed: false },
 };
 /** No plugin, which could bring a program that nothing asks about, and no file that a message names. */
@@ -186,7 +187,7 @@ const COPY_META = untrusted(INSTRUCTED_META);
  * person is asked.
  */
 function withWorkflows({ claudeCode: { options } }: ReturnType<typeof untrusted>) {
-  const settings = { ...options.settings, permissions: { ask: ["Bash", ...ASKS, "Read(//**/.claude/worktrees/**)", UNREAD] } };
+  const settings = { ...options.settings, permissions: { ask: ["Bash", ...ASKS, "Read(//**/.claude/worktrees/**)", ...UNREAD_ASKS] } };
   return { claudeCode: { ...TOLD_ON, options: { ...options, settings, disallowedTools: ["Agent", "EnterWorktree"] } } };
 }
 /** And of a review none of the user's own instructions, which a stranger's pull request could have it write down. */
@@ -341,7 +342,7 @@ describe("what counts of the user's and the project's configuration (decision re
         const [meta, strangers] = mode === "review" ? [REVIEW_META, UNTRUSTED_REVIEW_META] : [own, untrusted(own as typeof INSTRUCTED_META)];
         const hasWorkflows = mode === "interactive" && pr === undefined && copiedFrom !== undefined;
         expect(vendorHasUltracode(session)).toBe(mode === "interactive" && pr === undefined && (trust === "trusted" || copiedFrom !== undefined));
-        expect(vendorSessionMeta(session, undefined, { unread: { deny: [UNREAD], ask: [UNREAD] } })).toEqual(trust === "trusted" ? meta : hasWorkflows ? withWorkflows(COPY_META) : strangers);
+        expect(vendorSessionMeta(session, undefined, { unread: { deny: [UNREAD], ask: UNREAD_ASKS } })).toEqual(trust === "trusted" ? meta : hasWorkflows ? withWorkflows(COPY_META) : strangers);
       });
     }
   }

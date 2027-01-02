@@ -490,13 +490,14 @@ export function inRule(folder: string): string {
  *
  * Measured on 2.1.355: a rule of this kind knows no exception, and takes "[^w]" for a w, so the letters that a name may begin with are there. It has
  * a star, so it needs the real path, and then it holds by whatever name a call has for the file. Only as "deny" it holds for a search that begins
- * above the folder, which shows lines of it otherwise. So where a search can do that, each one asks. The vendor has the two tools for it only where
- * there is no shell, as where the person denies `Bash`.
+ * above the folder, which shows lines of it otherwise, and one for all but `worktrees` not even for a search of the folder itself. By itself the
+ * vendor asks about a search outside the session's folder, but not where the person's settings allow searches or add a folder around this one. So
+ * each search asks, in every session. The vendor has the two tools for it only where there is no shell, as where the person denies `Bash`.
  */
-export function monadsFolder(stateDir: string, cwd: string, decides = false): RefusingRules {
+export function monadsFolder(stateDir: string, cwd: string): RefusingRules {
   const hasCopy = ownCopyOf({ stateDir, cwd }) !== undefined;
   const rule = `Read(/${inRule(resolvePhysicalPath(stateDir) ?? stateDir)}/${hasCopy ? "[a-vx-z.]*" : "**"})`;
-  return { deny: [rule], ask: [rule, ...(decides || isPathInside(cwd, stateDir) ? SEARCHES : [])] };
+  return { deny: [rule], ask: [rule, ...SEARCHES] };
 }
 
 /**
@@ -1492,7 +1493,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const { commandEnvFile } = options;
     const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
     const endsAtLimit = options.endsAtLimit?.(); // Once for this process: a list that changes is no reason to open the session again.
-    const unread = monadsFolder(options.stateDir ?? monadStateDir(), record.cwd, decidesItself(traits));
+    const unread = monadsFolder(options.stateDir ?? monadStateDir(), record.cwd);
     const metaOf = (traits: VendorSessionTraits) => {
       const { claudeCode, ...meta } = vendorSessionMeta(traits, rules, { address, commandEnvFile, endsAtLimit, unread });
       return { ...meta, claudeCode: changed ? { ...claudeCode, options: changed.options(claudeCode.options) } : claudeCode };

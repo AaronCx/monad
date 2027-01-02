@@ -80,13 +80,13 @@ const UNTRUSTED_META = {
 };
 
 /**
- * The same with the rule that makes it a question to read in this monadd's own folder (decision record 0018): in all of it, or in
- * all but `worktrees`, for a session whose own folder is in there.
+ * The same with the rules that make it a question to read in this monadd's own folder (decision record 0018): in all of it, or in
+ * all but `worktrees`, for a session whose own folder is in there. And each search, which can begin above it.
  */
 function asksIn<T extends { claudeCode: { options: { settings: object } } }>({ claudeCode }: T, names: "**" | "[a-vx-z.]*"): unknown {
   // A folder's path in a rule has a slash before the letter of a Windows drive.
   const folder = realpathSync.native(home).replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
-  const settings = { ...claudeCode.options.settings, permissions: { ask: [...VENDOR_ASKS, `Read(/${folder}/${names})`] } };
+  const settings = { ...claudeCode.options.settings, permissions: { ask: [...VENDOR_ASKS, `Read(/${folder}/${names})`, "Grep", "Glob"] } };
   return { claudeCode: { ...claudeCode, options: { ...claudeCode.options, settings } } };
 }
 

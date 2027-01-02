@@ -144,11 +144,21 @@ describe("where the person denies commands, and Claude Code has tools of its own
     expect([offered.has("Bash"), offered.has("Grep"), given, asked]).toEqual([false, true, 0, searches().length]);
   });
 
-  vendorTest("a search of the whole home folder asks from a project too, and one of the project asks only where Claude decides", async () => {
-    settings({ deny: ["Bash"] });
-    const calls = [grep({ path: place.home }), grep({})];
-    expect(await calling(calls, {})).toMatchObject({ given: 0, asked: 1 });
-    expect(await calling(calls, { permissions: "auto" })).toMatchObject({ given: 0, asked: calls.length });
+  // By themselves these ask from a project where they begin outside of it. What the person set in Claude Code takes that question away.
+  vendorTest.each<[string, () => object]>([
+    ["say nothing of searches", () => ({})],
+    ["allow them", () => ({ allow: ["Grep", "Glob"] })],
+    ["add the home folder", () => ({ additionalDirectories: [place.home] })],
+  ])("a session in a project or in its copy asks about each too, where the person's own settings %s", async (_name, more) => {
+    settings({ deny: ["Bash"], ...more() });
+    const closed = [grep({ path: place.home }), grep({ path: place.home, glob: "**/.monad/*" }), glob(".monad/*", place.home), grep({ path: state }), glob("*", state)];
+    const own = [grep({}), glob("*")];
+    for (const session of [{}, { cwd: copy, trust: "untrusted" } as const]) {
+      expect(await calling([...closed, ...own], session)).toMatchObject({ given: 0, asked: closed.length + own.length });
+      // There monad's own policy says yes to a search of the session's folder.
+      expect(await calling([...closed, ...own], { ...session, mode: "fix" })).toMatchObject({ given: 0, asked: closed.length });
+    }
+    expect(await calling([...closed, ...own], { permissions: "auto" })).toMatchObject({ given: 0, asked: closed.length + own.length });
   });
 });
 
