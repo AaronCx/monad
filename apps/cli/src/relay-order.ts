@@ -348,7 +348,7 @@ ${scriptFacts(script)}${
     // Of a relay that install noted the note says which server has it, and its name can lead to this one only since a moment ago.
     const here = calls.filter((address) => {
       const one = savedOnes(note).find((each) => each.address === address);
-      return one === undefined ? byHost.includes(address) : one === saved;
+      return one === undefined ? byHost.includes(address) && !isOnThisMac(home, address) : one === saved;
     });
     // Where nobody named a port: those in the script of the order, or first the one at which the relay was found before.
     let { ports } = this.flags;

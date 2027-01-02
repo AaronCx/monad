@@ -1,0 +1,168 @@
+import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { installRelay, relayStatus, uninstallRelay } from "../src/relay-install.ts";
+import { writeNote } from "../src/relay-note.ts";
+import { ONE_ONLY } from "../src/relay-way.ts";
+import { cleanUp } from "./fixtures/relay-around.ts";
+import { inOrder } from "./fixtures/relay-here-around.ts";
+import { atHomeWithMac, endRelays, HOME, NAME, name, SERVER } from "./fixtures/relay-home-around.ts";
+
+/**
+ * This Mac as the relay beside more than one server, and with a monadd from before the second relay (decision record 0023, "When the relay moves" and
+ * "The Mac at home as the relay"). One address for both of them: relay-here-servers.test.ts.
+ */
+
+setDefaultTimeout(60_000);
+afterEach(endRelays);
+afterAll(cleanUp);
+
+/** A server that was there before all of it. Nobody asks it here. */
+const A = { address: "203.0.113.9:443", named: true } as const;
+const ENDS = "monad relay uninstall --here";
+const CLOSE = "Then close its port in your router too";
+
+describe.skipIf(process.platform === "win32")("this Mac and two servers", () => {
+  /** A server at the name of the person, where the Mac has the number of the home. */
+  async function toServer(s: ReturnType<typeof atHomeWithMac>, answers = ["y"]) {
+    name.leadsTo = SERVER;
+    const server = s.serverAt();
+    await server.starts();
+    return await server.order(answers);
+  }
+  const byNumber = (s: ReturnType<typeof atHomeWithMac>): string => `${HOME}:${s.port}`;
+  const B = (s: ReturnType<typeof atHomeWithMac>) => ({ address: s.byName, named: true, at: [SERVER] });
+
+  test("is the old one between the two, and the first server is the one that goes", async () => {
+    const s = atHomeWithMac({ calls: [A.address] });
+    writeNote(s.home, { saved: A });
+    expect((await s.here({ address: HOME })).code).toBe(0);
+    const here = { here: true, address: byNumber(s) };
+    expect({ note: s.note(), calls: s.state.calls }).toEqual({ note: { ...here, before: A }, calls: [here.address, A.address] });
+
+    const { code, text } = await toServer(s);
+    expect({ code, note: s.note(), calls: s.state.calls }).toEqual({ code: 0, note: { ...B(s), before: here }, calls: [s.byName, here.address] });
+    inOrder(text, `monadd calls the relay at ${here.address} now, and goes on calling it beside this one`, `Once your phones know the new one, end it: ${ENDS}. ${CLOSE}.`, "Your server at 203.0.113.9 is not ended by that", "Go on?", "Your server at 203.0.113.9 still runs");
+
+    const status = (await s.run(relayStatus, [])).text;
+    inOrder(status, `The line to the relay at ${s.byName} stands.`, `: ${ENDS}`, "On this Mac the relay runs as the job");
+    expect(status).not.toContain("monadd does not call it");
+    const end = await s.run(uninstallRelay, ["y"], { here: true });
+    expect({ code: end.code, note: s.note(), told: s.told(), calls: s.state.calls }).toEqual({ code: 0, note: B(s), told: undefined, calls: [s.byName] });
+  });
+
+  test("is the one that goes where it was the old one, and every command still knows it", async () => {
+    const s = atHomeWithMac();
+    await s.here({ address: HOME });
+    const here = { here: true, address: byNumber(s) } as const;
+    writeNote(s.home, { saved: A, before: here });
+    s.state.calls = [A.address, here.address];
+
+    const { code, text } = await toServer(s);
+    expect({ code, note: s.note(), calls: s.state.calls }).toEqual({ code: 0, note: { ...B(s), before: A }, calls: [s.byName, A.address] });
+    inOrder(text, "The relay on this Mac is not ended by that: it goes on, open to everybody. Nothing calls it any more then, so end it:", "Go on?", `The relay on this Mac still runs too, and nothing calls it any more. End it: ${ENDS}. ${CLOSE}.`);
+    inOrder((await s.run(relayStatus, [])).text, "On this Mac the relay runs as the job", `monadd does not call it, so your phones do not come through it. monad relay install --here changes that, and ${ENDS} takes the relay away.`);
+
+    // The way back, and then the way out.
+    const back = await s.here();
+    expect({ code: back.code, note: s.note(), calls: s.state.calls }).toEqual({ code: 0, note: { ...here, before: B(s) }, calls: [here.address, s.byName] });
+    expect((await s.run(uninstallRelay, ["y"], { here: true })).code).toBe(0);
+    expect({ note: s.note(), told: s.told(), calls: s.state.calls }).toEqual({ note: B(s), told: undefined, calls: [s.byName] });
+  });
+
+  test("is named too where no phone was told of it yet", async () => {
+    const s = atHomeWithMac({ calls: [A.address] });
+    writeNote(s.home, { saved: A });
+    expect((await s.run(installRelay, [undefined], { here: true, port: s.port, yes: true })).code).toBe(1);
+    expect(s.told()).toMatchObject({ next: byNumber(s) });
+    const { code, text } = await toServer(s);
+    expect({ code, note: s.note(), calls: s.state.calls }).toEqual({ code: 0, note: { ...B(s), before: A }, calls: [s.byName, A.address] });
+    inOrder(text, `it goes on, open to everybody. Nothing calls it, so end it: ${ENDS}. ${CLOSE}, if it is open there.`, "Go on?", `The relay on this Mac still runs too, and nothing calls it. End it: ${ENDS}`);
+    expect((await s.run(relayStatus, [])).text).toContain(`Your phones are not told of port ${s.port} yet.`);
+  });
+
+  test("is known as the old one without the note too", async () => {
+    const s = atHomeWithMac();
+    await s.here({ address: HOME });
+    rmSync(join(s.home, "relay.json"));
+    const { code, text } = await toServer(s);
+    expect({ code, calls: s.state.calls }).toEqual({ code: 0, calls: [s.byName, byNumber(s)] });
+    inOrder(text, `Once your phones know the new one, end it: ${ENDS}. ${CLOSE}.`, "Go on?");
+    expect(text).not.toContain("is on another server");
+    expect((await s.run(uninstallRelay, ["y"], { here: true })).code).toBe(0);
+    expect({ calls: s.state.calls, told: s.told() }).toEqual({ calls: [s.byName], told: undefined });
+  });
+
+  test("is no server that somebody ordered by the name of his home", async () => {
+    const s = atHomeWithMac();
+    // The name did not lead to the server yet, and nobody answers at home.
+    expect((await s.serverAt().order(["y"])).code).toBe(1);
+    const ordered = { host: NAME, ports: [s.port], at: [HOME] };
+    expect(s.note()).toEqual({ ordered });
+    expect((await s.here({ address: NAME })).code).toBe(0);
+    expect(s.note()).toEqual({ here: true, address: s.byName, at: [HOME], ordered });
+    expect((await s.run(relayStatus, [])).text).toContain(`The relay of the server that you ordered, ${NAME}, `);
+    // To forget it takes nothing from this Mac.
+    const gone = await s.run(uninstallRelay, ["y"], { server: NAME, gone: true });
+    expect({ code: gone.code, note: s.note(), calls: s.state.calls }).toEqual({ code: 0, note: { here: true, address: s.byName, at: [HOME] }, calls: [s.byName] });
+  });
+
+  test("is said to run here once the server that took its address is gone", async () => {
+    const s = atHomeWithMac();
+    await s.here({ address: NAME });
+    expect((await toServer(s)).code).toBe(0);
+    expect((await s.run(uninstallRelay, ["y"], { server: SERVER, gone: true })).code).toBe(0);
+    expect({ note: s.note(), calls: s.state.calls }).toEqual({ note: { here: true, address: s.byName, at: [HOME] }, calls: [] });
+    const { code, text } = await s.run(relayStatus, []);
+    expect(code).toBe(0);
+    inOrder(text, "monadd calls no relay.", "On this Mac the relay runs as the job", "monadd does not call it");
+    expect(text).not.toContain("From this computer");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a monadd that can call one relay only, with this Mac and a server", () => {
+  test("leaves everything as it was while a phone is paired, in both directions", async () => {
+    const s = atHomeWithMac({ isOlder: true });
+    expect((await s.here({ address: HOME })).code).toBe(0);
+    const before = () => JSON.stringify({ note: s.note(), told: s.told(), calls: s.state.calls });
+    const first = before();
+    name.leadsTo = SERVER;
+    const server = s.serverAt();
+    await server.starts();
+    const away = await server.order();
+    expect({ code: away.code, text: away.text.endsWith(`${ONE_ONLY}\nNothing was changed.\n`), now: before() }).toEqual({ code: 1, text: true, now: first });
+
+    const other = atHomeWithMac({ calls: [A.address], isOlder: true });
+    writeNote(other.home, { saved: A });
+    const here = await other.here({ address: HOME });
+    expect({ code: here.code, text: here.text.endsWith(`${ONE_ONLY}\nNothing was changed.\n`), note: other.note(), told: other.told(), job: other.mac.job(), calls: other.state.calls }).toEqual({
+      code: 1,
+      text: true,
+      note: A,
+      told: undefined,
+      job: undefined,
+      calls: [A.address],
+    });
+  });
+
+  test("goes from the one to the other where no phone is paired, and where both have one address", async () => {
+    for (const [phones, address] of [
+      [0, HOME],
+      [0, NAME],
+      [1, NAME],
+    ] as const) {
+      name.leadsTo = HOME;
+      const s = atHomeWithMac({ isOlder: true, phones });
+      expect((await s.here({ address })).code).toBe(0);
+      name.leadsTo = SERVER;
+      const server = s.serverAt();
+      await server.starts();
+      expect({ code: (await server.order()).code, calls: s.state.calls, note: s.note().address }).toEqual({ code: 0, calls: [s.byName], note: s.byName });
+      name.leadsTo = HOME;
+      const back = await s.here({ address });
+      expect({ code: back.code, calls: s.state.calls, here: s.note().here, relay: s.told().relay }).toEqual({ code: 0, calls: [`${address}:${s.port}`], here: true, relay: `${address}:${s.port}` });
+      expect((await s.run(uninstallRelay, ["y"], { here: true })).code).toBe(0);
+      expect({ calls: s.state.calls, told: s.told(), note: existsSync(join(s.home, "relay.json")) && s.note().address }).toEqual({ calls: [], told: undefined, note: s.byName });
+    }
+  });
+});

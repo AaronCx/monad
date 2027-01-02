@@ -205,9 +205,10 @@ export async function movingTo(
   const others = othersThan(note, saved);
   // For a relay that is the present one already nothing of this is new, but for one whose address it takes.
   const noted = note.saved && others.includes(note.saved) ? others : others.filter((one) => one.address === address);
-  // The note has the one on this Mac only once phones were told of it. Everybody can talk to it before that too.
-  const isUntold = !isHere && !savedOnes(note).some((one) => one.here) && (await mac?.hasJob()) === true;
-  const left = withFirst([...noted, ...(isUntold ? [{ here: true, address: "" } as const] : [])], move.keeps);
+  // The note has the one on this Mac only once phones were told of it, and no more once two others came after it. Everybody can talk to it all the while.
+  const isApart = !isHere && hereIn(note) === undefined && (await mac?.hasJob()) === true;
+  const told = relayHereNote(relayHerePath({ MONAD_HOME: home })).relay ?? "";
+  const left = withFirst([...noted, ...(isApart ? [{ here: true, address: told } as const] : [])], move.keeps);
   const then = [next, left[0], note.ordered];
   const standsAt = (place: string): boolean => stands([ways.relay, ways.relayBefore].find((relay) => relay?.address === place));
   return {
@@ -217,7 +218,7 @@ export async function movingTo(
     isRenamed: isRenamed || byName.includes(ways.relay?.address ?? ""),
     isHere,
     home,
-    byHand: calls.filter((each) => !isIt(each) && !savedOnes(note).some((one) => one.address === each)),
+    byHand: calls.filter((each) => !isIt(each) && !isOnThisMac(home, each) && !savedOnes(note).some((one) => one.address === each)),
     left: await Promise.all(
       left.map(async (one, index) => {
         const words = await called(one, then);

@@ -589,7 +589,7 @@ async function forgetServer(deps: RelayDeps, flags: RelayFlags): Promise<number>
   }
   // monadd can call the relay of an order already, where somebody ended the command before that was noted.
   const isTheOne = (address: string): boolean =>
-    "host" in one ? hostOf({ address }) === one.host && !savedOnes(note).some((each) => each.address === address) && !isOnThisMac(home, address) : address === addressOf(note, one);
+    !isOnThisMac(home, address) && ("host" in one ? hostOf({ address }) === one.host && !savedOnes(note).some((each) => each.address === address) : address === addressOf(note, one));
   const end = await endOf(deps, now.ways, isTheOne);
   say(`This computer forgets ${named(one)}, and nothing is done there. If the server still runs, the relay on it does too, open to everybody.`);
   end?.text.forEach(say);
@@ -780,7 +780,7 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
   }
   relayLines(now.ways, home).forEach(say);
   // How the old one stands is said above, and it is to go: what counts here is the present one.
-  const isHere = address !== undefined && isOnThisMac(home, address);
+  const isHere = address !== undefined && (isOnThisMac(home, address) || (now.ways.relay === undefined && saved?.here === true));
   const place = address === undefined || isHere ? undefined : relayPlace(address);
   if (place) {
     const asked = await askRelay(await addressesOf(place.host), place.port, { forMs: deps.askForMs ?? 0 });

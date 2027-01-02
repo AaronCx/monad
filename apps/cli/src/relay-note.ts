@@ -181,16 +181,17 @@ const hasMoved = async (one: Saved | Ordered): Promise<boolean> => !isHere(one) 
  * that is one for everybody does that say that it is another server.
  */
 export function savedThere(note: Note, there: Place, isPublic: (address: string) => boolean): { saved?: Saved; isSure?: boolean } {
-  const sure = savedOnes(note).find((one) => isOnePlace(placeOf(one), there));
+  const servers = serversIn(note);
+  const sure = servers.find((one) => isOnePlace(placeOf(one), there));
   const isOther = (host: string): boolean => isIP(host) !== 0 && isPublic(host);
-  const saved = sure ?? savedOnes(note).find((one) => !isSeen(one) && hostOf(one) === there.host && !isOther(hostIn(one.server ?? "")));
+  const saved = sure ?? servers.find((one) => !isSeen(one) && hostOf(one) === there.host && !isOther(hostIn(one.server ?? "")));
   return { saved, isSure: sure !== undefined && isPlaced(sure) };
 }
 
 /** A server that was ordered and whose relay never answered. One of those that are in the note with a relay, by another name, is none. */
 export function openOrder(note: Note): Ordered | undefined {
   const { ordered } = note;
-  return ordered && savedOnes(note).some((one) => isOnePlace(placeOf(one), placeOf(ordered))) ? undefined : ordered;
+  return ordered && serversIn(note).some((one) => isOnePlace(placeOf(one), placeOf(ordered))) ? undefined : ordered;
 }
 
 /** Whether the note has the server of this one by now as something else, for instance an order as the relay that came of it. */
@@ -203,11 +204,11 @@ export function isOtherNow(note: Note, one: Saved | Ordered): boolean {
 
 /**
  * Notes where the relay is now, which answered at `at`. `known` is what the note had of that server until now. Of the others the one that monadd
- * `keeps` beside it is the one from before then, or else the last one. An order of another server that is still open stays.
+ * `keeps` beside it is the one from before then, or else the last one. An order of another server that is still open stays, and this Mac is no server.
  */
 export function noteRelay(home: string, saved: Saved, { at, known, keeps }: { at: readonly string[]; known?: Saved; keeps?: string }): void {
   const { ordered, ...note } = readNote(home);
-  const isDone = ordered !== undefined && isOnePlace(placeOf(ordered), { host: hostOf(saved), at });
+  const isDone = ordered !== undefined && !isHere(saved) && isOnePlace(placeOf(ordered), { host: hostOf(saved), at });
   writeNote(home, { saved, before: withFirst(othersThan(note, known, saved), keeps)[0], ordered: isDone ? undefined : ordered });
 }
 
