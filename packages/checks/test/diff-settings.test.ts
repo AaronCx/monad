@@ -40,6 +40,8 @@ function gitWithInput(input: string, ...args: string[]): string {
     cwd: dir,
     encoding: "utf8",
     input,
+    // Jobs on GitHub's machines hung twice in a git that a test waits for, and nobody knows why. With a limit the test is red by its name.
+    timeout: 60_000,
     stdio: ["pipe", "pipe", "pipe"],
     env: {
       ...process.env,
