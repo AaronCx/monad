@@ -573,7 +573,7 @@ holdout trial may be read, and nothing of one is kept but its row.
 - What it means, and what to try next:
   - Going on with its own thought is better for this model on these tasks than giving up. Over all tasks 9 of 38
     cut trials were saved, and in experiment 1 it was 3 of 20. The 3 of 12 of experiment 1 and the shares in the table above are of cut
-    trials on solved tasks alone, so 9 of 38 cannot be set beside them. Of the 9 saved ones, 8 had one cut answer and 1 had two. No
+    trials on solved tasks alone. Counted that way it is 9 of 24 here. With so few trials the difference can be chance. Of the 9 saved ones, 8 had one cut answer and 1 had two. No
     trial with three or more was saved.
   - It does not say that monad got better on new tasks. The dev suite was used for the fourth time, and only the holdout can say that. The
     three baselines passed 92 of 216 trials (43%) and this build 61 of 120 (51%), but on other days, so that is no comparison.
