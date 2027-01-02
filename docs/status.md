@@ -541,6 +541,7 @@ Built 2027-01-01 on `feat/relay-here`, on top of the three before. `monad relay 
 - monadd calls it at 127.0.0.1 first. The same yes switches on the door for the home network.
 - It can be ended without monadd. Where launchd does not let go of it, the command says that it goes on.
 - A new address of the home takes the place of the old one at once. Between a server and this Mac both are called until a person ends the old one, as between two servers.
+- A name that is led from the home to a server, or back, is known to be the one's or the other's: by the numbers in `relay.json`, and by the router where the home may have another one. With the same port the address goes over with the line, and comes back where monadd gets none to the new one.
 - `monad relay status` says how it runs, since when and for whom, whether monad was renewed or moved since, whether the home has another address by now, and when a phone last came through.
 - `monad relay allow <name>` lets another computer use it. While that one is at home, it gets its line only where the router leads a call from inside back in.
 
