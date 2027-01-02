@@ -137,20 +137,24 @@ final class WrittenTests: XCTestCase {
         // Empty it shows three.
         XCTAssertGreaterThan(one, 10, "the field did not grow from three rows to eight: \(lowest), \(highest)")
 
-        // With an empty line above it, so that there is one between the two.
-        let words = "\nThe harbour office wants to know which berths are free in May, what each of them costs for a night, and whether somebody is there in the evening. Write to them in the morning, and put what they say into the list."
-        openTheSheet()
-        app.write(words, in: task)
-        XCTAssert(task.waitForValue(containing: "into the list."))
-        let rows = 3 + (task.standsStill().height - lowest) / one, count = Int(rows.rounded())
-        XCTAssertEqual(rows, CGFloat(count), accuracy: 0.2, "the height says nothing")
-        XCTAssert((5...7).contains(count), "\(count) rows show nothing here. Take a longer text, or a shorter one")
-        XCTAssertFalse(row.exists, "it speaks of a text that has room")
-        // The first line of the second one ends the last row of the first.
-        task.typeText(words)
-        let twice = 2 * count - 1, isRight = says("\(twice) lines, 8 are shown")
-        picture("the same text twice")
-        XCTAssert(isRight, "the field has \(twice) rows, and it says: \(row.exists ? row.label : "nothing")")
+        // With an empty line above it, so that there is one between the two. A row of Korean ends between two words only, and these are long ones.
+        for (words, last) in [
+            ("\nThe harbour office wants to know which berths are free in May, what each of them costs for a night, and whether somebody is there in the evening. Write to them in the morning, and put what they say into the list.", "into the list."),
+            ("\n비어있는자리와 하룻밤요금을 정리해주세요. 저녁근무자가있는지도 확인해주세요. 내일아침회의전까지 답장초안을 작성해주세요. 항구관리사무소에서 오월예약현황을 알려달라고 합니다.", "알려달라고 합니다."),
+        ] {
+            openTheSheet()
+            app.write(words, in: task)
+            XCTAssert(task.waitForValue(containing: last))
+            let rows = 3 + (task.standsStill().height - lowest) / one, count = Int(rows.rounded())
+            XCTAssertEqual(rows, CGFloat(count), accuracy: 0.2, "the height says nothing")
+            XCTAssert((5...7).contains(count), "\(count) rows show nothing here. Take a longer text, or a shorter one")
+            XCTAssertFalse(row.exists, "it speaks of a text that has room")
+            // The first line of the second one ends the last row of the first.
+            task.typeText(words)
+            let twice = 2 * count - 1, isRight = says("\(twice) lines, 8 are shown")
+            picture("the same text twice")
+            XCTAssert(isRight, "the field has \(twice) rows, and it says: \(row.exists ? row.label : "nothing")")
+        }
     }
 
     // MARK: In a chat

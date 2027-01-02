@@ -13,7 +13,10 @@ extension TakesPhotos {
 
 /// In how many rows a field breaks a text, with an empty one at its end. Its height would not tell: a row with an emoji or with Hebrew is higher.
 private func rows(of text: String, width: CGFloat, font: UIFont) -> Int {
-    let words = NSTextStorage(string: text, attributes: [.font: font]), manager = NSLayoutManager()
+    // The field ends a row of Korean between two words only.
+    let style = NSMutableParagraphStyle()
+    style.lineBreakStrategy = .hangulWordPriority
+    let words = NSTextStorage(string: text, attributes: [.font: font, .paragraphStyle: style]), manager = NSLayoutManager()
     let box = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
     box.lineFragmentPadding = 0
     // Nothing else holds the text.
