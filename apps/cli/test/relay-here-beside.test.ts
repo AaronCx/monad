@@ -118,6 +118,36 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
     inOrder((await s.run(relayStatus, [])).text, "Pocket has heard of the new relay.\n");
   });
 
+  test("is said to be found no more as the old one where its address is right no more, and nobody is told to make it the present one for that", async () => {
+    const AGAIN = "monad relay install --here";
+    const s = atHomeWithMac();
+    await s.here({ address: HOME });
+    expect((await toServer(s)).code).toBe(0);
+    expect(s.state.calls).toEqual([s.byName, byNumber(s)]);
+    s.said.outer = { kind: "public", address: "198.51.100.7" };
+    const byNumberNow = (await s.run(relayStatus, [])).text;
+    expect(byNumberNow).toContain(`Your home has another address than before: your router says 198.51.100.7, and phones know this relay as ${byNumber(s)}. So a phone that is out does not find this Mac by that. The present relay is another one, so that matters only to a phone that has not heard of that.\n`);
+    expect(byNumberNow).not.toMatch(/finds nobody|has them told the new one/);
+
+    // By a name, which leads to the server by now. The server is known by its number.
+    name.leadsTo = HOME;
+    const t = atHomeWithMac();
+    await t.here({ address: NAME });
+    const server = t.serverAt();
+    await server.starts();
+    expect((await server.order(["y"], { address: SERVER })).code).toBe(0);
+    name.leadsTo = SERVER;
+    const byName = (await t.run(relayStatus, [])).text;
+    expect(byName).toContain(`Your home has the address ${HOME}, as your router says, and the name ${NAME} leads to ${SERVER}. So a phone that is out does not find this Mac by that. The present relay is another one,`);
+    expect(byName).not.toMatch(/finds nobody|See what your router's page says/);
+
+    // As the present one it has to be found, and a phone that knows only the old one is at that.
+    t.said.outer = { kind: "none" };
+    await t.here({ address: HOME });
+    t.said.outer = { kind: "public", address: "198.51.100.7" };
+    expect((await t.run(relayStatus, [])).text).toContain(`and your phones are told ${byNumber(t)}. So a phone that is out does not find this Mac by that. This has them told the new one: ${AGAIN}\n`);
+  });
+
   test("is called by monadd also where only the note still knows it, and what ends it here ends that line", async () => {
     const s = atHomeWithMac();
     await s.here({ address: HOME });

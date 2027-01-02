@@ -576,7 +576,7 @@ export async function statusHere(deps: RelayDeps, ways: WaysResponse, own: strin
     answers,
     lines: [
       ...ofTheJob,
-      ...(await ofTheAddress(deps, outer, address, port, { isTried, others: names.some((name) => name !== own) })),
+      ...(await ofTheAddress(deps, outer, address, port, { isTried, others: names.some((name) => name !== own), isPresent, isAlone: callsOf(ways).length === 1 })),
       ...wall,
       came === undefined ? `No phone has come through it at ${address} yet, as far as monadd knows.` : `${came.name} came through it last, on ${localTime(came.at)}.`,
       // Of one that does not run, and of an old one, that is not the question.
@@ -603,8 +603,17 @@ function whatIsWrong({ monad, isGone, port }: RelayJob, isRunning: boolean, answ
 /** Where the home has no address of its own, which can also be so since yesterday. */
 const whyShared = (outer: Outer, port: number): string[] | undefined => (outer.kind === "shared" ? whyNoWayIn(outer, { port, again: AGAIN }) : undefined);
 
-/** Whether what phones are told is still right, as far as one can see it from here. `isTried`: a phone came through there. */
-async function ofTheAddress(deps: RelayDeps, outer: Outer, address: string, port: number, { isTried, others }: { isTried: boolean; others: boolean }): Promise<string[]> {
+/**
+ * Whether what phones are told is still right, as far as one can see it from here. `isTried`: a phone came through there. `isPresent`: it is the relay
+ * that they are told first, and `isAlone` that monadd calls no other one.
+ */
+async function ofTheAddress(
+  deps: RelayDeps,
+  outer: Outer,
+  address: string,
+  port: number,
+  { isTried, others, isPresent, isAlone }: { isTried: boolean; others: boolean; isPresent: boolean; isAlone: boolean },
+): Promise<string[]> {
   const host = hostOf({ address });
   const addresses = await addressesOf(host);
   const isNumber = isIP(host) !== 0;
@@ -612,11 +621,20 @@ async function ofTheAddress(deps: RelayDeps, outer: Outer, address: string, port
   if (shared) {
     return shared;
   }
-  const then = (next: string): string[] => (others ? [`Then run on each other computer that uses it: monad device expose --relay ${next}`] : []);
   if (outer.kind === "public" && !addresses.includes(outer.address)) {
-    return isNumber
-      ? [`Your home has another address than before: your router says ${outer.address}, and your phones are told ${address}. So a phone that is out finds nobody. This has them told the new one: ${AGAIN}`, ...then(placeText(outer.address, port))]
-      : [`Your home has the address ${outer.address}, as your router says, and the name ${host} ${addresses.length === 0 ? "cannot be looked up" : `leads to ${addresses.join(" and ")}`}. So a phone that is out finds nobody. See what your router's page says of the name.`];
+    const lost = isAlone ? "So a phone that is out finds nobody." : "So a phone that is out does not find this Mac by that.";
+    // To run the install again would make the old one the present one, for an address that no phone needs then.
+    const old = "The present relay is another one, so that matters only to a phone that has not heard of that.";
+    if (!isNumber) {
+      return [
+        `Your home has the address ${outer.address}, as your router says, and the name ${host} ${addresses.length === 0 ? "cannot be looked up" : `leads to ${addresses.join(" and ")}`}. ${lost} ${isPresent ? "See what your router's page says of the name." : old}`,
+      ];
+    }
+    const next = `un on each other computer that uses it: monad device expose --relay ${placeText(outer.address, port)}`;
+    return [
+      `Your home has another address than before: your router says ${outer.address}, and ${isPresent ? "your phones are told" : "phones know this relay as"} ${address}. ${lost} ${isPresent ? `This has them told the new one: ${AGAIN}` : old}`,
+      ...(others ? [isPresent ? `Then r${next}` : `R${next}`] : []),
+    ];
   }
   const second = secondOf(outer);
   const said =
