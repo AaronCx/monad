@@ -644,7 +644,7 @@ public final class NewSessionModel: OffersModels, TakesPhotos {
     public func saw(_ reading: Reading, ofLine line: String) {
         // What was seen at the tap stays seen. The keyboard goes by it, and so does what was said of an earlier try, so the box gets another size, and with
         // very large letters only the end of the line is in it then. Nothing at all is another thing: something covers the line.
-        let isLate = false
+        let isLate = line.isEmpty && !reading.isComplete
         lateReading = isLate ? (line, reading) : nil
         if isLate { return }
         // Whoever watches would hear of it each time.
