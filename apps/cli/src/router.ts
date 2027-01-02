@@ -103,6 +103,7 @@ const WHERE = [
   ["Google Wifi, Nest Wifi", 'the Google Home app, the Wi-Fi\'s "Port management", then "Add"'],
   ["FRITZ!Box", 'its page, "Internet", "Permit Access", "Port Sharing"'],
   ["AT&T's box (BGW320)", 'its page, "NAT/Gaming", "Custom Services"'],
+  ["Starlink", "its own router opens no port, and its usual plans let nobody call in. A small server helps: monad relay install"],
   ["any other", 'your provider\'s app, or the router\'s own page, under "Port forwarding" or "Virtual server"'],
 ] as const;
 

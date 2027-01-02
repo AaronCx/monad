@@ -87,6 +87,8 @@ describe("what the person is told", () => {
       expect(text).toContain(part);
     }
     expect(openByHand(7334, { name: "studio.local" }).join("\n")).toContain("to:                       this Mac (studio.local)");
+    // No port can be opened in its own router, so its row says what helps in place of a page.
+    expect(text).toMatch(/Starlink .*opens no port.*let nobody call in.*monad relay install/);
     // Both let every program at home open ports.
     expect(text).not.toMatch(/UPnP|independent/i);
     expect(text).not.toContain("second");

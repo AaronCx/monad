@@ -941,6 +941,7 @@ The command asks your router which address your home has in the internet, which 
 | Google Wifi, Nest Wifi | the Google Home app, the Wi-Fi's "Port management", then "Add" |
 | FRITZ!Box | its page, "Internet", "Permit Access", "Port Sharing" |
 | AT&T's box (BGW320) | its page, "NAT/Gaming", "Custom Services" |
+| Starlink | nowhere: its own router opens no port. See below |
 | any other | your provider's app, or the router's own page, under "Port forwarding" or "Virtual server" |
 
 This is what the makers' own pages said on 2027-01-01, and nobody has tried it on one of these yet. Open that one port by hand, and leave UPnP as it is: with it every program at home can open ports. Open none of 7331, 7332 and 7333 there.
@@ -948,6 +949,7 @@ This is what the makers' own pages said on 2027-01-01, and nobody has tried it o
 - **Who can knock:** everybody in your network at home at once, and the whole internet once the port is open. A stranger can keep your phones out, by taking all places or filling your line. He can read and change nothing, and he does not get into monad.
 - **The address of your home can change,** for some with each restart of the router. Then a phone that is out finds nobody. `monad relay status` says so where your router answers, and `monad relay install --here`, run again, has your phones told the new one. Where your router says nothing, or is behind another one, look at the page of the first router, and put `--address <address>` behind that command. After that open monad on each phone at home or with Tailscale on. On another computer that uses this relay, run `monad device expose --relay <address>` with the new one. Some routers keep a name that always leads to your home: ASUS for nothing, FRITZ!Box with a MyFRITZ! account, TP-Link with a TP-Link ID. With one of those, run `monad relay install --here --address <name>`.
 - **If your router has an address from 100.64 to 100.127,** your provider shares it among many homes. Ask for an IPv4 address of your own, or take a server. If it has one that begins with 10, with 172.16 to 172.31 or with 192.168, there are most likely two routers at your home, and the command says what helps.
+- **With Starlink** nobody can call in on the usual plans. [Its help pages](https://starlink.com/support/article/1192f3ef-2a17-31d9-261a-a59d215629f4) offer an IPv4 address of your own with business plans only, and you need another router for the port. A small server works with every plan, because your Mac calls out to it.
 - **Another computer of yours** can use it too: `monad relay allow <name>` here, with the name that `monad relay status` says there, and `monad device expose --relay <address>` there. While that one is at home, it gets its line only where your router leads a call from inside back in, and many do not. For a computer that stays at home a server is better.
 - **It takes the program that `bun run build` makes,** and not monad from its source, because macOS starts that file by itself.
 - **After an update of monad,** `monad relay status` says that the old one still runs. Run `monad relay install --here` again. Do the same when you moved monad to another folder.
