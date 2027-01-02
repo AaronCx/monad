@@ -264,7 +264,8 @@ How it is held:
    accents are is left out too. What a Windows disk takes for the same, such as `MONAD~1`, is from what Microsoft says: nobody ran it there,
    and for a name with letters outside of ASCII its short one may be another than monad expects. The end is
 
-   - `.monad` alone for a folder of that name, and `<name>/.monad` where the project has a `.monad` of its own, in which its instructions count;
+   - `.monad` alone for a folder of that name, and `<name>/.monad` where the project has a `.monad` of its own, in which its instructions count. The
+     price: where it has one only further down, `packages/a/.monad` say, what is in there is not loaded, in the project and in its copy;
    - the last two names of any other `MONAD_HOME`. One would be too wide, since many a project has a `data`. Where the session's folder or the home folder is in
      another folder with the same end, it is more names. The price: a folder in the project with the same two names, `srv/data` say, loses its instructions;
    - the whole path of one directly below the root. By another name for the disk of a Mac such a folder is not left out. On Linux all below `/proc` is.
@@ -301,6 +302,7 @@ What else is left:
 - **An import through a link of some other name** that leads to monad's folder, such as `@~/x/token` where `~/x` is a link there. MEASURED: it is loaded, and
   so is its memory's `MEMORY.md` where that file is such a link. No tool for files makes a link, only a command, and what one can is above. A repository can bring one too, and
   MEASURED: `@./file.md` loads the token through it where the person let that very folder import from outside, and not otherwise. A yes for a project is none for its copies.
+  Where the project has a `.monad` of its own, a link to the folder around monad's is enough: `@x/.monad/token` (MEASURED).
 - A database that `monadd --db` has in another place, a folder that `MONAD_HOME` named once, a hard link and a copy are files like any other.
 - **Writing there.** In a session that asks, each change of a file is a question. In fix mode in the home folder monad's policy said yes to one in `~/.monad` (MEASURED: it wrote new files there with
   no question), and since 2027-01-02 that is a question too. Where Claude decides, the session's folder never holds monad's, since no such folder can be registered

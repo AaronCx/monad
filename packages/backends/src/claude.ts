@@ -608,7 +608,7 @@ export function notInstructions(own: OwnFolder, home: string): string[] {
   const slashed = (path: string) => path.replaceAll(sep, "/");
   const named = (...paths: string[]) => paths.flatMap((path) => [path, resolvePhysicalPath(path) ?? path]).map(slashed);
   const places = named(own.cwd, home);
-  // A project can have a folder .monad of its own, and what is in there counts.
+  // A project can have a folder .monad of its own, and what is in there counts. For one further down in the project nobody looks.
   const ofProject = join(own.cwd, ".monad");
   const around = existsSync(ofProject) ? [...places, ...named(ofProject)] : places;
   const ends = named(own.stateDir).map((folder) => endOf(folder, around, own));
