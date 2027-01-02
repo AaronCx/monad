@@ -375,7 +375,8 @@ ${scriptFacts(script)}${
       replaces,
       ports,
       isCalled: here.length > 0,
-      asks: (present !== undefined && present !== next?.address && !moving.isRenamed) || replaces !== undefined,
+      // At one address this can take the place of the relay on this Mac.
+      asks: (present !== undefined && (present !== next?.address || isOnThisMac(home, present)) && !moving.isRenamed) || replaces !== undefined,
       changes: [
         ...(isPresent && hostOf({ address: present }) === host ? [`${host} is the server whose relay monadd calls already.`] : []),
         ...whatChanges(moving, next?.address),

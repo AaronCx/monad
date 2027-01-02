@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { isIP } from "node:net";
 import { join } from "node:path";
-import { readRelayHere, relayHerePath, replaceOwnFile } from "@aaroncx/engine";
+import { type RelayHere, readRelayHere, relayHerePath, replaceOwnFile } from "@aaroncx/engine";
 import { RelayAddressSchema, relayPlace } from "@aaroncx/protocol";
 import { addressesOf, placeText } from "./relay-ask.ts";
 import { isSshTarget, type Ssh } from "./ssh.ts";
@@ -98,6 +98,9 @@ export const allIn = ({ saved, before, ordered }: Note): (Saved | Ordered | unde
 
 /** Whether it is the relay on this Mac. No word of ssh and no command for a server is about that one. */
 const isHere = (one: Saved | Ordered): boolean => "here" in one && one.here === true;
+
+/** What the note has of the relay on this Mac. */
+export const hereIn = (note: Note): Saved | undefined => savedOnes(note).find(isHere);
 
 /** The relays in the note that are on a server. */
 export const serversIn = (note: Note): Saved[] => savedOnes(note).filter((one) => !isHere(one));
@@ -398,6 +401,12 @@ export function goesBackTo({ address, server }: OldRelay): string {
   }
   return `monad relay install ${server.one.server === undefined ? `--address ${server.name}` : `${server.name}${server.was === undefined ? "" : ` --address ${server.was}`}`}`;
 }
+
+/**
+ * What phones are told of the relay on this Mac, by the file of its own (relay-here.json) or else by the note. None where that file only has what they
+ * are to be told next: they were told nothing yet, or its address is that of a server by now.
+ */
+export const addressHere = ({ relay, next }: RelayHere, note: Note): string | undefined => relay ?? (next === undefined ? addressOf(note, hereIn(note)) : undefined);
 
 /** Whether the relay at `address` is the one that runs on this Mac as a job of its own. */
 export const isOnThisMac = (home: string, address: string): boolean => readRelayHere(relayHerePath({ MONAD_HOME: home })) === address;

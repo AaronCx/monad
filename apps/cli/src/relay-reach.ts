@@ -1,5 +1,5 @@
 import { isIPv6 } from "node:net";
-import { type AppKeys, appConfigPath, appKeysPath, ensureAppKeys, readAppConfig, readAppKeys } from "@aaroncx/engine";
+import { type AppKeys, appConfigPath, appKeysPath, ensureAppKeys, readAppConfig, readAppKeys, relayHereNote, relayHerePath, saveRelayHere } from "@aaroncx/engine";
 import { type DeviceSummary, relayName, relayPlace, type RelayStanding, type WaysResponse } from "@aaroncx/protocol";
 import type { PairingControl } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
@@ -239,17 +239,17 @@ function endings({ ways, move, left }: Moving, next?: string): { address: string
     const too = index === 0 ? "" : " too";
     // The note has one place for a relay from before, so a phone can need only the first, and that only where monadd goes on calling it.
     const isNeeded = index === 0 && address === move.keeps;
+    const isSame = address === next;
     if (here) {
       const isCalled = callsOf(ways).includes(address);
       const close = `Then close its port in your router too${isCalled ? "" : ", if it is open there"}.`;
       return {
         address,
-        now: `The relay on this Mac is not ended by that: it goes on, open to everybody. ${isNeeded ? "Once your phones know the new one, end it" : isCalled ? "Nothing calls it any more then, so end it" : "Nothing calls it, so end it"}: ${ends}. ${close}`,
-        after: `The relay on this Mac still runs${too}, and nothing calls it${isCalled ? " any more" : ""}. End it: ${ends}. ${close}`,
+        now: `The relay on this Mac is not ended by that: it goes on, open to everybody. ${isNeeded ? "Once your phones know the new one," : isSame ? "Your phones find the new one at the same address, so" : isCalled ? "Nothing calls it any more then, so" : "Nothing calls it, so"} end it: ${ends}. ${close}`,
+        after: `The relay on this Mac still runs${too}, and ${isSame ? "your phones find the new one at the same address" : `nothing calls it${isCalled ? " any more" : ""}`}. End it: ${ends}. ${close}`,
       };
     }
     if (server !== undefined) {
-      const isSame = address === next;
       const takes = `${isPerhapsIt ? ", unless the new one is on that server too" : ""}: ${ends}`;
       return {
         address,
@@ -287,6 +287,11 @@ export interface Answering {
   isTried?: boolean;
   /** Notes where the relay is, for the commands that come later. */
   keep(): void;
+  /**
+   * Where monadd called another one at this very address until now: notes again that the address is that one's. This Mac and a server can have one,
+   * because a name can be led from the one to the other.
+   */
+  givesBack?(): void;
   words: {
     /** That the relay runs. */
     runs: string[];
@@ -327,6 +332,26 @@ function whyNoLine(relay: RelayStanding | undefined, { address, words }: Answeri
 
 /** Has monadd call it, sees that it has its line there, and says what there is to say. 0 where all that can be seen from here is right. */
 export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<number> {
+  const path = relayHerePath({ MONAD_HOME: deps.home });
+  const here = relayHereNote(path);
+  if (relay.moving.isHere || here.relay !== relay.address) {
+    return await callIt(deps, relay);
+  }
+  // monadd and every command know by this file alone that what is at the address is on this Mac. The note of the relays keeps that one until somebody ends it.
+  const givesBack = (): void => saveRelayHere(here, path);
+  saveRelayHere({ next: here.relay }, path);
+  let code = 1;
+  try {
+    code = await callIt(deps, { ...relay, givesBack });
+  } finally {
+    if (code !== 0) {
+      givesBack();
+    }
+  }
+  return code;
+}
+
+async function callIt(deps: RelayDeps, relay: Answering): Promise<number> {
   const { terminal, control, home } = deps;
   const { address, answers, isTried, words } = relay;
   const { ways, move } = relay.moving;
@@ -366,13 +391,16 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
   say("");
   if (why !== undefined) {
     say(why);
-    if (before === address) {
+    relay.givesBack?.();
+    if (before === address && !relay.givesBack) {
       say("monadd goes on trying.");
     } else {
       // As it said then: where a phone was paired since the question, it kept the one from before too.
       const calls = callsOf(first.ways);
       const back = await (before === undefined ? setRelay(control, null, { calls }) : setRelay(control, before, { before: beforeThat ?? null, calls }));
-      const again = beforeThat === undefined ? `the relay at ${before}` : `the relays at ${before} and ${beforeThat}`;
+      const where = (one = ""): string => (isOnThisMac(home, one) ? "on this Mac" : `at ${one}`);
+      const isOneHere = [before, beforeThat].some((one) => where(one) === "on this Mac");
+      const again = beforeThat === undefined ? `the relay ${where(before)}` : isOneHere ? `the relay ${where(before)} and the one ${where(beforeThat)}` : `the relays at ${before} and ${beforeThat}`;
       const asBefore = before === undefined ? "monadd calls no relay, as before." : `monadd calls ${again} again, as before.`;
       say(back.ok ? (words.back ?? asBefore) : whyNot(back));
     }

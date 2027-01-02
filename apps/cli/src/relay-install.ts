@@ -365,7 +365,9 @@ export async function installRelay(deps: RelayDeps, flags: RelayFlags): Promise<
     const keys = keysOf(home);
     const own = keys && relayName(keys.signKey);
     const allow = [...new Set(flags.allow)].filter((each) => each !== own);
-    const at = look.relay === "ours" ? await addressThere(known, ssh, look) : undefined;
+    const its = look.relay === "ours" ? await addressThere(known, ssh, look) : undefined;
+    // A name that was led here from the home still has the relay on this Mac for monadd.
+    const at = its !== undefined && isOnThisMac(home, its) ? undefined : its;
     const { relay } = now.ways;
     const isHere = relay !== undefined && relay.address === at;
     const elsewhere = sshAddresses.some((each) => where.addresses.includes(each)) ? undefined : sshHost;
@@ -578,7 +580,7 @@ async function forgetServer(deps: RelayDeps, flags: RelayFlags): Promise<number>
   }
   // monadd can call the relay of an order already, where somebody ended the command before that was noted.
   const isTheOne = (address: string): boolean =>
-    "host" in one ? hostOf({ address }) === one.host && !savedOnes(note).some((each) => each.address === address) : address === addressOf(note, one);
+    "host" in one ? hostOf({ address }) === one.host && !savedOnes(note).some((each) => each.address === address) && !isOnThisMac(home, address) : address === addressOf(note, one);
   const end = await endOf(deps, now.ways, isTheOne);
   say(`This computer forgets ${named(one)}, and nothing is done there. If the server still runs, the relay on it does too, open to everybody.`);
   end?.text.forEach(say);
@@ -677,7 +679,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
     const saved = await savedOf(home, ssh);
     const known = addressOf(readNote(home), saved);
     // The note can be of the port before, when the relay went to another one and was not reached there.
-    const here = [known, await addressThere(known, ssh, look)];
+    const here = [known, await addressThere(known, ssh, look)].filter((each) => each !== undefined && !isOnThisMac(home, each));
     const end = now.ok ? await endOf(deps, now.ways, (address) => here.includes(address)) : undefined;
     const isThere = look.relay === "ours";
     const all = rest.length === 0 || flags.all;
@@ -729,7 +731,7 @@ export async function uninstallRelay(deps: RelayDeps, flags: RelayFlags): Promis
       }
     } else if (isThere && now.ok && saved === undefined) {
       const noted = savedOnes(readNote(home)).map(({ address }) => address);
-      const [other, ...more] = callsOf(now.ways).filter((address) => !noted.includes(address));
+      const [other, ...more] = callsOf(now.ways).filter((address) => !noted.includes(address) && !isOnThisMac(home, address));
       // Where no note says whose address that is, the two can only be compared by what ssh says, and that is not always what phones are told.
       if (other !== undefined) {
         say(
