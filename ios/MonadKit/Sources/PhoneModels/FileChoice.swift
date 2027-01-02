@@ -13,6 +13,7 @@ public struct RepositoryFile: Sendable, Equatable {
 /// Which file of a repository is the one to offer, and which others a person can take instead.
 ///
 /// It goes by names, as people who publish models write them, and a name proves nothing: the head of the file decides afterwards.
+/// Where that says no to the file that was offered, the next one of the others is the one to look at.
 public struct FileChoice: Sendable, Equatable {
     public let offered: RepositoryFile?
     /// All others that can be chosen by hand, in the same order of preference.
@@ -80,7 +81,11 @@ extension RepositoryFile {
     /// model and have its name in theirs, and sometimes the first one in the list is such a file.
     private var isHelper: Bool {
         let helpers = ["mmproj", "mtp", "dflash", "dspark", "draft", "imatrix"]
-        return words.contains { word in helpers.contains { word.hasPrefix($0) } }
+        let words = words
+        // Google calls the model that drafts words for Gemma 4 `gemma-4-E2B-it-assistant`. Many models for chats are called an assistant
+        // too, and none that we met right behind the `it` of a model that was taught to answer.
+        let isAssistant = words.indices.dropFirst().contains { words[$0] == "assistant" && words[$0 - 1] == "it" }
+        return isAssistant || words.contains { word in helpers.contains { word.hasPrefix($0) } }
     }
 
     /// One of several parts, as in `-00001-of-00003`. The engine could join them, and the first one often has no weights at all.

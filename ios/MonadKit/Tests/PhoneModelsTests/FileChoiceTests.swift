@@ -92,4 +92,17 @@ import Testing
             #expect(offered(name) == name)
         }
     }
+
+    // All of these are names on huggingface.co on 2027-01-01. Those above draft words for Gemma 4, and those below are models for chats
+    // whose makers call them an assistant.
+    @Test func theAssistantOfGemma4IsAHelperAndOtherAssistantsAreNot() {
+        for name in [
+            "gemma-4-E2B-it-assistant.Q4_K_M.gguf", "gemma-4-12B-it-assistant.i1-IQ4_NL.gguf", "gemma4-31B-it-assistant-Q4_K_M.gguf",
+            "Gemma-4-26B-A4B-IT-Assistant-BE-IQ4_XS.gguf",
+        ] { #expect(offered(name, "gemma-4-E2B-it-Q8_K_XL.gguf") == "gemma-4-E2B-it-Q8_K_XL.gguf", "\(name)") }
+        for name in [
+            "flipper-one-assistant-gemma-4-e2b.Q4_K_M.gguf", "gemma-4-E2B-home-assistant.i1-Q4_K_M.gguf", "Assistant_Pepe_8B-Q4_K_M.gguf",
+            "gemma-4-e2b-yemeni-arabic-assistant.Q4_K_M.gguf", "zia-ai-assistant-e4b.Q4_K_M.gguf",
+        ] { #expect(offered(name) == name, "\(name)") }
+    }
 }
