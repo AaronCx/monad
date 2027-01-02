@@ -534,9 +534,10 @@ A text from a web page or a mail can have letters that nobody can see, and an ag
 some, the app says so above **Start** or below the field and offers **Remove them**. It does not remove anything by
 itself. If you leave them in, the first tap on **Start** or Send opens your text with each of them written out, as in
 `pay\u{200B}pal`, and sends nothing. Close it, and the next tap goes. Joined emoji, line ends, every kind of blank, and
-what Hebrew, Arabic, Persian, Hindi or Thai are spelled with are no such letters. One thing is not found: a single
-variation selector behind each of many Chinese characters. A text file is never changed: the app says it of the file,
-and its text has them written out when you open it.
+what Hebrew, Arabic, Persian, Hindi or Thai are spelled with are no such letters. Two things are not found: a single
+variation selector behind each of many Chinese characters, and a single joiner behind each of many letters of Arabic
+or of a script of India. A text file is never changed: the app says it of the file, and its text has them written out
+when you open it.
 
 A text that is longer than its field says how long it is, such as **41 lines, 8 are shown**. A tap shows all of it. The
 card of a text file says how many lines the file has.

@@ -413,7 +413,7 @@ What only a simulator or an iPhone can show:
 Limits that remain:
 
 - Nobody tells the phone who gets the next message of a chat that began before the settings of Claude Code changed, so a conversation says nothing of it.
-- A single variation selector behind each of many Chinese characters is not found, and neither are letters that only look like others.
+- A single variation selector behind each of many Chinese characters is not found, nor a single joiner behind each of many letters of Arabic or of a script of India, and neither are letters that only look like others.
 - The words that go with a no are not looked at.
 
 ## Claude Code on a local model

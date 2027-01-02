@@ -30,8 +30,10 @@ import Testing
         "\u{E44}\u{E17}\u{E22}\u{200B}\u{E14}\u{E35}", "\u{E84}\u{200B}\u{EA3}\u{EB5}\u{200B}\u{E81}\u{EB4}\u{EAA}", "\u{1019}\u{103C}\u{1014}\u{103A}\u{200B}\u{1019}\u{102C}",
         "\u{E81} 2005\u{200B}, Manchu\u{200B}. \u{E81} \u{200B}, \u{E81} 12\u{200B} \u{E81}",
         "\u{1787}\u{17B6}\u{200B}\u{200B}\u{1781}\u{17D2}\u{1798}\u{17C2}\u{179A}\u{200B} \u{200B}\u{1780}\u{200B}\u{17D4}",
-        // A Japanese name with one of its shapes, and a Chinese text with one behind each letter. That is the limit of the rule: a text can hide there.
+        // A Japanese name with one of its shapes, and a Chinese text with one behind each letter. That is a limit of the rule: a text can hide there. So it can
+        // in a Hindi or Arabic one with a joiner behind each letter.
         "\u{845B}\u{E0100}\u{57CE}", "\u{6F22}\u{E0101}\u{5B57}\u{FE00}\u{3001}\u{6587}\u{E0102}", "\u{D55C}\u{AD6D}\u{C5B4}",
+        "\u{915}\u{200D}\u{92E}\u{200C}\u{932}\u{200D}", "\u{628}\u{200D}\u{64A}\u{200D}\u{62A}\u{200C}",
         // Mongolian: a shape of a letter, and what stands before the last vowel of many words.
         "\u{1832}\u{1820}\u{1832}\u{1824}\u{1829}\u{182D}\u{180E}\u{1820}", "\u{182D}\u{180B}\u{1820}\u{202F}\u{1836}\u{1822}\u{1828}",
         // Every blank and every end of a line, also in a row and at the end. Signs of Braille with an empty one. What this iOS has no picture for is a box.
