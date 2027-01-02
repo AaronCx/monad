@@ -40,6 +40,10 @@ public enum HeadKey: String, CaseIterable, Sendable {
     case expertForward = "expert_feed_forward_length"
     case causal = "attention.causal"
     case pooling = "pooling_type"
+    /// These take no memory. The engine ends the whole app where they do not fit together.
+    case expertCount = "expert_count"
+    case expertGroups = "expert_group_count"
+    case expertGroupsUsed = "expert_group_used_count"
 
     /// These may be a list, and then it has one value for each layer.
     var isPerLayer: Bool {
@@ -97,6 +101,10 @@ public enum HeadFault: Error, Sendable, Hashable {
     case layers, alignment
     /// The list of words, or the numbers that belong to it.
     case words
+    /// The engine would end the whole app at the same word a second time.
+    case wordTwice
+    /// A way to stretch the positions, or to end a classifier, that the engine does not know. It would end the whole app there too.
+    case ropeScaling, classifier
     case template
     case tensorCount, tensorName, tensorTwice, tensorShape, tensorKind
     /// A tensor does not lie where the one before it ends, or not within the file.
@@ -290,12 +298,17 @@ private struct HeadReader {
             for key in HeadKey.allCases {
                 if let place = places["\(family).\(key.rawValue)"] { numbers[key] = try number(of: key, place) }
             }
+            try check("\(family).rope.scaling.type", isOneOf: ["none", "linear", "yarn", "longrope"], or: .ropeScaling)
+            try check("\(family).classifier.activation", isOneOf: ["gelu", "relu", "silu", "tanh"], or: .classifier)
         }
+        if isComplete { try checkExpertGroups(numbers) }
         if let layers = numbers[.layers] {
             guard case .one(let count) = layers, (1...HeadLimit.layers).contains(count) else { throw .refused(.layers) }
             for (key, number) in numbers {
                 if case .each(let list) = number, UInt64(list.count) != count { throw .refused(.list(key)) }
             }
+            // One of the asserts that are named further down.
+            if case .one(let drafts) = numbers[.draftLayers], drafts > count { throw .refused(.value(.draftLayers)) }
         }
         try checkWordList()
         _ = try alignment()
@@ -336,9 +349,51 @@ private struct HeadReader {
         return UInt64(number)
     }
 
-    /// The engine takes one number of each of these lists for every word.
+    // The engine asserts some things about every model in `load_hparams` of src/llama-model.cpp and in the load of its words in
+    // src/llama-vocab.cpp. An assert does not refuse the file, it ends the whole app, so such a file must not get that far. Many
+    // families assert more in code of their own, and that is not checked here.
+
+    private func check(_ name: String, isOneOf known: Set<String>, or fault: HeadFault) throws(Stop) {
+        if let word = try word(name), !known.contains(word) { throw .refused(fault) }
+    }
+
+    /// Experts may stand in groups of the same size, and then some of the groups answer and not all.
+    private func checkExpertGroups(_ numbers: [HeadKey: HeadNumber]) throws(Stop) {
+        func one(_ key: HeadKey) -> UInt64 { if case .one(let number) = numbers[key] { number } else { 0 } }
+        let (experts, groups) = (one(.expertCount), one(.expertGroups))
+        guard groups > 0 else { return }
+        guard groups < experts, groups == 1 || (experts.isMultiple(of: groups) && (1..<groups).contains(one(.expertGroupsUsed))) else {
+            throw .refused(.value(.expertGroups))
+        }
+    }
+
+    /// The engine takes a word as a text of C, which ends at the first zero, and calls an empty one by its number. The set has two
+    /// addresses for each word and no copy of it: 8 MB for the longest list that we met, and 32 MB for the longest that may come.
+    private func checkThatNoWordIsTwice(_ list: Place) throws(Stop) {
+        var seen = Set<Word>(minimumCapacity: Int(list.count))
+        var empty: [Int] = []
+        var next = list.start
+        for index in 0..<Int(list.count) {
+            let start = next + 8
+            next = start + Int(value(UInt64.self, at: next))
+            let word = UnsafeRawBufferPointer(rebasing: bytes[start..<next].prefix { $0 != 0 })
+            if word.isEmpty {
+                empty.append(index)
+            } else if !seen.insert(Word(bytes: word)).inserted {
+                throw .refused(.wordTwice)
+            }
+        }
+        for index in empty {
+            let isThere = Array("[EMPTY_\(index)]".utf8).withUnsafeBytes { seen.contains(Word(bytes: $0)) }
+            if isThere { throw .refused(.wordTwice) }
+        }
+    }
+
     private func checkWordList() throws(Stop) {
         guard let words = places["tokenizer.ggml.tokens"] else { return }
+        guard words.isList else { throw .refused(.words) }
+        try checkThatNoWordIsTwice(words)
+        // The engine takes one number of each of these lists for every word.
         for name in ["tokenizer.ggml.scores", "tokenizer.ggml.token_type"] {
             guard let list = places[name] else { continue }
             guard list.isList, (words.count...HeadLimit.words).contains(list.count) else { throw .refused(.words) }
@@ -390,6 +445,17 @@ private struct HeadReader {
         else { throw .refused(.tensorShape) }
         return length
     }
+}
+
+/// A word where it lies in the file.
+private struct Word: Hashable {
+    let bytes: UnsafeRawBufferPointer
+
+    static func == (one: Word, other: Word) -> Bool {
+        one.bytes.count == other.bytes.count && memcmp(one.bytes.baseAddress, other.bytes.baseAddress, one.bytes.count) == 0
+    }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(bytes: bytes) }
 }
 
 /// The weights are kept in blocks: so many numbers in so many bytes.

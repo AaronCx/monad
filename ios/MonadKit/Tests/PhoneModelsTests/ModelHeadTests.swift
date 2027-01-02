@@ -192,6 +192,68 @@ import Testing
         #expect(small.with("tokenizer.ggml.token_type", .i32s([1, 1])).head != nil)
     }
 
+    // The engine counts its words by number and by name, and ends the whole app when that is not the same.
+    @Test func aWordIsInTheListOnce() {
+        func reading(_ words: [String]) -> HeadWriter {
+            small.with("tokenizer.ggml.tokens", .words(words)).without("tokenizer.ggml.scores")
+        }
+        #expect(reading(["a", "b", "a"]).fault == .wordTwice)
+        // It takes them as texts of C, which end at a zero, and it calls an empty one by its number.
+        #expect(reading(["a", "b", "a\u{0}c"]).fault == .wordTwice)
+        #expect(reading(["a", "", "[EMPTY_1]"]).fault == .wordTwice)
+        #expect(reading(["[EMPTY_1]", "\u{0}a"]).fault == .wordTwice)
+        #expect(reading(["a", "b", "ab", "A", " a", "\u{e4}", "a\u{308}"]).head != nil)
+        #expect(reading(["", "", "[EMPTY_2]"]).head != nil)
+        // One text or one number in place of the list is nothing to walk through.
+        for value: HeadWriter.Value in [.text("a b"), .text(""), .u32(2), .u64(.max)] {
+            #expect(small.with("tokenizer.ggml.tokens", value).fault == .words)
+        }
+    }
+
+    @Test(arguments: [
+        ("rope.scaling.type", HeadFault.ropeScaling, ["none", "linear", "yarn", "longrope"]),
+        ("classifier.activation", .classifier, ["gelu", "relu", "silu", "tanh"]),
+    ])
+    func aWordThatWouldEndTheEngineIsRefused(name: String, fault: HeadFault, known: [String]) {
+        for word in known { #expect(small.with("llama.\(name)", .text(word)).head != nil) }
+        for word in ["", "magic", known[1].uppercased()] { #expect(small.with("llama.\(name)", .text(word)).fault == fault) }
+        #expect(small.with("llama.\(name)", .u32(1)).fault == .valueKind)
+        // Of another family it is never read.
+        #expect(small.with("gemma4.\(name)", .text("magic")).head != nil)
+    }
+
+    @Test func noMoreLayersDraftWordsThanThereAre() {
+        for count: UInt32 in [3, .max] {
+            #expect(small.with("llama.nextn_predict_layers", .u32(count)).fault == .value(.draftLayers))
+        }
+        for count: UInt32 in [0, 1, 2] { #expect(small.with("llama.nextn_predict_layers", .u32(count)).head != nil) }
+    }
+
+    private func experts(_ count: UInt32?, groups: UInt32?, used: UInt32?) -> HeadWriter {
+        [("expert_count", count), ("expert_group_count", groups), ("expert_group_used_count", used)].reduce(small) { writer, key in
+            key.1.map { writer.with("llama.\(key.0)", .u32($0)) } ?? writer
+        }
+    }
+
+    @Test func groupsOfExpertsHaveToWorkOut() {
+        let wrong: [(UInt32?, UInt32, UInt32?)] = [
+            (nil, 1, nil), (0, 1, 1), (4, 4, 1), (4, 5, 1), (4, 3, 1), (4, 2, nil), (4, 2, 0), (4, 2, 2),
+        ]
+        for (count, groups, used) in wrong {
+            #expect(experts(count, groups: groups, used: used).fault == .value(.expertGroups), "\(groups) groups")
+        }
+        let right: [(UInt32?, UInt32?, UInt32?)] = [
+            (nil, 0, nil), (nil, nil, 3), (4, nil, nil), (4, 0, 0), (4, 1, nil), (4, 2, 1),
+        ]
+        for (count, groups, used) in right {
+            #expect(experts(count, groups: groups, used: used).head != nil)
+        }
+        // In a beginning the number of experts may still come.
+        let tokens = "tokenizer.ggml.tokens"
+        let cut = experts(nil, groups: 2, used: nil).without(tokens).with(tokens, .cutWords(1_000)).top
+        guard case .more(.some) = ModelHead.read(cut, fileSize: 1_000_000) else { return #expect(Bool(false)) }
+    }
+
     @Test func aTemplateHasAtMost64KB() {
         for name in ["tokenizer.chat_template", "tokenizer.chat_template.tool_use"] {
             #expect(small.with(name, .text(String(repeating: "a", count: 65_536))).head != nil)
