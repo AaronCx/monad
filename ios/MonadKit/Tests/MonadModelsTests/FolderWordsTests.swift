@@ -82,7 +82,8 @@ import Testing
                 start.machine = machine
                 let words = FolderWords.reason(start, with: whom), end = words.range(of: ", \(whom.how) ").map { words[$0.lowerBound...] } ?? ""
                 let fix = ". It changes files by itself, in a copy"
-                #expect(words.hasPrefix("Start a session in \u{201C}ww") && words.contains("...\u{201D}") && words.contains(" on \(machine), "), "\(words)")
+                // The end of a name that is too long was cut before.
+                #expect(words.hasPrefix("Start a session in \u{201C}\u{2026}ww") && words.contains("ww...\u{201D}") && words.contains(" on \(machine), "), "\(words)")
                 #expect(words.count - (start.isFix ? fix.count : 0) <= 99 && words.hasSuffix(fix) == start.isFix, "\(words.count) \(words)")
                 #expect(whom.name.count > 40 ? end.contains("...") : end.hasPrefix(", \(whom.how) \(whom.name)"), "\(words)")
             }
@@ -98,5 +99,42 @@ import Testing
         #expect(FolderWords.reason(Self.start(Self.project, path: "github/monad", area: "Private"), with: claude[0])
             == "Start a session in \u{201C}monad\u{201D} at \u{201C}github/monad\u{201D} of \u{201C}Private\u{201D} on Studio, with Anthropic")
         #expect(FolderWords.reason(Self.start(Self.project, path: "github/monad", area: "Private"), with: claude[2]).count <= 99)
+    }
+
+    /// Folders beside each other often begin alike, and two projects of one name differ in the end of their ids alone. What gives way is the beginning, or the
+    /// finger would be asked the same for both.
+    @Test(arguments: ["Studio", "Anna's MacBook Pro", "Build box of the lab"]) func twoThatBeginAlikeAreAskedForInTwoWays(machine: String) {
+        let long = "github/services/accounting/customer-portal-"
+        let paths = [
+            ("github/customer-portal-frontend", "github/customer-portal-backend"), ("\(long)frontend", "\(long)backend"), ("\u{2026}/services/billing-frontend", "\u{2026}/services/billing-backend"),
+            ("\u{202D}github/customer-portal-\u{5D0}\u{5D1}\u{202C}", "\u{202D}github/customer-portal-\u{5D2}\u{5D3}\u{202C}"),
+        ]
+        var pairs = [(Self.start(Self.project, "customer-portal \u{B7} 0b6f1c2d"), Self.start(Self.project, "customer-portal \u{B7} 9c8d7e6f"))]
+        for (first, second) in paths {
+            for area in [nil, "Developer", "Developer \u{B7} 1a2b3c4d"] {
+                pairs.append((Self.start(Self.picked(true), first, area: area), Self.start(Self.picked(true), second, area: area)))
+                pairs.append((Self.start(Self.project, "customer-portal", path: first, area: area), Self.start(Self.project, "customer-portal", path: second, area: area)))
+            }
+        }
+        let whoever: [WhoGetsIt.Whom] = [
+            .init(name: "Anthropic"), .init(how: "maybe not with", name: "Anthropic"), .init(how: "usually with", name: "Anthropic"), .init(name: "OpenAI"), .init(name: "Anthropic, paid by use"),
+        ]
+        func ask(_ start: NamedPlace, _ word: SessionSummary.Permissions, _ whom: WhoGetsIt.Whom) -> String {
+            var start = start
+            (start.machine, start.word) = (machine, word)
+            return FolderWords.reason(start, with: whom)
+        }
+        for whom in whoever {
+            for word in [SessionSummary.Permissions.ask, .auto, .skip] {
+                for (first, second) in pairs {
+                    let (one, other) = (ask(first, word, whom), ask(second, word, whom))
+                    #expect(one != other && one.contains(first.whichOne.suffix(6)) && one.contains(" on \(machine), \(whom.how) "), "\(one)")
+                }
+            }
+            // With "Ask me" there is room for all of the id, and for two areas of one name.
+            #expect(ask(pairs[0].0, .ask, whom).contains(" \u{B7} 0b6f1c2d\u{201D}"))
+            let areas = ["1a2b3c4d", "5e6f7a8b"].map { ask(Self.start(Self.picked(true), "\(long)frontend", area: "Developer \u{B7} \($0)"), .ask, whom) }
+            #expect(areas[0] != areas[1], "\(areas)")
+        }
     }
 }

@@ -321,11 +321,12 @@ public enum AskingWords {
         return "\(begin)\(place(folder, of: area, room: roomForAll - begin.count - end.count))\(end)"
     }
 
-    /// A folder in that room.
+    /// A folder in that room. Its beginning gives way, and that of the area. Folders beside each other often begin alike, and two of one name differ in the end
+    /// of an id alone.
     static func place(_ folder: String, of area: String?, room: Int) -> String {
         // Of two names with a few letters each nobody could tell anything. The page had both.
-        if let area, room >= 24 { return quoted(folder, " of ", area, room: room) }
-        return quoted(folder, room: room)
+        if let area, room >= 24 { return quoted(folder, " of ", area, room: room, endsStay: true) }
+        return quoted(folder, room: room, endStays: true)
     }
 
     /// Of names that are too long the end goes, first of the title. What is chosen and the computer stay whole.
@@ -346,19 +347,20 @@ public enum AskingWords {
     }
 
     /// Two of them. Of the second one at least half of the room is left.
-    private static func quoted(_ first: String, _ between: String, _ second: String, room: Int) -> String {
+    private static func quoted(_ first: String, _ between: String, _ second: String, room: Int, endsStay: Bool = false) -> String {
         let left = room - between.count
-        let last = quoted(second, room: max(left / 2, left - first.count - 2))
-        return "\(quoted(first, room: left - last.count))\(between)\(last)"
+        let last = quoted(second, room: max(left / 2, left - first.count - 2), endStays: endsStay)
+        return "\(quoted(first, room: left - last.count, endStays: endsStay))\(between)\(last)"
     }
 
-    /// With its quotes in that room, and never without a letter of it.
-    private static func quoted(_ name: String, room: Int) -> String {
+    /// With its quotes in that room, and never without a letter of it. `endStays`: else it is the beginning that does.
+    private static func quoted(_ name: String, room: Int, endStays: Bool = false) -> String {
         let room = room - 2
         guard name.count > room else { return Exact.quoted(name) }
         // The two signs that lay it out from the left belong around what is left of it.
         let isFromTheLeft = name.unicodeScalars.first == "\u{202D}" && name.unicodeScalars.last == "\u{202C}"
-        let cut = Exact.cut(isFromTheLeft ? String(name.unicodeScalars.dropFirst().dropLast()) : name, to: max(4, room - (isFromTheLeft ? 5 : 3)))
+        let plain = isFromTheLeft ? String(name.unicodeScalars.dropFirst().dropLast()) : name, most = max(7, room - (isFromTheLeft ? 2 : 0))
+        let cut = endStays ? Exact.end(of: plain, atMost: most) : Exact.cut(plain, to: most - 3)
         return Exact.quoted(isFromTheLeft ? "\u{202D}\(cut)\u{202C}" : cut)
     }
 

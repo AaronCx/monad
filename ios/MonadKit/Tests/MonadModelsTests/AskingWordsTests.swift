@@ -144,12 +144,15 @@ import Testing
         let (computer, long) = (String(repeating: "m", count: 32), String(repeating: "w", count: 300))
         for word in [SessionSummary.Permissions.auto, .skip] {
             let chosen = word == .auto ? ["Claude decide"] : ["nothing ask"]
-            for words in [
-                AskingWords.reason(ofAStartIn: long, on: computer, word), AskingWords.reason(ofChoosing: word, title: long, folder: long, on: computer),
-                AskingWords.reason(ofChoosing: word, title: nil, folder: long, on: computer), AskingWords.reason(ofChoosing: word, title: "Build fix", folder: long, on: computer),
-                AskingWords.reason(ofAStartIn: long, on: "Mac mini", word, with: .init(name: "Anthropic, paid by use")), AskingWords.reason(ofAStartIn: long, of: long, on: computer, word),
-            ] {
-                #expect(words.count < 100 && chosen.allSatisfy(words.contains) && words.contains("\u{201C}ww") && words.contains("...\u{201D}"), "\(words.count) \(words)")
+            // At a start the end of the folder stays, which tells it from those beside it, and in a session its beginning.
+            let starts = [
+                AskingWords.reason(ofAStartIn: long, on: computer, word), AskingWords.reason(ofAStartIn: long, on: "Mac mini", word, with: .init(name: "Anthropic, paid by use")),
+                AskingWords.reason(ofAStartIn: long, of: long, on: computer, word),
+            ]
+            let choices = [long, nil, "Build fix"].map { AskingWords.reason(ofChoosing: word, title: $0, folder: long, on: computer) }
+            for (words, isStart) in starts.map({ ($0, true) }) + choices.map({ ($0, false) }) {
+                #expect(words.count < 100 && chosen.allSatisfy(words.contains), "\(words.count) \(words)")
+                #expect(isStart ? words.contains("\u{201C}\u{2026}ww") && words.contains("ww\u{201D}") : words.contains("\u{201C}ww") && words.contains("...\u{201D}"), "\(words)")
                 #expect(words.contains("on \(computer)") || words.contains("on Mac mini, with \u{201C}Anthropic, paid by use\u{201D}"), "\(words)")
             }
         }

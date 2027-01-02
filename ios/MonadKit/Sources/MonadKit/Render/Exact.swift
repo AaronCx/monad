@@ -81,6 +81,17 @@ public enum Exact {
         return text[..<end] + "..."
     }
 
+    /// The same from behind, for where the end tells two apart. The sign for what is missing is the one of `path`, and it counts.
+    public static func end(of text: String, atMost count: Int) -> String {
+        guard text.count > count else { return text }
+        let scalars = text.unicodeScalars
+        var start = text.index(text.endIndex, offsetBy: 1 - count)
+        // One that is written out and begins before that ends behind it, so it goes as a whole. It can begin with the last two of them.
+        let open = text[..<(text.index(start, offsetBy: 2, limitedBy: text.endIndex) ?? text.endIndex)].range(of: #"\u{"#, options: [.backwards, .literal])?.lowerBound
+        if let open, open < start, !scalars[open..<start].contains("}"), let close = scalars[start...].firstIndex(of: "}") { start = scalars.index(after: close) }
+        return "\u{2026}\(text[start...])"
+    }
+
     /// Without the signs that lay it out from the left, so that something can be put to it. Of the text itself they are written out.
     private static func plainItem(_ text: String, onMac: Bool) -> String {
         let item = item(onMac ? text.precomposedStringWithCanonicalMapping : text)

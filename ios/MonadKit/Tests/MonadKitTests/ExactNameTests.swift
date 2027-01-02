@@ -54,6 +54,15 @@ import Testing
         #expect(Exact.path(["\u{5D0}\u{5D1} " + long], onMac: true, atMost: 20).unicodeScalars.last == "\u{202C}")
     }
 
+    /// The sign for what is missing counts, and here too the half of a character that is written out would read as other letters.
+    @Test func theEndOfANameIsKeptWhole() {
+        let name = #"abc\u{200B}def"#
+        #expect([14, 13, 12].map { Exact.end(of: name, atMost: $0) } == [name, "\u{2026}" + #"c\u{200B}def"#, "\u{2026}" + #"\u{200B}def"#])
+        for most in 4...11 { #expect(Exact.end(of: name, atMost: most) == "\u{2026}def", "\(most)") }
+        #expect(Exact.end(of: name, atMost: 3) == "\u{2026}ef" && Exact.end(of: "def", atMost: 3) == "def")
+        #expect(Exact.end(of: "github/customer-portal", atMost: 16) == "\u{2026}customer-portal" && Exact.end(of: #"ab\u{200B}"#, atMost: 6) == "\u{2026}")
+    }
+
     @Test func asDeepAsAComputerGoes() {
         let names = (1...32).map { "\($0)" + String(repeating: "x", count: 250) }
         #expect(Exact.path(names, onMac: true) == names.joined(separator: "/"))
