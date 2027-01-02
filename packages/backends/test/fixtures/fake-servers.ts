@@ -23,6 +23,8 @@
  *   "wait ..."     one word, and the rest when the test says so (`goOn`)
  *   "drop ..."     one word, and the connection ends
  *   "crowd ..."    one word, then llama.cpp's error of a memory that several chats filled together
+ *   "cut ..."      a thought that ends at the limit of the answer. Behind an answer that was begun for it, the rest of that
+ *   "list ..."     the same with the first line of a list. Its line break comes once more with the rest, as from llama.cpp b13171
  *   "quit ..."     one word, then what llama.cpp says when it is told to stop. LM Studio passes on both in its own words
  *   anything else  "echo: <the message>" in two pieces
  */
@@ -61,6 +63,11 @@ function deltasOf(messages: Json[], hasTools: boolean): { deltas: Delta[]; finis
   if (word === "wait") return { deltas: [{ content: "one" }, "wait", { content: " two" }], finish: "stop" };
   if (word === "drop") return { deltas: [{ content: "one" }, "gone"], finish: "" };
   if (word === "quit") return { deltas: [{ content: "one" }, "quit"], finish: "" };
+  const isBegun = messages.at(-1)?.role === "assistant";
+  if (word === "list" && isBegun) return { deltas: [{ content: `${hasTools ? /\n{0,2}$/.exec(wordsOf(messages.at(-1)?.content)) : ""}2. two` }], finish: "stop" };
+  if (word === "list") return { deltas: [{ content: "1. one" }, { content: "\n" }], finish: "length" };
+  if (word === "cut" && isBegun) return { deltas: [{ content: " write the sum." }], finish: "stop" };
+  if (word === "cut") return { deltas: [{ reasoning_content: "The sum is" }, { reasoning_content: " 50, so" }], finish: "length" };
   if (word === "crowd") return { deltas: [{ content: "one" }, "crowd"], finish: "" };
   if (word === "read" && results.length === 0 && hasTools) {
     const call = (part: Json) => ({ tool_calls: [{ index: 0, ...part }] });
@@ -457,6 +464,9 @@ export function startFakeLlama(options: { models?: Record<string, FakeGguf>; rou
       }
       if (picturesIn(body.messages) > 0 && !model.vision) {
         return llamaError(500, NOT_SEEN, "server_error");
+      }
+      if (body.messages.slice(-2).every(({ role }: Json) => role === "assistant")) { // Measured on b13171.
+        return llamaError(400, "Cannot have 2 or more assistant messages at the end of the list.", "invalid_request_error");
       }
       const tools = model.tools ? body.tools : undefined;
       const [n_prompt_tokens, n_ctx] = [tokensOf(body.messages, tools), model.size];

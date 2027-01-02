@@ -111,9 +111,17 @@ def read_probe(output: str) -> tuple[str, str]:
 
 
 def providers_file(model: str, context_window: int, max_output_tokens: int) -> str:
-    """monad's providers.json, with the limits every other harness is told too."""
-    limits = {"contextWindow": context_window, "maxOutputTokens": max_output_tokens}
-    return json.dumps({"models": {f"openai-compatible/{model}": limits}})
+    """monad's providers.json, with the limits every other harness is told too.
+
+    The proxy hides which server it is, so monad is told what it would know of a
+    llama.cpp: that it goes on from an answer that was begun for the model.
+    """
+    entry = {
+        "contextWindow": context_window,
+        "maxOutputTokens": max_output_tokens,
+        "continuesAnswers": True,
+    }
+    return json.dumps({"models": {f"openai-compatible/{model}": entry}})
 
 
 def read_summary(path: Path) -> tuple[dict[str, Any], str | None]:

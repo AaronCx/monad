@@ -393,7 +393,7 @@ holdout trial may be read, and nothing of one is kept but its row.
 
 ### 4. Go on after a cut thought
 
-- Date: written 2026-12-31, before any new data. Check: made the same day, after that was committed. Run: not yet.
+- Date: written 2026-12-31, before any new data. Check: made the same day, after that was committed. Run: 2026-12-31 to 2027-01-01.
 - Seen before this was written: all results of the runs 2026-12-16, 2026-12-20 and 2026-12-21, the transcripts of their dev trials and the
   model server's log. The idea comes from them, so the dev suite is now used for the fourth time. A good result here says less than one
   for an idea from elsewhere. Only the holdout has not seen it.
@@ -534,7 +534,52 @@ holdout trial may be read, and nothing of one is kept but its row.
 - Before the first trial the built program went through Harbor with its public hello-world task and a stand-in for the model, which cut its
   first answer: the turn went on, the command ran and the task's test passed. That is no trial of this build: no task of the suites, no
   model and no row.
-- Run, and earlier runs of the same builds with the reason they do not count: not run yet.
-- Result:
-- Verdict:
+- Run: 2026-12-31 (rounds 1 and 2) and 2027-01-01 (rounds 3 to 5, begun right after the look). No earlier run of this build.
+- What happened while it ran: it stood still several times, once for five hours, because the machine with the model was used for something else
+  or the agreed time was over. In the afternoon of 2027-01-01 other work ran on the Mac that runs the trials: single test
+  files, a few builds, a test that took 18 GB of memory for five minutes, and for three minutes a loop that wrote 2.3 GB. 3 of 123 tries were
+  void and made again, 1 because the model server was taken away and 2 because the Mac was too busy. Code, settings and limits stayed as they
+  were. This rule compares each trial with itself, so no build has the slow hours to itself. They can only take time from a turn that goes
+  on. That makes a saved trial less likely. But a turn that fails all the same also uses fewer tokens then, and that makes the second
+  condition easier. It did not decide here: by the numbers below, the trials that were not saved would have had to use over 60% more
+  tokens after their event to reach 1.25 times.
+- Result, as `compare-cut.ts` printed it:
+
+  ```
+  61 of 120 trials passed, and 52 of them without an event, over 24 tasks
+  1 tasks of the dev suite left out, because they ask for more memory than Docker has: mteb-leaderboard
+  after round 2: 3 saved trials of 48, and it takes 2 to go on
+  saved trials: 9 on 5 tasks, one-sided p = 0.0313; it takes 5 tasks
+  all tokens for each passed trial, to the same trials ended at their first event: 1.09 times
+  trials with a count missing, which is held against the change: 1
+  Beside the verdict, without deciding anything:
+    median tokens per task, to the same trials ended at their first event: 1.76 times
+    time per trial, to the same: 1.34 times, 8.4 min on average; not known for 0
+    trials with an event: 38 of 120, on 11 tasks; not known for 0
+    went on after it: 36; saved in each round: 3, 0, 3, 2, 1
+    not saved: 29, with 6,430,534 tokens after the event, 127,520 in the median trial; not known for 0
+    not saved, but ended as done, with a wrong result: 2
+    the server's log and monad's own count of events differ in 2 of 120 trials
+      2026-12-31/00006: 4 answers at the limit in the log, 3 events
+      2027-01-01/00020: 2 answers at the limit in the log, 1 events
+  KEEP
+  ```
+
+- The two trials in which the log has one answer at the limit more than monad: both had an event by either count, so neither changes what was
+  counted as saved.
+- Verdict: keep, by the second rule.
+- How narrow it is: the saved trials per task are 4, 2, 1, 1 and 1. Five tasks are the fewest that can pass. Had one of the last three not
+  passed, the verdict would be drop, with p = 0.0625.
 - What it means, and what to try next:
+  - Going on with its own thought is better for this model on these tasks than giving up. Over all tasks 9 of 38
+    cut trials were saved, and in experiment 1 it was 3 of 20. The 3 of 12 of experiment 1 and the shares in the table above are of cut
+    trials on solved tasks alone. Counted that way it is 9 of 24 here. With so few trials the difference can be chance. Of the 9 saved ones, 8 had one cut answer and 1 had two. No
+    trial with three or more was saved.
+  - It does not say that monad got better on new tasks. The dev suite was used for the fourth time, and only the holdout can say that. The
+    three baselines passed 92 of 216 trials (43%) and this build 61 of 120 (51%), but on other days, so that is no comparison.
+  - It costs: 1.76 times the median tokens per task and a third more time per trial. By the first rule's token condition alone it would be
+    dropped. Two trials ended as done with a wrong result, where the old build would have said that it was cut.
+  - Where the tokens after the first cut went: 3.6 of the 6.4 million that saved nothing are of 14 trials that went on without
+    being cut again and failed all the same. 2.1 million are of the 11 trials with three cut answers or more, 0.7 million of 2 with two. Whether
+    fewer tries would do as well is a question for a new experiment. This run suggests it, so it cannot answer it too.
+  - Not looked at: another model, another server than llama.cpp, and a model that writes its calls elsewhere than its words, such as gpt-oss.
