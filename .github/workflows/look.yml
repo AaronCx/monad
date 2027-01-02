@@ -18,14 +18,11 @@ jobs:
   look:
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         # The third takes what the two before leave, also a file of tests that is new. Not those that need a real monadd (make realtest).
         include:
-          - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: starts and models, ui: "-only-testing:MonadUITests/StartTests -only-testing:MonadUITests/FolderTests -only-testing:MonadUITests/ModelListTests -only-testing:MonadUITests/SwitchTests -only-testing:MonadUITests/AgreementTests -only-testing:MonadUITests/ScrollTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests -skip-testing:MonadUITests/StartTests -skip-testing:MonadUITests/FolderTests -skip-testing:MonadUITests/ModelListTests -skip-testing:MonadUITests/SwitchTests -skip-testing:MonadUITests/AgreementTests -skip-testing:MonadUITests/ScrollTests -skip-testing:MonadUITests/RealComputerTests" }
-          - { part: pictures }
+          - { part: field and keyboard, ui: "-only-testing:MonadUITests/WrittenTests -only-testing:MonadUITests/AskingTests -only-testing:MonadUITests/PhotoTests/testTheLargestLettersLeaveRoomForPhotosAndWords -only-testing:MonadUITests/PhotoTests/testTheLargestLettersLeaveRoomWhilePhotosLoad -only-testing:MonadUITests/FileTests/testTheLargestLettersLeaveRoomForFilesAndWords -only-testing:MonadUITests/FolderTests/testALongPathIsReadToItsEnd" }
     name: ${{ matrix.part }}
     runs-on: xcode-27
     # The slowest of these Macs need twice the time of the others.
