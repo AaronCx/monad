@@ -15,6 +15,11 @@ export interface RelayHere {
   relay?: string;
   /** What they are to be told then. The job runs already, and the next command goes on from here. */
   next?: string;
+  /**
+   * The address of a server at the same port, as far as monad knows one: the name of the home was led there, or is not led here yet, or it has one of its
+   * own. monadd never takes the relay here for that one.
+   */
+  serverAt?: string;
   /** When he said so of the port at `relay`, as an ISO time. What a phone did before then shows nothing of it. */
   openedAt?: string;
   /** A phone has come in by that port since, perhaps while the home had another address. */
@@ -32,7 +37,7 @@ export function relayHereNote(path = relayHerePath()): RelayHere {
   try {
     const file = JSON.parse(readOwn(path));
     const openedAt = z.iso.datetime().safeParse(file?.openedAt).data;
-    return { relay: addressIn(file?.relay), next: addressIn(file?.next), openedAt, isTried: file?.isTried === true || undefined };
+    return { relay: addressIn(file?.relay), next: addressIn(file?.next), serverAt: addressIn(file?.serverAt), openedAt, isTried: file?.isTried === true || undefined };
   } catch {
     // Without it the relay is looked for as any other one, and the command that made it writes it anew.
     return {};

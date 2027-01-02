@@ -954,9 +954,11 @@ export class AppDoor {
     // Asked each time, because the person can install it while monadd runs, or take it away.
     const noted = (): RelayHere => relayHereNote(relayHerePath({ MONAD_HOME: dirname(this.options.configPath) }));
     const isHere = (): boolean => noted().relay === address;
-    const isOthers = (): boolean => {
+    const isServers = (): boolean => noted().serverAt === address && !isHere();
+    const jobAt = (): string | undefined => {
       const { relay, next } = noted();
-      return relay !== address && [relay, next].some((each) => each !== undefined && relayPlace(each)?.port === place.port);
+      const jobs = relay === address || next === address ? [] : [relay, next].map((each) => relayPlace(each ?? ""));
+      return jobs.find((job) => job?.port === place.port)?.host;
     };
     let said = "";
     const line = openRelayLine({
@@ -966,7 +968,8 @@ export class AppDoor {
       other: () => this.relays.find((relay) => relay.address !== address)?.line,
       ownsHere: () => (this.relayHere ?? this.presentRelay) === address,
       isHere,
-      isOthers,
+      isServers,
+      jobAt,
       onChange: ({ state, error }) => {
         this.relayHere = state === "here" ? address : this.relayHere;
         const line = `the line to the relay at ${address}`;

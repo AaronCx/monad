@@ -435,20 +435,67 @@ describe("the line", () => {
     }
   });
 
-  test("the job that phones know at another address, or at none yet, is not taken for a server that is silent", async () => {
+  test("the job is not taken for a server that is silent, where monad knows that the address is that of a server", async () => {
     const { key, port, came, lines } = await keepsOne();
-    let isOthers = true;
-    const { line, states } = open({ host: NOWHERE, port, isOthers: () => isOthers }, key);
+    let isServers = true;
+    const { line, states } = open({ host: NOWHERE, port, isServers: () => isServers }, key);
     await waitFor(() => states.length > 3, "some tries");
     expect({ kinds: [...new Set(states.map(({ state }) => state))], came: came.length }).toEqual({ kinds: ["unreachable"], came: 0 });
     // One that was started by hand can be the server's, as far as anybody knows. Once it is known whose it is, the line lets go.
-    isOthers = false;
+    isServers = false;
     await line.tryNow();
     expect({ state: line.state, lines: lines() }).toEqual({ state: { state: "here" }, lines: 1 });
-    isOthers = true;
+    isServers = true;
     await line.tryNow();
     expect(line.state).toEqual(unreachable("its name cannot be looked up"));
     await waitFor(() => lines() === 0, "the end of the line to the job");
+  });
+
+  test("a server with a number of its own is not taken for the job either, and a second address of the home is, as far as numbers tell them apart", async () => {
+    const { key, port } = await keepsOne();
+    const numbers: Record<string, string[]> = {
+      "job.example.net": ["203.0.113.5"],
+      "server.example.net": ["203.0.113.9"],
+      "home.example.net": ["203.0.113.5", "2001:db8::5"],
+      // Each computer has its own of these, so they say nothing of the home.
+      "six.example.net": ["2001:db8::9"],
+      "gone.example.net": [],
+    };
+    for (const [host, state] of [
+      ["server.example.net", "unreachable"],
+      ["home.example.net", "here"],
+      ["six.example.net", "here"],
+      ["gone.example.net", "here"],
+    ] as const) {
+      // Nobody is asked for the name itself: no label is that long.
+      const { line } = open({ host: NOWHERE, port, jobAt: () => "job.example.net", addressesOf: async (name) => numbers[name === NOWHERE ? host : name] as string[], firstWaitMs: 60_000 }, key);
+      await line.tryNow();
+      expect({ host, state: line.state.state }).toEqual({ host, state });
+      line.close();
+    }
+  });
+
+  test.skipIf(!twoAddresses)("the job and a server that the name of the home leads to are two, and each has its line, whichever stands first", async () => {
+    for (const first of [0, 1]) {
+      const job = await keepsOne();
+      const { key, port } = job;
+      const server = await keepsOne({ key, at: port, hosts: ["::1"] });
+      // The name leads to the server, or still does, and the other line has that by its number.
+      const addressesOf = async (host: string): Promise<string[]> => (host === NOWHERE ? ["::1"] : [host]);
+      const made: Array<ReturnType<typeof open> | undefined> = [];
+      const begins = async (index: number): Promise<void> => {
+        made[index] = open({ host: index === 0 ? NOWHERE : "::1", port, other: () => made[1 - index]?.line, isHere: () => index === 0, addressesOf }, key);
+        await made[index]?.line.tryNow();
+      };
+      await begins(first);
+      await begins(1 - first);
+      await Bun.sleep(500);
+      const now = made.map((one) => ({ state: one?.line.state.state, at: one?.line.stand?.address }));
+      expect({ first, now, lines: [job.lines(), server.lines()] }).toEqual({ first, now: [{ state: "here", at: "127.0.0.1" }, { state: "connected", at: "::1" }], lines: [1, 1] });
+      made.forEach((one) => one?.line.close());
+      job.relay.close();
+      server.relay.close();
+    }
   });
 
   test("the times that hold where nobody names others", async () => {

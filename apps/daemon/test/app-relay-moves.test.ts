@@ -369,14 +369,14 @@ describe.skipIf(!hasIPv6)("one of them on this computer, and the other one at th
     const server = await openRelay(home.name, { port: job.port, host: "::1" });
     home.save({ relay: at });
     const path = join(home.dir, "relay-here.json");
-    // The job runs, and no phone was told of it yet.
-    saveRelayHere({ next: at }, path);
+    // The job runs, and no phone was told of it yet. The command that made it knew that the address is that of a server.
+    saveRelayHere({ next: at, serverAt: at }, path);
     const { door } = openDoor(home.dir);
     await pairedPhone(door);
     await waitFor(() => states(door)[0] === "connected", "the line to the server");
     for (const [note, state] of [
       [{ relay: at }, "here"],
-      [{ next: at }, "connected"],
+      [{ serverAt: at }, "connected"],
     ] as const) {
       saveRelayHere(note, path);
       await door.setRelay(at);
@@ -387,6 +387,30 @@ describe.skipIf(!hasIPv6)("one of them on this computer, and the other one at th
     await waitFor(() => states(door)[0] === "unreachable", "the end of the server");
     await Bun.sleep(1_500);
     expect(states(door)).toEqual(["unreachable"]);
+  });
+
+  test("an address of this home that somebody named by hand keeps its line to the relay here, whatever address the job is to be told by", async () => {
+    // By the number that the router says, by the same number in other letters, and as a second address beside that of the person.
+    for (const note of [(port: number) => ({ next: `203.0.113.5:${port}` }), (port: number) => ({ next: `[::1]:${port}` }), (port: number) => ({ relay: `203.0.113.5:${port}` }), (port: number) => ({ next: named(port) })]) {
+      const { dir, door, port, out } = await atHome();
+      saveRelayHere(note(port), join(dir, "relay-here.json"));
+      await door.close();
+      const { door: next } = openDoor(dir);
+      await next.start();
+      await waitFor(() => states(next)[0] !== "trying", "what became of the line");
+      expect({ note: note(port), states: states(next), phone: (await out.machine()).status }).toEqual({ note: note(port), states: ["here", undefined], phone: 200 });
+    }
+  });
+
+  test("and so it is once the job's own address is called no more", async () => {
+    const { dir, door, port, out } = await atHome();
+    const number = `203.0.113.5:${port}`;
+    saveRelayHere({ relay: number }, join(dir, "relay-here.json"));
+    await door.setRelay(number);
+    expect(states(door)).toEqual(["here", "unreachable"]);
+    await door.setRelay(named(port));
+    await door.setRelay(named(port), null);
+    expect({ places: places(door), states: states(door), phone: (await out.machine()).status }).toEqual({ places: [named(port), undefined], states: ["here", undefined], phone: 200 });
   });
 
   test("the other way round, from a server that is gone to this computer, the relay that starts here is the new one's", async () => {
