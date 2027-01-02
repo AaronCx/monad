@@ -490,6 +490,11 @@ export async function isAboutHere({ home, mac }: RelayDeps, { here, server }: Re
 export async function allowHere(deps: RelayDeps, flags: RelayFlags & { name: string }): Promise<number> {
   const { terminal, home, mac } = deps;
   const say = (text: string): void => terminal.write(`${text}\n`);
+  const no = mac === undefined ? undefined : asRoot();
+  if (no !== undefined) {
+    say(`${no}\nNothing was changed.`);
+    return 1;
+  }
   const [job, address] = [mac?.job(), addressHere(notedHere(home), readNote(home))];
   if (mac === undefined || job === undefined) {
     say(mac === undefined ? NO_MAC : `There is no relay on this Mac that ${AGAIN} made. Nothing was changed.`);
@@ -506,7 +511,7 @@ export async function allowHere(deps: RelayDeps, flags: RelayFlags & { name: str
     say(
       `This lets the computer ${flags.name} have a line at the relay on this Mac. Only who has the key of that computer can use the name. The relay starts anew for it, so the lines through it break for a few seconds.`,
     );
-    const cannot = asRoot() ?? mac.cannot();
+    const cannot = mac.cannot();
     if (cannot !== undefined) {
       say(`${cannot}\nNothing was changed.`);
       return 1;
