@@ -79,7 +79,7 @@ final class WrittenTests: XCTestCase {
         task.typeText(" first")
         XCTAssert(task.waitForValue(containing: " first"))
         XCTAssert(says(Self.hasUnseen) && remove.wait(for: \.isHittable, toEqual: true, timeout: 10), "they cannot be taken out above the keyboard")
-        let edge = keyboard.standsStill().minY
+        let edge = app.keyboardEdge()
         picture("above the keyboard")
         checkItsSize(remove)
         XCTAssertLessThanOrEqual(remove.frame.maxY, edge, "the keyboard covers it")
@@ -130,7 +130,7 @@ final class WrittenTests: XCTestCase {
         let lowest = task.frame.height
         app.write((1...41).map(String.init).joined(separator: "\n"), in: task)
         XCTAssert(says("41 lines, 8 are shown"), "it does not say how long the text is")
-        let edge = keyboard.standsStill().minY, highest = task.standsStill().height, one = (highest - lowest) / 5
+        let edge = app.keyboardEdge(), highest = task.standsStill().height, one = (highest - lowest) / 5
         picture("41 lines")
         XCTAssertFalse(remove.exists, "there is nothing to take out")
         XCTAssert(start.wait(for: \.isEnabled, toEqual: true, timeout: 15) && !next.exists, "who gets it has no room")
@@ -174,6 +174,19 @@ final class WrittenTests: XCTestCase {
         XCTAssert(wanted.isHittable, "\(wanted.label) cannot be reached: \(wanted.frame)")
     }
 
+    /// The number that stands below the field is what can be seen in it.
+    private func checkThatSoManyAreShown(below bar: CGFloat) {
+        let field = message.frame, said = row.label
+        guard let words = said.range(of: #"[0-9]+ are shown"#, options: .regularExpression), let count = Int(said[words].prefix { $0.isNumber }) else {
+            return XCTFail("it does not say how many lines are shown: \(said)")
+        }
+        XCTAssert(field.minY >= bar && field.maxY <= send.frame.minY + 1, "the field is at \(field), below \(bar) and above \(send.frame)")
+        // An empty one has one row, and that height is not to be had here. A row is higher than its letters, and lower than two of them.
+        let letters = UITraitCollection(preferredContentSizeCategory: app.launchArguments.contains(Self.largestLetters[1]) ? .accessibilityExtraExtraExtraLarge : .large)
+        let one = UIFont.preferredFont(forTextStyle: .body, compatibleWith: letters).lineHeight
+        XCTAssertEqual(field.height / one, CGFloat(count), accuracy: 0.35, "it says \(count), and the field is \(field.height) high")
+    }
+
     /// A file is in the field too, and a message waits there that can start with this one.
     func testTheChatSaysItAboveSend() {
         for letters in [[], Self.largestLetters] {
@@ -181,18 +194,19 @@ final class WrittenTests: XCTestCase {
             XCTAssert(send.waitForExistence(timeout: 60) && send.wait(for: \.isEnabled, toEqual: true, timeout: 30), "nothing can be sent")
             XCTAssert(says(Self.hasUnseen), "nothing is said of the text")
             tapInTheText(message)
-            let edge = keyboard.standsStill().minY, bar = app.navigationBars.firstMatch.frame.maxY, starts = text("Sending can start what waits first.")
+            let edge = app.keyboardEdge(), bar = app.navigationBars.firstMatch.frame.maxY, starts = text("Sending can start what waits first.")
             let (file, mine) = (app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'File Report.pdf.txt'")).firstMatch, text("You: The berths of the harbour"))
             picture("above the keyboard")
             XCTAssert(send.isHittable && send.frame.maxY <= edge, "Send is out of reach: \(send.frame), and the keyboard is at \(edge)")
+            checkThatSoManyAreShown(below: bar)
+            // Who decides there stays in sight while somebody writes. With the largest letters there is no room for both.
             if letters.isEmpty {
-                for one in [row, remove, starts] {
-                    XCTAssert(one.isHittable && one.frame.minY >= bar && one.frame.maxY <= send.frame.minY + 1, "\(one) is not above Send: \(one.frame)")
-                }
-            } else {
-                for one in [starts, row, remove] { bringIntoTheBox(one) }
-                picture("the end of the box")
+                let ask = app.buttons["asking.ask"].firstMatch
+                XCTAssert(ask.isHittable && ask.frame.minY >= bar && ask.frame.maxY <= message.frame.minY, "nobody sees that Claude decides: \(ask.frame)")
             }
+            for one in letters.isEmpty ? [row, remove, starts] : [starts, row, remove] { bringIntoTheBox(one) }
+            picture("the end of the box")
+            XCTAssert(send.isHittable && send.frame.maxY <= edge, "Send is gone: \(send.frame)")
             checkItsSize(remove)
             send.tap()
             checkThatItIsShown()

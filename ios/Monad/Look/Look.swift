@@ -408,6 +408,22 @@ private struct ScrollBox<Content: View>: View {
     }
 }
 
+/// As high as what is in it. Where that is more than `height` it scrolls, and begins at its end. It is the same view either way, so a field in it keeps the
+/// keyboard.
+struct EndInSight<Content: View>: View {
+    var height: CGFloat
+    @ViewBuilder var content: Content
+    @State private var whole: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            content.frame(maxWidth: .infinity).onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { whole = $0 }
+        }
+        .defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.never)
+        .frame(height: min(whole, height))
+    }
+}
+
 extension View {
     /// Scrolls where it is higher than this, as some sentences are with very large letters. `isEndFirst`: it begins at its end, for the most important
     /// words are there. `ground`: what it stands on.

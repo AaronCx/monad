@@ -267,6 +267,7 @@ import Testing
         ]
         // And how long it is.
         #expect(WrittenWords.showsSome(41, 8) == "41 lines, 8 are shown" && WrittenWords.showsSome(2, 1) == "2 lines, 1 is shown" && WrittenWords.showsSome(1204, 3) == "1,204 lines, 3 are shown")
+        #expect(WrittenWords.showsSomeInShort(41, 2) == "2 of 41 lines" && WrittenWords.showsSomeInShort(1204, 2) == "2 of 1,204 lines")
         for (words, expected) in all { #expect(words == expected && !words.contains("\u{2013}") && !words.contains("\u{2014}")) }
     }
 }

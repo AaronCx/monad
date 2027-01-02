@@ -47,6 +47,22 @@ extension XCUIApplication {
         scrollViews.containing(.button, identifier: "start.place").allElementsBoundByIndex.first { $0.frame.height < frame.height * 0.6 }
     }
 
+    /// Where the lines above "Start" begin. Nil where there are none. From there on nothing moves with the page, and iOS calls a row behind them one that can
+    /// be tapped, while the tap is for the line in front of it.
+    var startEdge: CGFloat? {
+        let place = buttons["start.place"].firstMatch
+        guard place.exists, place.isHittable else { return startLines?.frame.minY }
+        if let lines = startLines { return lines.frame.minY }
+        let who = staticTexts.matching(NSPredicate(format: "label CONTAINS 'this message'")).firstMatch
+        return ([buttons["start.who"].firstMatch, buttons["written.shows"].firstMatch, who].filter { $0.exists } + [place]).map(\.frame.minY).min()
+    }
+
+    /// Where the keyboard begins once it stands still, with the row of words above its keys. iOS has that as a view of its own.
+    func keyboardEdge() -> CGFloat {
+        let keys = keyboards.firstMatch.standsStill().minY, words = otherElements["SystemInputAssistantView"].firstMatch
+        return words.exists ? min(keys, words.frame.minY) : keys
+    }
+
     /// On a busy Mac the keyboard does not come with the first tap, or iOS takes it away again, and the cursor with it.
     func write(_ text: String, in field: XCUIElement) {
         for _ in 0..<3 {

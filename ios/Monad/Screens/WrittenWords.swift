@@ -74,8 +74,8 @@ struct WrittenRow: View {
     @Environment(\.dynamicTypeSize) private var type
 
     private var hasUnseen: Bool { photos.unseenWords != nil }
-    private var howLong: String? { rows.flatMap { $0 > most ? WrittenWords.showsSome($0, most) : nil } }
-    var isEmpty: Bool { !hasUnseen && howLong == nil }
+    private var isLonger: Bool { rows.map { $0 > most } == true }
+    var isEmpty: Bool { !hasUnseen && !isLonger }
 
     var body: some View {
         if !isEmpty {
@@ -86,7 +86,10 @@ struct WrittenRow: View {
                     HStack(spacing: Look.Gap.small) {
                         VStack(alignment: .leading, spacing: 2) {
                             if hasUnseen { Text(verbatim: WrittenWords.hasUnseen) }
-                            if let howLong { Text(verbatim: howLong).foregroundStyle(Look.quiet) }
+                            if let rows, isLonger {
+                                Text(verbatim: isLarge ? WrittenWords.showsSomeInShort(rows, most) : WrittenWords.showsSome(rows, most))
+                                    .foregroundStyle(Look.quiet).accessibilityLabel(Text(verbatim: WrittenWords.showsSome(rows, most)))
+                            }
                         }
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         Image(systemName: "chevron.right").fontWeight(.bold).foregroundStyle(Look.quiet).accessibilityHidden(true)

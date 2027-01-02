@@ -125,12 +125,12 @@ final class PhotoTests: XCTestCase {
 
     private static let largestLetters = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
     /// Where the keyboard is once it is up.
-    private func openTheKeyboard() -> CGRect {
+    private func openTheKeyboard() -> CGFloat {
         for _ in 0..<3 {
             composer.tap()
             if app.keyboards.firstMatch.waitForExistence(timeout: 5) { break }
         }
-        let keyboard = app.keyboards.firstMatch.standsStill()
+        let keyboard = app.keyboardEdge()
         picture("above the keyboard")
         return keyboard
     }
@@ -142,13 +142,13 @@ final class PhotoTests: XCTestCase {
         let letters = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge), line = UIFont.preferredFont(forTextStyle: .body, compatibleWith: letters).lineHeight
         let field = composer.frame
         XCTAssertGreaterThanOrEqual(field.height, 2 * line - 2, "only one line is to be seen")
-        XCTAssert(field.minY >= app.frame.minY && field.maxY <= keyboard.minY, "the field is at \(field), and the keyboard at \(keyboard)")
-        XCTAssert(send.isHittable && send.frame.maxX <= app.frame.maxX && send.frame.maxY <= keyboard.minY, "Send is out of reach")
+        XCTAssert(field.minY >= app.frame.minY && field.maxY <= keyboard, "the field is at \(field), and the keyboard at \(keyboard)")
+        XCTAssert(send.isHittable && send.frame.maxX <= app.frame.maxX && send.frame.maxY <= keyboard, "Send is out of reach")
         checkItsSize(send)
         for wanted in [add] + (1...5).map({ tile($0, of: 5) }) + [element("chat.model"), add] {
             app.bringIn(wanted)
             checkItsSize(wanted)
-            XCTAssertLessThanOrEqual(wanted.frame.maxY, keyboard.minY, "\(wanted.label) is under the keyboard")
+            XCTAssertLessThanOrEqual(wanted.frame.maxY, keyboard, "\(wanted.label) is under the keyboard")
         }
     }
 
@@ -157,8 +157,8 @@ final class PhotoTests: XCTestCase {
         openThePicture("151-photos-loading", Self.largestLetters)
         XCTAssert(tile(3, of: 3).waitForExistence(timeout: 60) && text("Loading the photos.").waitForExistence(timeout: 30), "nothing says that they load")
         let keyboard = openTheKeyboard()
-        XCTAssert(composer.frame.minY >= app.frame.minY && composer.frame.maxY <= keyboard.minY, "the field is at \(composer.frame), and the keyboard at \(keyboard)")
-        XCTAssert(send.isHittable && send.frame.maxY <= keyboard.minY, "Send is at \(send.frame), and the keyboard at \(keyboard)")
+        XCTAssert(composer.frame.minY >= app.frame.minY && composer.frame.maxY <= keyboard, "the field is at \(composer.frame), and the keyboard at \(keyboard)")
+        XCTAssert(send.isHittable && send.frame.maxY <= keyboard, "Send is at \(send.frame), and the keyboard at \(keyboard)")
     }
 
     /// At a computer without text files. Where there are some, `FileTests` has it.
@@ -274,9 +274,9 @@ final class PhotoTests: XCTestCase {
 
     /// What is under the bar below, or fades before it, is out of reach.
     private func press(_ name: String) {
-        let wanted = app.buttons[name].firstMatch, place = app.buttons["start.place"].firstMatch
+        let wanted = app.buttons[name].firstMatch
         XCTAssert(wanted.waitForExistence(timeout: 15), name)
-        var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (place.exists && place.isHittable ? place.frame.minY - 22 : app.frame.maxY - 40) }
+        var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (app.startEdge.map { $0 - 22 } ?? app.frame.maxY - 40) }
         for _ in 0..<20 {
             if isThere { break }
             app.scrollOn()

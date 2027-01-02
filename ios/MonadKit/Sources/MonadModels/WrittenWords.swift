@@ -6,6 +6,8 @@ public enum WrittenWords {
     public static let hasUnseen = "This text has letters that cannot be seen."
     /// Of a text that is longer than its field. Both are rows, as the field breaks them.
     public static func showsSome(_ rows: Int, _ shown: Int) -> String { "\(FileWords.lines(rows)), \(shown) \(shown == 1 ? "is" : "are") shown" }
+    /// The same where the letters are very large, so that it has room in one line. Whoever hears it gets the other one.
+    public static func showsSomeInShort(_ rows: Int, _ shown: Int) -> String { "\(shown) of \(FileWords.lines(rows))" }
     public static let remove = "Remove them"
     /// For whoever does not see it.
     public static let removed = "They are gone."

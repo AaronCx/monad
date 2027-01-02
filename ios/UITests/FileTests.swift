@@ -264,14 +264,14 @@ final class FileTests: XCTestCase {
             composer.tap()
             if app.keyboards.firstMatch.waitForExistence(timeout: 5) { break }
         }
-        let keyboard = app.keyboards.firstMatch.standsStill(), field = composer.frame
+        let keyboard = app.keyboardEdge(), field = composer.frame
         picture("above the keyboard")
-        XCTAssert(field.minY >= app.frame.minY && field.maxY <= keyboard.minY, "the field is at \(field), and the keyboard at \(keyboard)")
-        XCTAssert(send.isHittable && send.frame.maxX <= app.frame.maxX && send.frame.maxY <= keyboard.minY, "Send is out of reach")
+        XCTAssert(field.minY >= app.frame.minY && field.maxY <= keyboard, "the field is at \(field), and the keyboard at \(keyboard)")
+        XCTAssert(send.isHittable && send.frame.maxX <= app.frame.maxX && send.frame.maxY <= keyboard, "Send is out of reach")
         for wanted in [clip] + photos + cards + [element("chat.model"), clip] {
             app.bringIn(wanted)
             checkItsSize(wanted)
-            XCTAssertLessThanOrEqual(wanted.frame.maxY, keyboard.minY, "\(wanted.label) is under the keyboard")
+            XCTAssertLessThanOrEqual(wanted.frame.maxY, keyboard, "\(wanted.label) is under the keyboard")
         }
         picture("the last of the row")
     }

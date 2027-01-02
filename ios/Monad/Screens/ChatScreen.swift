@@ -29,10 +29,19 @@ struct ChatScreen: View {
     @FocusState private var isWriting: Bool
     /// Between the bar above and the keyboard.
     @State private var room: CGFloat = 0
-    @State private var composerHeight: CGFloat = 0
+    /// What the bar at the lower edge has above the field, and what it has from there on.
+    @State private var aboveHeight: CGFloat = 0
+    @State private var belowHeight: CGFloat = 0
     /// Without what is above it.
     @State private var fieldHeight: CGFloat = 0
     @State private var askingHeight: CGFloat = 0
+    /// Of what the field is made: the photos and files, the text, and the row with what sends.
+    @State private var photosHeight: CGFloat = 0
+    @State private var textHeight: CGFloat = 0
+    @State private var buttonsHeight: CGFloat = 0
+    /// One line of the text, and one of a sentence below it.
+    @ScaledMetric(relativeTo: .body) private var row: CGFloat = 22
+    @ScaledMetric(relativeTo: .footnote) private var sentence: CGFloat = 18
     @State private var linesHeight: CGFloat = 0
     @State private var noting: QuestionItem?
     /// The photos or the files of the phone are open.
@@ -337,7 +346,24 @@ struct ChatScreen: View {
         }
     }
 
+    /// What sends is at its end, and that stays in sight. With the keyboard up the rest can be higher than what is left, and scrolls then.
     private var foot: some View {
+        // With very large letters there is no room for a part that stays.
+        let isLarge = type.isAccessibilitySize, all = room > 0 ? room - 2 * Look.Gap.small : .infinity
+        return VStack(spacing: Look.Gap.small) {
+            if !isLarge { above.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { aboveHeight = $0 } }
+            if isLarge || hasBelow {
+                EndInSight(height: max(60, isLarge ? all : all - aboveHeight - Look.Gap.small)) {
+                    VStack(spacing: Look.Gap.small) {
+                        if isLarge { above }
+                        if hasBelow { below.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { belowHeight = $0 } }
+                    }
+                }
+            }
+        }
+    }
+
+    private var above: some View {
         VStack(spacing: Look.Gap.small) {
             VStack(spacing: Look.Gap.hair) {
                 if let problem = talk.problem { ProblemLine(text: problem) }
@@ -353,32 +379,35 @@ struct ChatScreen: View {
             .onChange(of: talk.newsSoFar, initial: true) { announce(talk.takeNews()) }
             .onChange(of: talk.hold) { announce(talk.takeNews()) }
             .onChange(of: talk.askingLine == nil ? nil : talk.asking?.word) { announce(talk.spokenAsking) }
+            // It gets what the others leave.
             if let item = talk.questions.first, room > 0 { question(item) }
-            // The question gets what this leaves.
-            if hasLowerPart {
-                VStack(spacing: Look.Gap.small) {
-                    asking
-                    if !talk.showsComposer {
-                        HStack {
-                            Text(Self.isOnlyRead).font(.footnote).foregroundStyle(Look.quiet)
-                            if canStop { stop }
-                        }
-                        .padding(.vertical, Look.Gap.small)
-                    } else if hasComposer {
-                        if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
-                        composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
-                    } else if canStop {
-                        stop
-                    }
+            asking
+        }
+    }
+
+    private var below: some View {
+        VStack(spacing: Look.Gap.small) {
+            if !talk.showsComposer {
+                HStack {
+                    Text(Self.isOnlyRead).font(.footnote).foregroundStyle(Look.quiet)
+                    if canStop { stop }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
+                .padding(.vertical, Look.Gap.small)
+            } else if hasComposer {
+                if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
+                composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
+            } else if canStop {
+                stop
             }
         }
     }
 
-    private var hasLowerPart: Bool { hasComposer || canStop || talk.askingLine != nil }
+    private var hasBelow: Bool { hasComposer || canStop }
+    /// The line that says who decides, and what is between it and the next one.
+    private var askingPart: CGFloat { talk.askingLine == nil ? 0 : askingHeight + Look.Gap.small }
 
-    /// It gives way to nothing: neither to a question, nor to the keyboard, nor to large letters. There is a time of day in it.
+    /// It gives way to nothing, neither to a question nor to the keyboard. Only with very large letters it goes up, out of sight, while somebody writes: a
+    /// finger brings it back, and so does the end of writing. There is a time of day in it.
     @ViewBuilder private var asking: some View {
         if talk.askingLine != nil {
             TimelineView(.everyMinute) { _ in
@@ -409,7 +438,7 @@ struct ChatScreen: View {
     /// The card, when all of it has room: between the bar above and what is below it. Otherwise it is opened on its own screen,
     /// because a part of it that nobody sees could be the one that matters.
     private func question(_ item: QuestionItem) -> some View {
-        Capped(height: max(60, room - linesHeight - (hasLowerPart ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
+        Capped(height: max(60, room - linesHeight - askingPart - (hasBelow ? belowHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: Look.Gap.small) {
                     PermissionCard(item: item, isReadOnly: isReadOnly, among: talk.questions.map(\.id), note: talk.offersNote ? { noting = item } : nil) { yes in
@@ -430,7 +459,7 @@ struct ChatScreen: View {
     /// Before something is sent, because what waits can start with it. It never takes the place of what one writes, and leaves some for the
     /// conversation: with very large letters it scrolls.
     private func held(_ notice: String) -> some View {
-        Capped(height: max(60, (room - linesHeight - fieldHeight - (talk.askingLine == nil ? 0 : askingHeight + Look.Gap.small)) * 2 / 3)) {
+        Capped(height: max(60, (room - linesHeight - fieldHeight - askingPart) * 2 / 3)) {
             ViewThatFits(in: .vertical) {
                 heldButtons(notice)
                 // "Choose" stays in sight while some lines have room above it.
@@ -472,24 +501,28 @@ struct ChatScreen: View {
     }
 
     private var composer: some View {
-        let hasPhotos = !talk.tray.isEmpty, isLarge = type.isAccessibilitySize, most = !hasPhotos ? 6 : isLarge ? 2 : 3
+        let hasPhotos = !talk.tray.isEmpty, isLarge = type.isAccessibilitySize
         return VStack(alignment: .leading, spacing: Look.Gap.small) {
-            if hasPhotos, !isLarge { ChosenPhotos(photos: talk).scrollsSideways() }
+            if hasPhotos, !isLarge {
+                ChosenPhotos(photos: talk).scrollsSideways().onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { photosHeight = $0 }
+            }
             TextField("Message", text: $talk.draft, prompt: Text("Message").foregroundStyle(Look.quiet), axis: .vertical)
-                .accessibilityIdentifier("Message")
+                // With words in it nothing else says which field it is.
+                .accessibilityLabel("Message").accessibilityIdentifier("Message")
                 .lineLimit(1...most).foregroundStyle(Look.ink).focused($isWriting).countsRows(of: talk.draft, $rows)
-            // Whoever reads that a photo could not be loaded still has to read what sending does. In one box: with very large letters two of them would
-            // push what sends below the keyboard.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { textHeight = $0 }
+            // Whoever reads that a photo could not be loaded still has to read what sending does. In one box: two of them would leave the field no room
+            // above the keyboard.
             let starts = talk.whyNotSend == nil ? talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) : nil
             let said = [talk.underTheField(isLoading: isLoadingLong)].compactMap(\.self) + talk.fileLines + [starts].compactMap(\.self)
             let written = WrittenRow(photos: talk, rows: rows, most: most)
-            if !isLarge { written }
-            if !said.isEmpty || isLarge && !written.isEmpty {
+            if !said.isEmpty || !written.isEmpty {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {
+                    if !isLarge { written }
                     ForEach(Array(said.enumerated()), id: \.offset) { Text(verbatim: $0.element).fixedSize(horizontal: false, vertical: true) }
                     if isLarge { written }
                 }
-                .font(.caption).foregroundStyle(Look.quiet).scrolls(above: max(60, room * 0.3), on: Look.raised)
+                .font(.caption).foregroundStyle(Look.quiet).scrolls(above: sentencesHeight, on: Look.raised)
             }
             HStack(spacing: Look.Gap.small) {
                 if hasPhotos, isLarge {
@@ -524,9 +557,28 @@ struct ChatScreen: View {
                     .disabled(!talk.canSendThis).opacity(talk.canSendThis ? 1 : 0.4)
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { buttonsHeight = $0 }
         }
         .padding(.leading, Look.Gap.large).padding([.trailing, .vertical], Look.Gap.small).padding(.top, 4)
         .card()
+    }
+
+    /// What the keyboard leaves of the field for the text and the sentences below it: without its edges, the photos, what sends, and the lines above it. With
+    /// very large letters those lines go out of sight.
+    private var roomToWrite: CGFloat {
+        let isLarge = type.isAccessibilitySize, hasRow = !talk.tray.isEmpty && !isLarge
+        // A question that has no room for its card is a line of this height.
+        let question = talk.questions.isEmpty ? 0 : 60 + Look.Gap.small
+        return room - 2 * Look.Gap.small - (isLarge ? 0 : linesHeight + Look.Gap.small + askingPart + question)
+            - (2 * Look.Gap.small + 4) - (hasRow ? photosHeight + Look.Gap.small : 0) - (buttonsHeight + Look.Gap.small)
+    }
+    /// A sentence below the field has at least one line.
+    private var fewestSentences: CGFloat { max(44, sentence) }
+    private var sentencesHeight: CGFloat { max(fewestSentences, min(max(100, room * 0.3), roomToWrite - textHeight - Look.Gap.small)) }
+    /// So many rows of the text its field shows. No more than there is room for, or the line below it would name rows that nobody sees.
+    private var most: Int {
+        let highest = talk.tray.isEmpty ? 6 : type.isAccessibilitySize ? 2 : 3
+        return room > 0 ? max(2, min(highest, Int((roomToWrite - fewestSentences - Look.Gap.small) / row))) : highest
     }
 
     @ViewBuilder private var commands: some View {

@@ -27,13 +27,17 @@ final class ChoosingTests: XCTestCase {
     /// Goes on to it, or back where something above it has become shorter. With the largest letters the page is long, and a row can be higher than what is
     /// seen of it: its beginning has to be there.
     private func reach(_ wanted: XCUIElement, _ name: String) {
-        // The lines above "Start" stay where they are, and with the largest letters they begin high up and scroll in themselves.
-        var edge: CGFloat { (app.startLines ?? [app.buttons["start.who"].firstMatch, place].first { $0.exists && $0.isHittable })?.frame.minY ?? app.frame.maxY }
         // Each look takes a second on a slow Mac, so there is none after the one that found it.
         for _ in 0..<80 {
-            let edge = edge
-            if wanted.exists, wanted.isHittable, wanted.frame.minY < min(edge - 22, app.frame.maxY - 40) { return }
-            if wanted.exists, wanted.frame.maxY < app.frame.minY + 100 { goBack(above: edge) } else { app.scrollOn(above: edge) }
+            let edge = app.startEdge ?? app.frame.maxY
+            // Under the title iOS calls it one that can be tapped, and the tap takes the page to its beginning.
+            if wanted.exists, wanted.frame.maxY < app.frame.minY + 120 {
+                goBack(above: edge)
+            } else if wanted.exists, wanted.isHittable, wanted.frame.minY < min(edge - 22, app.frame.maxY - 40) {
+                return
+            } else {
+                app.scrollOn(above: edge)
+            }
         }
         XCTFail("\(name) is out of reach")
     }

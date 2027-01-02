@@ -31,7 +31,7 @@ final class StartTests: XCTestCase {
     private func press(_ name: String) {
         let wanted = app.buttons[name].firstMatch
         XCTAssert(wanted.waitForExistence(timeout: 15), name)
-        var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (place.exists && place.isHittable ? place.frame.minY - 22 : app.frame.maxY - 40) }
+        var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (app.startEdge.map { $0 - 22 } ?? app.frame.maxY - 40) }
         for _ in 0..<20 {
             if isThere { break }
             app.scrollOn()
@@ -212,7 +212,7 @@ final class StartTests: XCTestCase {
             if writes {
                 app.write(" Look at the tiles, too.", in: app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch)
                 XCTAssert(app.keyboards.firstMatch.exists)
-                XCTAssertLessThanOrEqual((next.exists ? next : start).frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "the keyboard covers the button")
+                XCTAssertLessThanOrEqual((next.exists ? next : start).frame.maxY, app.keyboardEdge() + 1, "the keyboard covers the button")
             }
             // Where there is room for it, it needs no page: then all of it has to stand right above the place.
             let hasRoom = (writes || sentence == Self.anthropic) && !next.waitForExistence(timeout: 5)

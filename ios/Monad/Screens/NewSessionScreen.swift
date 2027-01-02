@@ -145,6 +145,8 @@ struct NewSessionScreen: View {
             if !new.tray.isEmpty { ChosenPhotos(photos: new, isInOneRow: false) }
             layout {
                 TextField("What should it do?", text: $new.text, prompt: Text("What should it do?").foregroundStyle(Look.quiet), axis: .vertical).lineLimit(3...most)
+                    // With words in it nothing else says which field it is.
+                    .accessibilityLabel("What should it do?").accessibilityIdentifier("What should it do?")
                     .foregroundStyle(Look.ink).focused($isWriting).countsRows(of: new.text, $rows)
                 AddPhotosButton(photos: new, picking: $picking).padding(isLarge ? 0 : -6)
             }
