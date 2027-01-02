@@ -11,7 +11,10 @@ import {
   readAppConfig,
   readAppKeys,
   readRelayBefore,
+  type RelayHere,
   relayBeforePath,
+  relayHereFile,
+  relayHerePath,
   saveAppRelays,
   saveAppWay,
   type SessionManager,
@@ -202,8 +205,9 @@ export class AppDoor {
   private removed: { until: number; timer: ReturnType<typeof setTimeout> } | undefined;
   private closed = false;
   private lastConfigError: string | undefined;
-  /** The same of the file with the relay from before. */
+  /** The same of the file with the relay from before, and of the one with the relay on this computer. */
   private lastBeforeError: string | undefined;
+  private lastHereError: string | undefined;
   /** Asked for once: the next monadd has a name that was changed since. */
   private computerName: string | undefined;
   private readonly stopObserving: () => void;
@@ -365,6 +369,16 @@ export class AppDoor {
     }
   }
 
+  /** What is noted of the relay on this computer. That its file is refused changes where monadd calls, so it is said. */
+  private notedHere(): RelayHere {
+    const { note, refused } = relayHereFile(relayHerePath({ MONAD_HOME: dirname(this.options.configPath) }));
+    if (refused !== undefined && refused !== this.lastHereError) {
+      this.log(`monadd: ${refused}. So monadd looks for the relay on this computer as for any other one. monad relay install --here writes that file anew`);
+    }
+    this.lastHereError = refused;
+    return note;
+  }
+
   /** How the line to a relay stands that the person named. */
   private relayNow(address: string): RelayStanding {
     let keys = this.opening?.keys;
@@ -434,6 +448,10 @@ export class AppDoor {
     }
     await this.refresh();
     const line = this.relays.find(({ address }) => address === relay)?.line;
+    // The command can have changed before this who is at an address, this Mac or a server. So the one beside it looks again too.
+    for (const other of this.relays.filter((each) => each.line !== line)) {
+      void other.line.tryNow();
+    }
     if (line) {
       const { promise: late, resolve } = Promise.withResolvers<void>();
       const timer = setTimeout(resolve, RELAY_FIRST_MS);
@@ -944,6 +962,18 @@ export class AppDoor {
   private callRelay({ keys: { signPrivateKey, signKey } }: Opening, address: string, door: RelayDoor): void {
     const [place, name] = [relayPlace(address) as RelayPlace, relayName(signKey)];
     const isOld = (): boolean => address !== this.presentRelay;
+    // Asked each time, because the person can install it while monadd runs, or take it away.
+    const noted = (): RelayHere => this.notedHere();
+    const isHere = (): boolean => noted().relay === address;
+    const isServers = (): boolean => {
+      const { relay, servers = [] } = noted();
+      return relay !== address && servers.some((server) => server.address === address);
+    };
+    const jobAt = (): string | undefined => {
+      const { relay, next } = noted();
+      const jobs = relay === address || next === address ? [] : [relay, next].map((each) => relayPlace(each ?? ""));
+      return jobs.find((job) => job?.port === place.port)?.host;
+    };
     let said = "";
     const line = openRelayLine({
       place,
@@ -951,6 +981,9 @@ export class AppDoor {
       doorPort: door.port,
       other: () => this.relays.find((relay) => relay.address !== address)?.line,
       ownsHere: () => (this.relayHere ?? this.presentRelay) === address,
+      isHere,
+      isServers,
+      jobAt,
       onChange: ({ state, error }) => {
         this.relayHere = state === "here" ? address : this.relayHere;
         const line = `the line to the relay at ${address}`;
@@ -958,7 +991,7 @@ export class AppDoor {
         const old = `the old relay at ${address} does not answer. monadd goes on calling it, for phones that know only that one`;
         const now = {
           connected: `${line} stands`,
-          here: `${line} stands. It runs on this computer, and was not found at that address from here`,
+          here: `${line} stands. It runs on this computer${isHere() ? "" : ", and was not found at that address from here"}`,
           refused: isOld() ? old : `${line} is refused: it has to run with --allow ${name}. monadd tries again`,
           unreachable: isOld() ? old : `${line} does not stand: ${error}. monadd tries again`,
           trying: "",

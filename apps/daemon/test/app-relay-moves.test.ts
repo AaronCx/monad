@@ -3,7 +3,7 @@ import { lookup } from "node:dns/promises";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
-import { readAppConfig } from "@aaroncx/engine";
+import { type RelayHere, readAppConfig, saveRelayHere } from "@aaroncx/engine";
 import { RELAY_JOINED_MOST, type WaysResponse } from "@aaroncx/protocol";
 import type { RelayOptions } from "../../cli/src/relay.ts";
 import type { AppDoor, AppDoorOptions } from "../src/app/door.ts";
@@ -342,6 +342,116 @@ describe.skipIf(!hasIPv6)("one of them on this computer, and the other one at th
     await waitFor(() => states(door)[0] === "connected", "the line again", 15_000);
     expect(states(door)).toEqual(["connected", "here"]);
     expect(await hosts(near)).toEqual(["::1", "0:0:0:0:0:0:0:1"]);
+  });
+
+  test("one that somebody installed here as a job is this computer's from the start, and a server beside it never", async () => {
+    const home = tempHome();
+    const { port } = await openRelay(home.name);
+    const [job, server] = [named(port), `[::1]:${port}`];
+    home.save({ relay: server });
+    const { door, relayLines } = openDoor(home.dir);
+    const near = await pairedPhone(door);
+    // Until somebody says so it is taken for the one of the two that monadd called first.
+    await waitFor(() => states(door)[0] === "here", "the guess");
+    saveRelayHere({ relay: job }, join(home.dir, "relay-here.json"));
+    await door.setRelay(job);
+    await waitFor(() => states(door).join() === "here,unreachable", "whose relay it is");
+    await Bun.sleep(1_500);
+    expect({ places: places(door), states: states(door) }).toEqual({ places: [job, server], states: ["here", "unreachable"] });
+    expect((await near.overRelay(port, home.name).machine()).json.ways.map(({ host }: { host: string }) => host)).toEqual(["0:0:0:0:0:0:0:1", "::1"]);
+    expect(relayLines()).toContain(`monadd: the line to the relay at ${job} stands. It runs on this computer`);
+  });
+
+  test.skipIf(process.platform === "win32")("where the file with that job cannot be taken, monadd says so once, and goes on as without it", async () => {
+    const home = tempHome();
+    const { port } = await openRelay(home.name);
+    const job = named(port);
+    home.save({ relay: job });
+    const path = join(home.dir, "relay-here.json");
+    saveRelayHere({ relay: job }, path);
+    chmodSync(path, 0o666);
+    const { door, relayLines } = openDoor(home.dir);
+    await pairedPhone(door);
+    await waitFor(() => states(door)[0] === "here", "the guess");
+    await door.setRelay(job);
+    const ofIt = () => relayLines().filter((line) => line.includes(path));
+    const refused = `monadd: ${path} is writable by other users; run chmod 600 ${path}. So monadd looks for the relay on this computer as for any other one. monad relay install --here writes that file anew`;
+    expect(ofIt()).toEqual([refused]);
+    // Once it is right again and then not, that is news.
+    chmodSync(path, 0o600);
+    await door.setRelay(job);
+    chmodSync(path, 0o666);
+    await door.setRelay(job);
+    expect(ofIt()).toEqual([refused, refused]);
+  });
+
+  test("a server and that job change places at one address: a request for the same relay has monadd at the one that the phones find by now", async () => {
+    const home = tempHome();
+    const job = await openRelay(home.name);
+    const at = `[::1]:${job.port}`;
+    const server = await openRelay(home.name, { port: job.port, host: "::1" });
+    home.save({ relay: at });
+    const path = join(home.dir, "relay-here.json");
+    // The job runs, and no phone was told of it yet. The command that made it knew that the address is that of a server.
+    saveRelayHere({ next: at, servers: [{ address: at }] }, path);
+    const { door } = openDoor(home.dir);
+    await pairedPhone(door);
+    await waitFor(() => states(door)[0] === "connected", "the line to the server");
+    for (const [note, state] of [
+      [{ relay: at }, "here"],
+      [{ servers: [{ address: at, since: new Date().toISOString() }] }, "connected"],
+    ] as Array<[RelayHere, string]>) {
+      saveRelayHere(note, path);
+      await door.setRelay(at);
+      expect({ note, places: places(door), states: states(door) as unknown[] }).toEqual({ note, places: [at], states: [state] });
+    }
+    // Once the server is gone the job is not taken for it: no phone finds this computer there.
+    server.relay.close();
+    await waitFor(() => states(door)[0] === "unreachable", "the end of the server");
+    await Bun.sleep(1_500);
+    expect(states(door)).toEqual(["unreachable"]);
+  });
+
+  test("no server is taken for that job while it is silent, also where there are two and phones are told nothing of the job any more", async () => {
+    const home = tempHome();
+    // The port is free at the address of the servers, which are both away.
+    const { port, relay } = await openRelay(home.name, { host: "::1" });
+    relay.close();
+    const job = await openRelay(home.name, { port });
+    const [first, second] = [`[::1]:${port}`, named(port)];
+    home.save({ relay: first });
+    // The first one took the address of the job, and the other one came behind it.
+    saveRelayHere({ servers: [{ address: second }, { address: first, since: new Date().toISOString() }] }, join(home.dir, "relay-here.json"));
+    const { door } = openDoor(home.dir);
+    await pairedPhone(door);
+    await door.setRelay(second);
+    await Bun.sleep(2_500);
+    expect({ places: places(door), states: states(door), came: job.came.length }).toEqual({ places: [second, first], states: ["unreachable", "unreachable"], came: 0 });
+  });
+
+  test("an address of this home that somebody named by hand keeps its line to the relay here, whatever address the job is to be told by", async () => {
+    // By the number that the router says, by the same number in other letters, and as a second address beside that of the person.
+    for (const note of [(port: number) => ({ next: `203.0.113.5:${port}` }), (port: number) => ({ next: `[::1]:${port}` }), (port: number) => ({ relay: `203.0.113.5:${port}` }), (port: number) => ({ next: named(port) })]) {
+      const { dir, door, port, out } = await atHome();
+      saveRelayHere(note(port), join(dir, "relay-here.json"));
+      await door.close();
+      const { door: next } = openDoor(dir);
+      await next.start();
+      await waitFor(() => states(next)[0] !== "trying", "what became of the line");
+      expect({ note: note(port), states: states(next), phone: (await out.machine()).status }).toEqual({ note: note(port), states: ["here", undefined], phone: 200 });
+    }
+  });
+
+  test("and so it is once the job's own address is called no more", async () => {
+    const { dir, door, port, out } = await atHome();
+    const number = `203.0.113.5:${port}`;
+    saveRelayHere({ relay: number }, join(dir, "relay-here.json"));
+    await door.setRelay(number);
+    // The relay lets go of the line from before only once the new one stands.
+    await waitFor(() => states(door).join() === "here,unreachable", "whose relay it is");
+    await door.setRelay(named(port));
+    await door.setRelay(named(port), null);
+    expect({ places: places(door), states: states(door), phone: (await out.machine()).status }).toEqual({ places: [named(port), undefined], states: ["here", undefined], phone: 200 });
   });
 
   test("the other way round, from a server that is gone to this computer, the relay that starts here is the new one's", async () => {

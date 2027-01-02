@@ -26,7 +26,7 @@ async function refuseAtWork(): Promise<void> {
 
 const KEYS = new Set<string>(Object.values(PROVIDER_KEY_VARIABLES));
 /** For the commands alone. */
-const NOT_MONADDS = new Set(["MONAD_HOME", "MONAD_DAEMON_BIN", "MONAD_LAUNCHCTL_BIN", "MONAD_SYSTEMD_PROGRAMS", "MONAD_WINDOWS_PROGRAMS", "MONAD_GH_BIN", "MONAD_TAILSCALE_BIN"]);
+const NOT_MONADDS = new Set(["MONAD_HOME", "MONAD_DAEMON_BIN", "MONAD_LAUNCHCTL_BIN", "MONAD_MAC_PROGRAMS", "MONAD_SYSTEMD_PROGRAMS", "MONAD_WINDOWS_PROGRAMS", "MONAD_GH_BIN", "MONAD_TAILSCALE_BIN"]);
 
 /** What monadd would use of this terminal's environment, and does not get from who starts it. By name: a value can hold a password. */
 export async function leftOut(starter: Starter): Promise<string[]> {

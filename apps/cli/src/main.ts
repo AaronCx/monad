@@ -38,6 +38,7 @@ import { cmdNext } from "./next.ts";
 import { cmdPermissions } from "./permissions.ts";
 import { cmdProject } from "./project.ts";
 import { cmdRelay } from "./relay.ts";
+import { cmdRelayJob } from "./relay-job.ts";
 import { exitPrinted, Renderer, replayOf } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
 import { NOT_INSTALLED } from "./starter.ts";
@@ -110,6 +111,8 @@ function usage(): string {
     "                                   through the order of one that needs no ssh;",
     "                                   monad relay --help has its options, and status, allow",
     "                                   and uninstall",
+    "  relay install --here             make this Mac the relay, without a server (asks first).",
+    "                                   Your router has to let one port in, by hand",
     "  relay --allow <name> [--port N]  run a relay here, for the computers that you name",
     "                                   (port 7334); needs no monadd",
     "  project add <folder> [--name <text>] [--area]",
@@ -521,7 +524,9 @@ try {
       process.exit(
         /^(?:install|status|allow|uninstall|help)$/.test(rest[0] ?? "") || rest.includes("--help") || rest.includes("-h")
           ? await (await import("./relay-command.ts")).cmdRelayServer(rest)
-          : await cmdRelay(rest),
+          : rest[0] === "job"
+            ? await cmdRelayJob(rest.slice(1))
+            : await cmdRelay(rest),
       );
       break;
     case "permissions":

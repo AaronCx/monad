@@ -1,7 +1,6 @@
-import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { ENGINE_VERSION } from "@aaroncx/checks";
-import type { BackendHooks } from "@aaroncx/engine";
+import { type BackendHooks, inTurn as startInTurn } from "@aaroncx/engine";
 import { AcpClientBackend } from "../acp-client.ts";
 import { OPENCODE_HARNESS } from "./harness.ts";
 import { opencodeHome } from "./home.ts";
@@ -17,33 +16,10 @@ const START_LIMIT_MS = 20_000;
 
 /**
  * One start in this home after the other, also of another program of monad's: opencode makes its database with the first one, and two
- * at once break it for one of them. The turn is a lock of SQLite's, which goes with the program that has it. A start that hangs
- * holds the others up only for so long.
+ * at once break it for one of them.
  */
-export async function inTurn<T>(env: Env | undefined, signal: AbortSignal, start: () => Promise<T>): Promise<T> {
-  const turn = new Database(join(opencodeHome(env), "starting"));
-  try {
-    for (const end = performance.now() + START_LIMIT_MS; !takes(turn) && performance.now() < end; ) {
-      await Bun.sleep(20);
-      signal.throwIfAborted();
-    }
-    return await start();
-  } finally {
-    turn.close();
-  }
-}
-
-function takes(turn: Database): boolean {
-  try {
-    turn.run("BEGIN EXCLUSIVE");
-    return true;
-  } catch (error) {
-    if ((error as { code?: string }).code !== "SQLITE_BUSY") {
-      throw error;
-    }
-    return false;
-  }
-}
+export const inTurn = async <T>(env: Env | undefined, signal: AbortSignal, start: () => Promise<T>): Promise<T> =>
+  await startInTurn(join(opencodeHome(env), "starting"), { limitMs: START_LIMIT_MS, signal }, start);
 
 export interface TriedOptions {
   env?: Env;

@@ -98,6 +98,12 @@ function parsed<T>(schema: { safeParse(value: unknown): { success: true; data: T
   return result.data;
 }
 
+/** In place of a monadd that does not start, for a command that has something to do without it too: it has `why` for every answer. */
+export function noPairingControl(why: string): PairingControl {
+  const no = async (): Promise<Refusal> => ({ ok: false, status: 0, code: "no_monadd", error: why });
+  return { openPairing: no, pairing: no, confirm: no, cancel: no, revoke: no, ways: no, setHome: no, setRelay: no, devices: async () => [] };
+}
+
 export function daemonPairingControl(handle: DaemonHandle): PairingControl {
   const status = async (method: string, path: string): Promise<Answer<{ status: PairingStatus }>> => {
     const { status: code, json } = await call(handle, method, path);

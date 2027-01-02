@@ -8,6 +8,7 @@ import { everyOpencodeActionAsks } from "../../../packages/backends/test/fixture
 import { waitFor } from "../../daemon/test/helpers.ts";
 import { serverScript } from "../src/relay-server.ts";
 import { opensWindow } from "../src/windows-task.ts";
+import { compile } from "./fixtures/compile.ts";
 import { caller, computerAt, connectLine, JOINED, newKey } from "./fixtures/relay-ends.ts";
 
 /**
@@ -58,20 +59,8 @@ afterAll(async () => {
   }
 });
 
-/** Compiles an app with its own build script, into `root` instead of dist, as `as`. */
-function build(app: string, name: string, as = name): string {
-  const cwd = join(APPS, app);
-  const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
-  // The check of the Bun that builds stands in front, and has its own test.
-  const [bun, ...args] = (scripts.build as string).replace(/^.* && /, "").split(" ");
-  const outfile = join(root, as);
-  // What builds monadd is a program of its own, which takes the place as its word.
-  const argv = args.includes("src/build.ts") ? [...args, outfile] : args.map((arg) => (arg === `dist/${name}` ? outfile : arg));
-  expect([bun, argv.includes(outfile)]).toEqual(["bun", true]);
-  const { exitCode, stderr } = Bun.spawnSync([process.execPath, ...argv], { cwd });
-  expect([exitCode, exitCode === 0 ? "" : stderr.toString()]).toEqual([0, ""]);
-  return process.platform === "win32" ? `${outfile}.exe` : outfile;
-}
+/** Compiles an app into `root`, as `as`. */
+const build = (app: string, name: string, as = name): string => compile(app, name, join(root, as));
 
 /** What a command prints in the hostile directory, and whether evil.js ran. */
 function run(command: string[]): { stdout: string; preloaded: boolean } {

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appConfigPath, appKeysPath, ensureAppKeys, readAppKeys, writeAppConfig } from "@aaroncx/engine";
 import { relayName } from "@aaroncx/protocol";
@@ -302,7 +302,21 @@ What the server itself says: monad relay status ${TARGET}
     ]) {
       writeFileSync(join(home, "relay.json"), text);
       const error = await say(uninstallRelay, []).then(() => undefined, (reason: Error) => reason);
-      expect({ text, said: error?.message }).toEqual({ text, said: `${join(home, "relay.json")} is not what monad relay install wrote. Remove that file, and name the server in the command` });
+      expect({ text, said: error?.message }).toEqual({ text, said: `${join(home, "relay.json")} is not what monad relay install wrote. Remove that file, and name the server in the command, or pass --here for the relay on this Mac` });
     }
+  });
+
+  test("is asked for nothing where somebody else can have written its note: that says whom ssh calls, and which address is this Mac's", async () => {
+    const { home, say } = await installed();
+    const path = join(home, "relay.json");
+    for (const mode of [0o666, 0o620]) {
+      chmodSync(path, mode);
+      for (const command of [uninstallRelay, relayStatus]) {
+        const error = await say(command, []).then(() => undefined, (reason: Error) => reason);
+        expect({ mode, said: error?.message }).toEqual({ mode, said: `${path} is writable by other users; run chmod 600 ${path}` });
+      }
+    }
+    chmodSync(path, 0o600);
+    expect((await say(uninstallRelay, ["y"])).code).toBe(0);
   });
 });

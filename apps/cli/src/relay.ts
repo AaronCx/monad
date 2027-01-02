@@ -311,18 +311,19 @@ export function parseRelayFlags(argv: string[]): { allow: string[]; port: number
   return flags;
 }
 
-/** Runs until somebody ends it. */
-export async function cmdRelay(argv: string[]): Promise<number> {
+/** Runs until somebody ends it. `log` gets what it says where nobody sits in front of it (relay-job.ts). */
+export async function cmdRelay(argv: string[], log?: (line: string) => void): Promise<number> {
   const { allow, port } = parseRelayFlags(argv);
+  const say = log ?? console.log;
   const { promise: ended, resolve: end } = Promise.withResolvers<void>();
   process.once("SIGINT", end).once("SIGTERM", end);
-  const relay = createRelay({ allow, log: console.log });
+  const relay = createRelay({ allow, log: say });
   const at = await relay.listen(port, relayHosts()).catch((error: NodeJS.ErrnoException) => {
     throw new Error(error.code === "EADDRINUSE" ? `port ${port} is in use by another program` : `port ${port} cannot be used (${error.code ?? error.message})`);
   });
-  console.log(`The relay listens on port ${at}, for ${allow.join(", ")}. Ctrl-C ends it.`);
+  say(`The relay listens on port ${at}, for ${allow.join(", ")}.${log === undefined ? " Ctrl-C ends it." : ""}`);
   await ended;
   relay.close();
-  console.log("The relay ended.");
+  say("The relay ended.");
   return 0;
 }

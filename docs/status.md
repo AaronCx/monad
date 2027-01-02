@@ -71,6 +71,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A server by one command | `feat/relay-install` | its own pull request: `monad relay install me@server`, `status`, `allow` and `uninstall`: see below. Not tried on a rented server |
 | A server without ssh | `feat/relay-paste` | its own pull request, on top of that one: `monad relay install` leads through the order of a server, and `--paste` prints the start script for it: see below. Not tried at a provider |
 | A relay that moves | `feat/relay-moves` | built on the computer's side, its own pull request, on top of that one: monadd calls the old relay beside the new one until somebody ends that, so that no phone is lost: see below. Not tried on a rented server or with an iPhone |
+| The Mac at home as the relay | `feat/relay-here` | built on the computer's side, its own pull request, on top of that one: `monad relay install --here`, without a server and with one port that is opened in the router by hand: see below. Not tried with a router or an iPhone |
 | The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried in a simulator with monad's own relay and a real `monadd`, all on one Mac, not on an iPhone |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app's side is the next row |
 | Text files in a message, in the app | `feat/phone-files` | its own pull request: text files and PDFs, chosen in the browser of iOS, read before they are sent, and made shorter where they are too long. See below. Not on an iPhone yet |
@@ -529,6 +530,23 @@ Built 2027-01-01 on `feat/relay-moves`, on top of the two before. With another s
 
 Not tried: two rented servers, with ssh or without, and an iPhone that is out while they change. The app keeps one relay. When the line from the computer stands and the phone alone does not get to the new one, it has lost the old one, also at home, until the person makes the old one the present one again: the commands say how. What the app could do about it is in the record.
 Whoever runs the old relay, or has its address by then, can take the computer's line at the new one for a moment again and again. He reads nothing, but a phone finds nobody then. The record says why nothing is built against it.
+
+## The Mac at home as the relay
+
+Built 2027-01-01 on `feat/relay-here`, on top of the three before. `monad relay install --here` makes this Mac the relay, for who wants no server. Decision record 0023, "The Mac at home as the relay", has why, and what is worse about it than a server.
+
+- launchd runs it as `sh.monad.relay`, a job beside monadd's own: neither touches the other. It is in Apple's sandbox, in which it can read no file of the person's, write nothing, start nothing and call nobody. A test tries each of these in the profile of the installed job. Without the sandbox there is no relay.
+- macOS asks the router for the home's address, and the command says what that means: one of the home's own, one that the provider shares, a second router, or no answer. The port is opened by hand, and the command says where that is in some routers.
+- The phones are told of it only once the person has said that the port is open. Until then a relay from before goes on alone, also the one on this Mac at another port. Ctrl-C leaves it for later and loses nothing of what was named. It never claims that the port is open: in a terminal it waits until a phone came through.
+- monadd calls it at 127.0.0.1 first. The same yes switches on the door for the home network.
+- It can be ended without monadd. Where launchd does not let go of it, the command says that it goes on.
+- A new address of the home takes the place of the old one at once. Between a server and this Mac both are called until a person ends the old one, as between two servers.
+- A name that is led from the home to a server, or back, is known to be the one's or the other's: by the numbers in `relay.json`, and by the router where the home may have another one. With the same port the address goes over with the line, and comes back where monadd gets none to the new one.
+- `monad relay status` says how it runs, since when and for whom, whether monad was renewed or moved since, whether the home has another address by now, and when a phone last came through.
+- `monad relay allow <name>` lets another computer use it. While that one is at home, it gets its line only where the router leads a call from inside back in.
+
+CI has GitHub's Mac do it with the real launchd. That step has not run yet: it refuses to run on any other Mac.
+Not tried: a router, what `dns-sd` says of one, a real restart, a question of macOS's firewall, and a phone over mobile data. That monad asks the router for the port by itself is not built.
 
 ## The way through a relay, in the app
 

@@ -125,9 +125,9 @@ function decoded(bytes: Uint8Array): string {
 }
 
 /** Runs a program of the system's to its end, or for `limitMs`. It asks nobody anything. */
-export async function ask([program = "", ...args]: string[], limitMs: number, env: Record<string, string | undefined> = process.env): Promise<Said> {
+export async function ask([program = "", ...args]: string[], limitMs: number, env: Record<string, string | undefined> = process.env, cwd?: string): Promise<Said> {
   return await new Promise((resolve) => {
-    execFile(program, args, { env, encoding: "buffer", timeout: limitMs, killSignal: "SIGKILL", windowsHide: true }, (error, stdout, stderr) => {
+    execFile(program, args, { env, cwd, encoding: "buffer", timeout: limitMs, killSignal: "SIGKILL", windowsHide: true }, (error, stdout, stderr) => {
       if (typeof error?.code === "string") {
         resolve({ ok: false, out: "", says: error.message, isMissing: true });
         return;

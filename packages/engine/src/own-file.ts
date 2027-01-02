@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, fstatSync, fsyncSync, linkSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fstatSync, fsyncSync, linkSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isPathInside } from "./containment.ts";
 
@@ -34,6 +34,17 @@ export function checkOwnFile(
     console.error(`${who}: ${path} is outside your user profile; make sure only you can read and change it`);
   }
   return mode;
+}
+
+/** The text of such a file. Throws where there is none, as readFileSync does, and where checkOwnFile refuses it. */
+export function readOwnFile(path: string, who: string): string {
+  const fd = openSync(path, "r");
+  try {
+    checkOwnFile(fd, path, who);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** What Windows says of a file that another program has open. It says the same where nobody may write, so the wait is short. */
