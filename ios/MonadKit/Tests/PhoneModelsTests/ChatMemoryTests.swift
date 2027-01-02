@@ -176,8 +176,14 @@ import Testing
         let short: (String, HeadWriter.Value) = ("shortconv.l_cache", .u32(3))
         let heads: (String, HeadWriter.Value) = ("attention.head_count_kv", .u32s([0, 0, 4, 4, 0, 0, 4, 4]))
         #expect(try bytes("lfm2", [short, heads]) == 4 * 256 * 8_192 + 4 * 1_024)
-        #expect(try bytes("lfm2", [short, heads, ("attention.sliding_window", .u32(256))]) == 4 * 256 * 768 + 4 * 1_024)
-        #expect(try bytes("quark", [short, ("attention.sliding_window", .u32(256))]) == 2 * 256 * 8_192 + 6 * 256 * 768 + 6 * 1_024)
+        let states: UInt64 = 4 * 1_024
+        // What lies in the window is saved together with the states: 768 tokens at work and 256 that were saved.
+        #expect(try bytes("lfm2", [short, heads, ("attention.sliding_window", .u32(256))]) == 4 * 256 * (768 + 256) + states)
+        #expect(
+            try bytes("quark", [short, ("attention.sliding_window", .u32(256))])
+                == 2 * 256 * 8_192 + 6 * 256 * (768 + 256) + 6 * 1_024)
+        // Never more than the room, which is rounded up to 256.
+        #expect(try bytes("lfm2", [short, heads, ("attention.sliding_window", .u32(8_192))], room: 200) == 4 * 256 * (256 + 256) + states)
         // 64 x (2 + 16) numbers of 4 bytes, twice.
         #expect(try bytes("rwkv7", [("wkv.head_size", .u32(16))]) == 8 * 9_216)
         #expect(fault("lfm2", [heads]) == .missing(.shortConvolution))
@@ -210,6 +216,9 @@ import Testing
         #expect(try bytes("inkling2_loop", [("loop.count", .u32(3))]) >= (8 + 2 * 7) * 256 * 8_192)
         #expect(try bytes("glm-loop") >= (8 + 7) * 256 * 8_192)
         #expect(fault("inkling2_loop") == .missing(.loopCount))
+        // src/models/inkling2.cpp: a window next to the states, and what lies in it is saved too. Here that is the whole room again.
+        let window: [(String, HeadWriter.Value)] = [("attention.sliding_window", .u32(8_192)), ("shortconv.l_cache", .u32(3))]
+        #expect(try bytes("inkling2", window) >= 2 * 8 * 256 * 8_192)
         #expect(try !ChatMemory(of: #require(head("deepseek2"))).isExact)
     }
 

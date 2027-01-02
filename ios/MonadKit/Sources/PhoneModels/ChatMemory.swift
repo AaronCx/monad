@@ -22,6 +22,8 @@ public struct ChatMemory: Sendable, Equatable {
     let wholePerToken: UInt64
     /// Bytes for each token of the window, of all layers that have one.
     let windowPerToken: UInt64
+    /// Bytes for each token of the window that are there once more, saved together with the states.
+    let savedPerToken: UInt64
     /// Tokens that a layer with a window remembers. 0 where no layer has one.
     let window: UInt64
     /// Bytes of the small states that do not grow with the chat.
@@ -40,7 +42,8 @@ public struct ChatMemory: Sendable, Equatable {
         guard head.hasWords || !head.isComplete else { throw .noWords }
         let context = try head.positive(.context)
         let sums = if let above = recipe.above { try LayerSums(above: above, head) } else { try LayerSums(recipe, head) }
-        (wholePerToken, windowPerToken, window, states) = (sums.whole, sums.windowed, sums.window, sums.states)
+        (wholePerToken, windowPerToken, savedPerToken) = (sums.whole, sums.windowed, sums.saved)
+        (window, states) = (sums.window, sums.states)
         (longest, isExact) = (Int(context), recipe.above == nil)
     }
 
@@ -48,11 +51,13 @@ public struct ChatMemory: Sendable, Equatable {
     ///
     /// The engine rounds the room up to 256 (src/llama-context.cpp). A layer with a window keeps the window and one step, rounded
     /// in the same way, and never more than the room (src/llama-kv-cache-iswa.cpp). The states are there twice: the one at work
-    /// and the one that was saved to go back to, because a state cannot be cut shorter as the other memory can.
+    /// and the one that was saved to go back to, because a state cannot be cut shorter as the other memory can. With a state the
+    /// engine also saves the tokens that lie in the window, without the step (`state_write` in src/llama-kv-cache.cpp).
     public func bytes(room: Int) -> UInt64 {
         let room = UInt64(max(room, 0)).paddedCells
         return wholePerToken.capped(times: room)
             .capped(plus: windowPerToken.capped(times: min(room, window.capped(plus: Self.step)).paddedCells))
+            .capped(plus: savedPerToken.capped(times: min(room, window)))
             .capped(plus: states.capped(times: 2))
     }
 
@@ -64,6 +69,7 @@ public struct ChatMemory: Sendable, Equatable {
 private struct LayerSums {
     var whole: UInt64 = 0
     var windowed: UInt64 = 0
+    var saved: UInt64 = 0
     var window: UInt64 = 0
     var states: UInt64 = 0
 
@@ -96,6 +102,7 @@ private struct LayerSums {
             guard loops > 0, UInt64(layers).capped(times: loops) <= 512 else { throw .value(.loops) }
             (whole, windowed, states) = (whole.capped(times: loops), windowed.capped(times: loops), states.capped(times: loops))
         }
+        if recipe.states != .none { saved = windowed }
     }
 
     /// Every layer counts as one that remembers the whole room with the most heads and the longest numbers of any layer, and as
@@ -121,6 +128,8 @@ private struct LayerSums {
         case .looped: rows = layers.capped(times: try head.positive(.loopCount)) + 1
         }
         whole = row.capped(times: 2).capped(times: rows)
+        // Some of them have a window next to their states.
+        if let length = head.one(.window), length > 0 { (window, saved) = (length, whole) }
         let state = head.stateFromAbove(isLinear: how == .linear, key: key, value: value, memoryHeads: heads.most)
         states = state.capped(times: 4).capped(times: rows)
     }

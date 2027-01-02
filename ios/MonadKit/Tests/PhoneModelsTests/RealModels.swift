@@ -66,7 +66,8 @@ struct RealModel: CustomTestStringConvertible {
     // By hand. 11 of 24 layers have 4 heads of 128 + 128 numbers, 2,048 bytes for a token in each. 5 of them have a window of 256
     // tokens: with one step of 512 that is 768, already a multiple of 256, so 5 x 2,048 x 768 = 7,864,320 bytes in every room. The
     // other 6 take 12,288 bytes for a token. 13 layers without heads carry 2,048 x (7 - 1) numbers of 4 bytes, 638,976 bytes, and
-    // twice that is 1,277,952. With 32,768 tokens: 402,653,184 + 7,864,320 + 1,277,952 = 411,795,456.
+    // twice that is 1,277,952. The 256 tokens of the window are saved with the states, 5 x 2,048 x 256 = 2,621,440 bytes.
+    // With 32,768 tokens: 402,653,184 + 7,864,320 + 1,277,952 + 2,621,440 = 414,416,896.
     static let lfm3 = RealModel(
         name: "LFM3 1.7B", file: 1_099_627_808,
         keys: [
@@ -77,7 +78,7 @@ struct RealModel: CustomTestStringConvertible {
             ("lfm3.attention.sliding_window_pattern", .flags((0..<24).map { [4, 8, 12, 16, 20].contains($0) })),
             ("lfm3.attention.sliding_window", .u32(256)), ("lfm3.shortconv.l_cache", .u32(7)),
         ],
-        words: 128_000, memory: [411_795_456, 210_468_864, 109_805_568, 59_473_920])
+        words: 128_000, memory: [414_416_896, 213_090_304, 112_427_008, 62_095_360])
 
     // By hand. The last 20 of 35 layers read the memory of others, so 15 count. Every fifth of them sees everything: 3 layers with
     // 1 head of 512 + 512 numbers are 6,144 bytes for a token. 12 have a window of 512 tokens, with one step 1,024, and shorter
