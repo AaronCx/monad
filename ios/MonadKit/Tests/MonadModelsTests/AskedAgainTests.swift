@@ -143,6 +143,8 @@ import Testing
         try await sheet.read(onPage: row.isOnPage)
         await sheet.answers(row.answers.map { [$0.entry] })
         let looks = await sheet.looks, page = new.page?.id
+        // The button has the room for these words before anybody waits.
+        #expect(new.longestAsking == "Asking Studio" && new.askingWho == nil)
         let tap = sheet.tap()
         for (number, pause) in row.pauses.enumerated() {
             try await sheet.rests(Int64(pause))
@@ -183,6 +185,7 @@ import Testing
             return .object(fields)
         }
         let sheet = try await AskedStage([codex(FakeMachine.receiver(of: "OpenAI"))]), new = sheet.new
+        #expect(new.longestAsking == nil)
         try await sheet.read()
         sheet.stage.read.isRefused = true
         for receiver in [nil, FakeMachine.receiver(of: "OpenAI")] {

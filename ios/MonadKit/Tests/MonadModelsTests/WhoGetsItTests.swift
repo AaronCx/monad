@@ -107,12 +107,15 @@ import Testing
 
     /// The fallback and the computer's sentence of Anthropic, and no other two: also not where another one has that name.
     @Test func twoOfOneCompany() {
-        func who(_ receiver: MachineInfo.Receiver?, id: String = "claude-acp") -> WhoGetsIt {
-            Self.who(Backend(id: id, name: id, state: .ready, receiver: receiver), ModelItem(ModelChoice(id: "x/sol", name: "Sol"), on: id))
+        func who(_ receiver: MachineInfo.Receiver?, id: String = "claude-acp", _ provider: Provider? = nil, model: String = "Sol") -> WhoGetsIt {
+            Self.who(Backend(id: id, name: id, state: .ready, receiver: receiver, provider: provider), ModelItem(ModelChoice(id: "x/sol", name: model), on: id))
         }
         let (usually, anthropic) = (who(nil), who(.init(name: "Anthropic", ask: "Anthropic gets it.")))
         #expect(usually.isSameCompany(as: anthropic) && anthropic.isSameCompany(as: usually))
-        for other in [who(.init(ask: "Whoever answers there gets it.")), who(.init(name: "OpenAI", ask: "OpenAI gets it.")), who(nil, id: "codex-acp"), who(nil, id: "x-acp")] {
+        // Somebody can call a model on their own computer so.
+        let called = who(nil, id: "native:studio/sol", Self.here, model: "Anthropic")
+        #expect(Self.whom(called) == "with Anthropic")
+        for other in [who(.init(ask: "Whoever answers there gets it.")), who(.init(name: "OpenAI", ask: "OpenAI gets it.")), who(nil, id: "codex-acp"), who(nil, id: "x-acp"), called] {
             #expect(!usually.isSameCompany(as: other) && !other.isSameCompany(as: usually) && !anthropic.isSameCompany(as: other), "\(other)")
         }
         #expect(!usually.isSameCompany(as: usually))

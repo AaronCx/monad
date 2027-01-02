@@ -571,6 +571,17 @@ private actor Known: Transport {
         await stage.app.end()
     }
 
+    /// Before the line was on screen nobody has read it. So a tap takes none, and another one that comes is no news.
+    @Test func aTapBeforeTheLineWasSeenTakesNone() async throws {
+        let (stage, new) = try await claude(.anthropic)
+        new.model = new.models.first { $0.name == "Sonnet" }
+        try await say(.elsewhere, on: stage)
+        #expect(new.changeNotice == nil && !new.needsPage && !new.isReady)
+        #expect(await new.startInSight() != nil && new.page == nil)
+        #expect(stage.read.reasons == [Said.elsewhere.reason])
+        await stage.app.end()
+    }
+
     // MARK: A model of the computer itself of which it says both
 
     private static let ollama = "Ollama on Studio gets this message and all that the session reads."
