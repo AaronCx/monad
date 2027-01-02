@@ -88,7 +88,8 @@ const IDENTITY = {
 };
 
 function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).trim();
+  // Jobs on GitHub's machines hung twice in a git that a test waits for, and nobody knows why. With a limit the test is red by its name.
+  return execFileSync("git", args, { cwd, encoding: "utf8", timeout: 60_000, env: { ...process.env, ...IDENTITY } }).trim();
 }
 
 function repo(at: string): string {
