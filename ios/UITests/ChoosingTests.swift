@@ -27,15 +27,31 @@ final class ChoosingTests: XCTestCase {
     /// Goes on to it, or back where something above it has become shorter. With the largest letters the page is long, and a row can be higher than what is
     /// seen of it: its beginning has to be there.
     private func reach(_ wanted: XCUIElement, _ name: String) {
-        // The lines above "Start" stay where they are, and with the largest letters they begin high up.
-        var edge: CGFloat { [app.buttons["start.who"].firstMatch, place].first { $0.exists && $0.isHittable }?.frame.minY ?? app.frame.maxY }
-        var isThere: Bool { wanted.exists && wanted.isHittable && wanted.frame.minY < (place.exists && place.isHittable ? place.frame.minY - 22 : app.frame.maxY - 40) }
+        // The lines above "Start" stay where they are, and with the largest letters they begin high up and scroll in themselves.
+        var edge: CGFloat { (app.startLines ?? [app.buttons["start.who"].firstMatch, place].first { $0.exists && $0.isHittable })?.frame.minY ?? app.frame.maxY }
         // Each look takes a second on a slow Mac, so there is none after the one that found it.
         for _ in 0..<80 {
-            if isThere { return }
-            if wanted.exists, wanted.frame.maxY < app.frame.minY + 100 { app.swipeDown(velocity: .slow) } else { app.scrollOn(above: edge) }
+            let edge = edge
+            if wanted.exists, wanted.isHittable, wanted.frame.minY < min(edge - 22, app.frame.maxY - 40) { return }
+            if wanted.exists, wanted.frame.maxY < app.frame.minY + 100 { goBack(above: edge) } else { app.scrollOn(above: edge) }
         }
         XCTFail("\(name) is out of reach")
+    }
+
+    /// As `scrollOn`, and the other way.
+    private func goBack(above edge: CGFloat) {
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width * 0.4, dy: 120))
+        let way = min(app.frame.height * 0.45, edge - app.frame.minY - 30) - 120
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: way)), withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
+    /// With the largest letters the lines above "Start" have no room, and they begin at their end.
+    private func bringIntoTheLines(_ wanted: XCUIElement) {
+        for _ in 0..<12 {
+            guard !wanted.isHittable, let lines = app.startLines else { break }
+            let from = lines.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)), isFurther = wanted.frame.midY > lines.frame.midY
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: isFurther ? -60 : 60)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
     }
 
     private func press(_ id: String) {
@@ -64,7 +80,9 @@ final class ChoosingTests: XCTestCase {
         app.scrollOn()
         XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), "the keyboard stays")
         let line = app.buttons["start.who"].firstMatch
-        XCTAssert(line.waitForExistence(timeout: 10) && line.isHittable, "nothing says that it asks")
+        XCTAssert(line.waitForExistence(timeout: 10), "nothing says that it asks")
+        bringIntoTheLines(line)
+        XCTAssert(line.isHittable, "what says that it asks is out of reach")
         line.tap()
     }
 
@@ -88,6 +106,8 @@ final class ChoosingTests: XCTestCase {
         XCTAssert(notNow.waitForNonExistence(timeout: 10), "the page stays")
         XCTAssert(place.wait(for: \.label, toEqual: "In atlas on Studio. Nothing asks there.", timeout: 10), place.label)
         XCTAssert(app.buttons["who.skip"].firstMatch.isSelected && !app.buttons["who.ask"].firstMatch.isSelected, "the row is not marked")
+        // They stay where somebody read in them.
+        if !more.isEmpty { bringIntoTheLines(place) }
         XCTAssert(place.isHittable, "it does not stand above the button")
         XCTAssertFalse(app.buttons["start.who"].firstMatch.exists, "it still says that it asks")
         // With the largest letters who gets the message may have no room above the button. Then it is read on a page first.

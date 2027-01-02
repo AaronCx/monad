@@ -41,6 +41,12 @@ extension XCUIApplication {
         if isWriting, keyboards.firstMatch.waitForNonExistence(timeout: 3) { coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.75)).tap() }
     }
 
+    /// The lines above "Start", where they have no room and scroll in themselves. With the largest letters they begin above the middle of the screen.
+    var startLines: XCUIElement? {
+        // Never more than half of the sheet, which scrolls too.
+        scrollViews.containing(.button, identifier: "start.place").allElementsBoundByIndex.first { $0.frame.height < frame.height * 0.6 }
+    }
+
     /// On a busy Mac the keyboard does not come with the first tap, or iOS takes it away again, and the cursor with it.
     func write(_ text: String, in field: XCUIElement) {
         for _ in 0..<3 {
