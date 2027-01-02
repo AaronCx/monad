@@ -479,7 +479,7 @@ this phone at all, or is neither here nor on the computer any more, take the mes
 send the rest.
 
 A new session asks for your fingerprint after the last photo too, while its sheet, or its page about who gets
-the chat, is on screen. Until the message is out **Take back** gives you words and photos back, and in a new
+your message, is on screen. Until the message is out **Take back** gives you words and photos back, and in a new
 session **Stop** ends it before anything has started. When a photo does not get through, the message was not
 sent, and **Again** goes on with what is missing. A message behind it waits for you too, also after you took the
 one with the photos back.
@@ -511,7 +511,7 @@ pictures and layout stay behind. It is all the text in the PDF, also what its pa
 white. A picture goes as a photo. Anything else cannot go, and neither can a PDF that needs a password, does not allow
 its text to be copied or has more than 100 MB. The app says which it is.
 
-The files stand above the field beside the photos. Tap one to read exactly what is sent, or to take it out. A message has
+The files stand above the field beside the photos. Tap one to read all that is sent of it, or to take it out. A message has
 room for five photos and files, and for 256 KB of words and text files together. Of a longer file the app offers the
 beginning or the end, and the name then says that it is a part. It offers only the beginning of a PDF, and of a file of
 more than 512 KB that is not in UTF-8 or whose end cannot be read, as after a computer lost its power. It takes nothing of a
@@ -527,6 +527,19 @@ Where a message in a conversation needs your fingerprint, the card of each file 
 name, its size and how it begins, and one of the cards, or the photos, at that moment. Not all of the text: what you
 sign is the file that a tap on its card shows. A new session is signed on its sheet. The same cards stand on it, but the
 app does not check that you scrolled to each.
+
+## What you send is what you see
+
+A text from a web page or a mail can have letters that nobody can see, and an agent reads them. When your message has
+some, the app says so above **Start** or below the field and offers **Remove them**. It does not remove anything by
+itself. If you leave them in, the first tap on **Start** or Send opens your text with each of them written out, as in
+`pay\u{200B}pal`, and sends nothing. Close it, and the next tap goes. Joined emoji, line ends, every kind of blank, and
+what Hebrew, Arabic, Persian, Hindi or Thai are spelled with are no such letters. One thing is not found: a single
+variation selector behind each of many Chinese characters. A text file is never changed: the app says it of the file,
+and its text has them written out when you open it.
+
+A text that is longer than its field says how long it is, such as **41 lines, 8 are shown**. A tap shows all of it. The
+card of a text file says how many lines the file has.
 
 ## Who says yes
 
@@ -764,7 +777,9 @@ computer is not in Tailscale: its code is for the camera only, and **Leave home*
 screen gallery, and with `-only 2` those pictures whose names begin with "2".
 `-gallery 90-opencode-picked` opens a new session on a computer whose opencode has 184 models, and
 `-gallery 112-asking-keyboard` a conversation in which Claude decides. `-gallery 138-who-from-the-list` opens a new session
-on a computer that allows the phone both choices of [who says yes](#who-says-yes).
+on a computer that allows the phone both choices of [who says yes](#who-says-yes). `-gallery 186-written` opens one with
+[letters that nobody can see](#what-you-send-is-what-you-see) in its text, and `-gallery 183-who-claude` with `-failsFirst YES`
+one on a computer that refuses the first start.
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 `-handsIn 3` has **Photos** in the menu of the paper clip add three [drawn ones](#photos-in-a-message), without the picker of
 iOS, and `-handsInFiles log,report` has **Files** there add a made-up build log and the text of a
@@ -844,7 +859,7 @@ and paths.
   it is the card that counts, with the whole name, the size and the first lines, because a file can have thousands of them
   and nobody would read those at a finger. A tap on the card shows all of it. Of the cards one has to be on screen at that
   moment, since five of them can be higher than the screen. For a start the sheet in which they were chosen has to be open,
-  and photos and cards can be scrolled away there or behind the page that says who gets the chat.
+  and photos and cards can be scrolled away there or behind the page that says who gets the message.
 - What it does not know stays visible: unknown events, states and kinds are kept as they came. What it
   cannot read is shown as such, with its place in the conversation, and takes nothing else with it.
 - The same log gives the same rows, by whichever way it came: live, in pages, or with the app ended

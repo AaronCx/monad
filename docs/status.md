@@ -72,6 +72,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried in a simulator with monad's own relay and a real `monadd`, all on one Mac, not on an iPhone |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app's side is the next row |
 | Text files in a message, in the app | `feat/phone-files` | its own pull request: text files and PDFs, chosen in the browser of iOS, read before they are sent, and made shorter where they are too long. See below. Not on an iPhone yet |
+| Who gets a message, and what nobody can see in it, in the app | `feat/phone-who-gets-it` | its own pull request: right above **Start** stands who gets the message, for every AI, and before the finger the phone asks once more. A text with letters that nobody can see is shown before it goes. See below. Its screen tests and pictures are only compiled so far, and it was not tried on an iPhone |
 | Pictures for a local model in Claude Code | `feat/local-pictures` | built on the computer's side: see below. The app needs nothing new for it |
 | A trial with real models | `fix/real-models` | its own pull request: see below. On one computer with Ollama, not from a phone |
 | The next AI goes on at a limit | `feat/typed-limit`, `feat/story-for-the-next-ai`, `feat/who-answers`, `feat/the-takeover`, `feat/next-list`, `feat/own-loop-goes-on`, `feat/first-ai-back`, `feat/phone-next`, joined in `feat/next-ai` (PR #142, merged); `feat/next-says` | built on the computer's side, for a phone too (`next-v1`, and then `next-v2`): see below. The app has no screen for it yet |
@@ -379,6 +380,41 @@ Limits that remain:
 - Files do not come by pasting, by dragging or from the share sheet of another app. Mixed sessions and the words of a no have none.
 - Files that went up before a "Take back" stay on the computer until their room is needed, as photos do.
 - Whoever goes back to an app of before loses the files of messages that were not sent.
+
+## Who gets a message, and what nobody can see in it, in the app
+
+Built 2027-01-01 on `feat/phone-who-gets-it`, on top of the text files. Until now the sheet of a new session named nobody for Claude Code and Codex: it said that the computer chooses the endpoint. The computer says in its list now who gets a message, in a pull
+request of its own, and the app shows it above **Start**. [The iPhone guide](../ios/README.md#the-model-of-a-session) says what a person sees, also of [a text](../ios/README.md#what-you-send-is-what-you-see) with letters that nobody can see.
+
+| Command | Result |
+|---|---|
+| `make test` | 2,767 pass, 0 fail: 1,124 of the engine (`MonadKit`), 1,643 of what the screens show (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the made-up texts is in the release |
+| the screen tests, and the pictures 183 to 188 | only compiled: this was built where no simulator of an iPhone Duo is. Each picture of a new session with Claude Code or Codex is another one now, so all of those have to be looked at once |
+| `make realtest`, an iPhone | not tried |
+
+- **One sentence for every AI, and the question for the finger names them too.** It is the computer's own, as it came. Where the computer has not looked at Claude Code lately, or is older, the app says that Claude Code sends the message to the
+  company that it is set up with, usually Anthropic, and asks again until the computer says it, six times in all. A program that somebody put in the place of Claude Code gets no such sentence: there the app says that the computer does not say it.
+- **What was not on screen starts nothing.** All of the sentence has to have been there. Where it has no room, the button is **Next** and opens the page with it, and whoever scrolls through the lines above the button needs no page.
+- **The answer right before the finger counts.** What stands on the sheet can be minutes old. When that answer names somebody else than the person read, nothing is signed, and the new sentence is read first. From "usually Anthropic" to Anthropic
+  is no such change: it stands there for a second, and the finger follows.
+- **The app says which letters cannot be seen, and changes nothing by itself.** The first tap opens the text with each of them written out, and the one after that sends it. The rule is a narrow one of its own, because an alarm at each joined emoji
+  would teach people to tap it away. Commands and names keep the strict one, by which somebody allows something.
+- **A long text says how many rows it has**, counted as the field breaks them and beside the main thread. A file goes as it is, and the app says of it that it has such letters.
+
+What only a simulator or an iPhone can show:
+
+- Whether the sentence and the place have room above the keyboard of a folded phone at usual letters, and the row, the box and Send in a conversation.
+- Whether the field breaks a text where the count says it does. A screen test compares the two.
+- Where the cursor is after **Remove them**.
+- What dictation and a pasted picture leave in a text: iOS can put a sign for an object there, and that counts as not to be seen.
+- How much of its question iOS shows at the finger, and VoiceOver on the sheet.
+
+Limits that remain:
+
+- Nobody tells the phone who gets the next message of a chat that began before the settings of Claude Code changed, so a conversation says nothing of it.
+- A single variation selector behind each of many Chinese characters is not found, and neither are letters that only look like others.
+- The words that go with a no are not looked at.
 
 ## Claude Code on a local model
 
