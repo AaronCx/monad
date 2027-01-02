@@ -169,7 +169,7 @@ relay      HTTP/1.1 200 OK                         to the phone. From here on th
 - **A computer's name is the hash of its sign key:** `m-` and the first 32 hex digits of the SHA-256 of the 65 bytes. Nobody can take a name that is not his, nothing has to be handed out or
   stored, and the name says nothing of the computer. It is one word without a dot, for which iOS needs no exception in the app (measured in the study).
 - The computer signs a number that the relay made for this connection, so no signature serves twice, and the words before it are in no other text that monad signs. The relay's own address is not in it, because then
-  each relay would have to know it. Who carries the words of a computer to another relay gets no more than what a relay has.
+  each relay would have to know it. Who carries the words of a computer to another relay gets no more to read than what a relay has. But he can take the computer's line there, and for that time no phone gets through that one ("When the relay moves", "What gets worse").
 - **CONNECT is what an iPhone's own HTTP says to a proxy.** So the app needs no wire format of monad's for it.
 - The computer opens a new connection for each of a phone, so no connection carries two, and there is nothing to share out between them.
 - An empty line every 30 seconds from both sides says that the computer's line lives. Who heard nothing for 75 seconds takes the other for gone. A new line of the same computer takes the place of the one before, which can be
@@ -191,6 +191,7 @@ relay      HTTP/1.1 200 OK                         to the phone. From here on th
 #### monadd's side
 
 monadd keeps one line to the relay (`apps/daemon/src/app/relay-line.ts`) while the person named one and a phone is paired, and opens one more connection for each that a phone asks for. It leads that to a door of its own.
+While the relay moves to another server there are two such lines, each as it is here ("When the relay moves", below).
 
 - **A door of the relay's own:** the same TLS listener and app server as for the home network, once more, on a free port of 127.0.0.1. All that comes through the relay has one address there, so with one door for
   both the places of those that wait would be shared, and a flood on one side would take them from the other. While only the relay is on, nothing listens in the home network. What the app servers
@@ -211,7 +212,7 @@ monadd keeps one line to the relay (`apps/daemon/src/app/relay-line.ts`) while t
   away hears it too. A pairing that is open by then keeps the app listener and not the line.
 
 **Switching it on.** `"relay": "<host>:<port>"` in `app.json`, absent by default. The host is a name, an IPv4 address or an IPv6 address in brackets, and the port has to be named. `PUT /v1/app/ways` on the master listener takes
-`{"relay":"relay.example.net:7334"}` or `{"relay":null}`, one way at a time, and waits up to five seconds for the first try, so that its answer can say how it went. `relay` in the answer has the address, the computer's
+`{"relay":"relay.example.net:7334"}` or `{"relay":null}`, and one beside it ("When the relay moves"), one way at a time, and waits up to five seconds for the first try, so that its answer can say how it went. `relay` in the answer has the address, the computer's
 name there, and `state`: `nobody_paired`, `trying`, `connected`, `here` (found on this computer and not at the address), `refused` (it does not have this name), or `unreachable` with the reason in `error`. As with the
 other door, an address of Tailscale's stays in `app.json` for as long as one of the ways is on, and an older monadd refuses a file with this field: switch it off before you go back to one.
 
@@ -318,15 +319,15 @@ a server get there, without an account with us and without giving monad a key to
 - **At the end no more than was seen.** This computer reaches the relay: it began like a computer and got a number, which nothing else answers. Where it does not, monadd is not told, so nothing changes for the phones. Where monadd then gets no line, for instance because another relay answers at that address, it calls the one from before again. Where `--address` leads elsewhere than ssh does, the two may be two servers, and that is said instead of a success. For the phone there are three steps: to open the app once where it still finds the computer, to
   switch off Wi-Fi and Tailscale, and to open it again. Without the first it does not know of the relay, and without the second it would take another way.
 - **monad never sees a password.** ssh and sudo ask at the terminal. One sign-in serves for all steps: they share a connection in a folder of their own, which is ended with the command, also when its window is closed. Only where monad is killed hard does ssh keep it, for five minutes. A new password that the server wants first gets a terminal, and then a new sign-in.
-- `~/.monad/relay.json` has the server, the relay's address, and whether somebody named that, for the commands that come later. It counts for that server alone, by whatever name ssh goes there: `ssh -G` says where a name leads and calls nobody. Only the very first one is written before the server is touched. After
-  that it changes when monadd calls the new relay, so a failed install on a second server does not lose the first one.
-- **A relay that is left behind is named.** One on the server before goes on and is open to everybody, so the plan and the end say how to take it off. `uninstall --gone` is for a server that was given back: it asks nothing there.
+- `~/.monad/relay.json` has the server, the relay's address, whether somebody named that, and where a name in it led, for the commands that come later. It counts for that server alone, by whatever name ssh goes there: `ssh -G` says where a name leads and calls nobody ("Which server it is"). Only the very first one is written before the server is touched. After
+  that it changes when monadd calls the new relay, so a failed install on a second server does not lose the first one. The server from before stays in it under `before` until it is taken off or forgotten, also where no phone is paired: what runs there goes on, and nobody else would name it.
+- **A relay that is left behind is named.** One on the server before goes on and is open to everybody, so the plan and the end say how to take it off, and once the phones have heard of the new one. `uninstall --gone` is for a server that was given back: it asks nothing there.
 
 ### What gets worse
 
 - **There is a server to look after.** The system on it is the person's. monad updates neither it nor the relay by itself.
 - **Bun's version is in the script.** A new one needs new sums there, by hand.
-- **A phone that is out while the relay moves to another address** finds the computer only once it was at home or in Tailscale again, because it hears of the new one only there. It is said before the yes.
+- **A phone that is out while the relay moves to another port of the same server** finds the computer only once it was at home or in Tailscale again, because it hears of the new one only there. It is said before the yes. With another server it is not lost ("When the relay moves").
 - **Names of computers at the relay are seen by whoever can read its unit**, which is every user on that server. They open nothing.
 
 ### Considered
@@ -349,6 +350,166 @@ a server get there, without an account with us and without giving monad a key to
   systemd's, so it stays. What the step does behind that place was not seen on 22.04.
 - Tried by hand in containers without a network: the script with Debian 12 and Ubuntu 24.04 as root, with a made-up systemd, and the whole command with OpenSSH's own ssh and sshd, with a password that had to be changed first and with Ctrl-C in the middle. Not tried: a rented server, its firewalls, sudo with a password, Windows' ssh,
   and a phone.
+
+## When the relay moves
+
+Date: 2027-01-01
+Status: accepted. Built on the computer's side. Today's app takes the new relay and forgets the old one; what it could do better is below. No iPhone has tried it.
+
+### Question
+
+A phone that is out knows the relay that it heard of last, and hears of another one only from the computer. Until now monadd dropped the line to the old relay as soon as it was told of a new one. A phone that was out at that moment found nothing any more
+until it was at home or in Tailscale once. How does a person change the server without losing a phone?
+
+### Decision
+
+**monadd goes on calling the old relay beside the new one, until a person ends that.** A phone that comes through either of them hears of both.
+
+- **Nobody's clock ends it, and no phone that came through the new one does.** monadd cannot know which phone lies in a drawer. It knows what each phone heard, and says that. `monad relay uninstall` of the old one ends it, `monad device unexpose --relay <address>` of a relay that was put in by hand, and a third place (below).
+- **Two at most.** A third would be a second move while the first is not over, and each line is one more place that sees who talks when.
+- **Each line is as the one before was:** a door of its own, limits of its own, its own waits after a break. Strangers at one cannot use up the places of the other, and a server that is dead does not hold up the other line. Removing a phone, and the removal of the last one, act on both, because all doors share the devices and the log of requests that ran.
+- The old one is to go, so that it does not answer is no failure: one sentence in the log and in the lists, whatever the reason, and `monad relay status` ends with 0 when the present one stands.
+
+#### Which one a phone keeps
+
+Today's app keeps one relay: the first good one in `ways` (`MachineInfo` in `ios/MonadKit`). It drops its line to the other at once and knocks at the new one from then on. An app that knows no relay leaves out both. So the order is what counts.
+
+- **The present one is first,** and the app moves with the first answer that it gets, on whatever way.
+- **While only the old one stands, that one is first.** An app that keeps one would otherwise give away the relay that it came through for one that does not answer, as where the new server's relay is not started yet or its provider closes the port, and find nothing until it is at home. It changes back as soon as the line to the new one stands. monadd sees only its own way to the new relay and not
+  the phone's: a port that is closed for the phone alone can still cost it its way, and that is why the steps at the end of `monad relay install` have the person try it before the old one goes.
+- **For the app, later:** keep both, in the order of the answer; knock at the first and then at the second; and forget one only when the other has answered yes once. The answer needs nothing new for it.
+
+#### What monadd knows of a phone
+
+- `heard`: the relay that was first in the last answer to `GET /app/v1/machine` that went out to this phone. That is the one that an app with one place keeps. It stands with the phone in the database (`app_devices.relay`) and is written when it is another one than before.
+- `cameAt`: when it last came through each relay (`app_came_through`), written at most once a minute for a phone and a relay, as `last_seen_at` is. Both go with the phone.
+- **Nobody is asked to wait for `cameAt`.** A phone with Tailscale on takes that first and never comes through a relay, so it would look lost for ever. What the person waits for is "has heard of the new relay", and the time is there for the try.
+- That an answer went out means that monadd handed on all of it. It can still get lost on the way, and then the phone says the same again a moment later.
+
+`monad device list` says it for each phone, with the command that ends the old line, for as long as there are two. So do `monad relay status` and the end of `monad relay install`. The command stands there only where the old line can go:
+
+| How the two stand | What is said |
+|---|---|
+| both stand | end the old one once each phone has heard of the new one |
+| the new one was found on this computer only, and no phone came through it yet | try it first with a phone that is out, and how to go back |
+| only the old one answers | leave it. Where it was found on this computer at the port of both, it can be the new one: then end it, otherwise leave it |
+| only the new one answers | a phone hears of it only at home or with Tailscale on. End the old one with `--gone` if it is gone for good, and what to do if its server still runs |
+| neither answers | end the old one with `--gone` if it is gone for good, and the same about its server while a phone has not heard of the new one |
+
+Before a line ends stands whether the other one answers, and behind it how that one stands. Of a phone for which nothing is noted that helps, it says that monadd does not know what it has heard of. That is so after an update, and where a phone heard last of a relay that is called no more. The second kind finds nobody until it is at home or in Tailscale,
+and monadd cannot tell the two apart. So such a phone is named, and nobody is told that it hears of the new one wherever it is.
+
+**What is said of a server depends on its relay.** Only while the line to it stands is it known that the server runs. Of every other one it is said with an "if": that it costs something, that what monad put there is open, and that somebody there sees who talks when. An ordered server that got another address looks like a second one that is silent,
+so the words to delete one that does not answer leave out the server that the new relay is on.
+
+**The app keeps one relay.** With the first answer that has the new one in front it gives up the old one, and it asks only when it is opened, or when somebody pulls its list down. So the steps say to leave an open app and to open it again, and what to do when the phone does not get through the new one:
+name the old one again, and open the app once at home or with Tailscale on. At home alone it would only hear of the new one once more.
+
+#### What changes which one
+
+| The person names | monadd calls then |
+|---|---|
+| another place, while a phone is paired | the new one, and the present one as the old one |
+| another place, while no phone is paired | the new one alone: nobody knows the other |
+| the old place | the two change places, and neither line ends |
+| the same place | the same as before |
+| a third place | the new one and the present one. The oldest goes. Where only the oldest still answers and a phone heard last of that one, the commands keep the oldest, and the present one goes: such a phone can come through no other. Where no phone did, the present one stays, also while it does not answer. A phone of which monadd has noted nothing is named, and turns nothing round: nobody knows whether the oldest helps it, and every other one would lose its way. Before the yes stands which phones that costs their way; where there is none, that stands there |
+| another port of the same server, by `install --port` | the new port, and the old one from before if there is one. The relay itself has moved, so at the port from before nobody is left to call. A phone that knows only that one is lost until it is at home, as before, and that is said |
+| the same server and port by another name | the new name alone: a phone that knows the other name still gets there. Where nobody answers at that one any more, as when the server got another address, no phone does, and that is said instead |
+
+monadd itself refuses a third place with 409 `relay_still_needed` while a phone needs the oldest, unless the request says with `before` which one is to stay. The commands do that behind the yes.
+
+`PUT /v1/app/ways` takes `{"relay":"<host>:<port>","before":"<host>:<port>","calls":["<host>:<port>"]}` too, with null for none beside it. `calls` are the relays that monadd called when the person was asked, the present one first. Where it calls others by now it answers 409 `relay_changed` and changes nothing: otherwise a question that
+was open in one terminal would bring back what somebody ended in another, or end what somebody named there. So `calls` can also go without `before`, and with `{"relay":null}`, and the commands send it with every request. Where no phone is paired at the question they leave out `before`: one can be paired until the yes, and then monadd keeps the relay that it knows.
+A monadd that can call only one relay calls those words invalid and is told without them. Where a phone could lose something by that, the command has ended before. Such a monadd compares nothing, so the command asks it once more right before: where it calls another relay by now, or a phone was paired since that knows the one that would go, it is told nothing.
+Between that look and the request a small gap stays, in which a change by another window is lost. Only a newer monadd closes it. Without `before` the table holds. `relayBefore` in the answer is the old one, as `relay` is the present one, and `relays` in `GET /v1/app/devices` has what each phone knows.
+
+**All of this is the same for a server that was ordered** ("A server without ssh"), and both ways go by the same lines (`relay-reach.ts`). Only the time is another one. Between the first question and the new relay's first answer lie an order, a person's pause and up to ten minutes of waiting. So what becomes of the relays of now
+is found out twice: before the order, because that costs something, and when the address is there. The second time the person reads it, and is asked, only where it is something else by then. What monadd calls at that moment is what goes along as `calls`. Nothing is asked during the wait: if somebody changes the relays in it, monadd answers 409,
+the address is still in the note, and the same command goes on with it. Whoever goes on with an order on another day reads first what becomes of the relay that he has by then.
+
+#### How it ends
+
+- `monad relay uninstall <old>` ends that line, takes what monad put on the server, and leaves the new one. `monad relay uninstall <new>` leaves the old one, which is the place again. Before the yes stands which phones that hits. Without a server named it changes nothing while there are two, and says of each how it ends. `--gone` does the same for a server that is there no more.
+- `monad device unexpose --relay` ends both and names them. With an address it ends that one.
+- **A server that was ordered ends at its provider,** and nothing of that needs ssh. It is deleted there, unless another computer of the person's uses it, and then `monad relay uninstall <address> --gone` ends the line. The way back to it is `monad relay install --address <address>`.
+- `~/.monad/relay.json` has the server from before under `before`, until it is taken off or forgotten. So the commands that end a line can name the right server. An order that is still open stands beside both. `uninstall` without a server says which ones there are, and how each of them ends. `monad relay status` also names a server from before that monadd calls no more.
+  A command that writes this file reads it again behind its question and changes only its own part: an order waits for minutes, and another window can note something in them.
+- **What another window did while a command asked stands.** An order that was noted there is not replaced: the command says so and changes nothing. `uninstall --gone` says the same where the order came to its relay meanwhile, because then there is a line to end that nobody was asked about.
+- **Two servers with one address** are in that file when a name of the person's own was led from the old one to the new one. The address is the new one's then, and the line to it stays when the old one is taken off. The phones find the new one by what they know already, so nobody waits with the old one.
+  monadd looks the name up again only when its line ends, so it can stand at the old server until that is taken off.
+
+#### Which server it is
+
+A name can lead to another server by now. So `relay.json` keeps under `at` the numbers to which it led when the relay was seen there, for each of the two relays and for an order. An address that is a number needs none.
+
+- **One function says whether two are the same server** (`isOnePlace` in `relay-note.ts`). It compares those numbers, and never where the name of a server in the note leads today. A number that nobody named is where ssh itself went, so a word for ssh that leads to another number by now is another server. A server of ssh that the note does not place goes by the host that ssh is given, or by where ssh goes for it.
+- **What is printed for a server is looked up at that moment.** Where its name leads to none of its numbers any more, or the note has two by that name, the commands call it by its number: `monad relay uninstall root@203.0.113.5`, or `203.0.113.5 --gone` without ssh. Who is to delete a server at its provider reads the number there too, because by the name he would find the new one.
+- **The old name ends nothing of the new server.** A command can be older than the move, or come with `--yes`. Where the note has a word for ssh as that of one server and ssh gets to another one in the note with it, `uninstall` says how each of the two ends and changes nothing. `--gone` does the same with a name that two have.
+- **A note has no `at`** where it is from an older monad, which passes over that word in a newer note too, and where ssh goes to the server another way than phones, as through a VPN. Then the same address is taken for the same server, unless its word for ssh is another public number. Nobody can know whether the name led to another one until now, and the text says so.
+  Only a relay there that knows this computer settles it. Otherwise a server that only the person can end stays in the note, also where `uninstall` by ssh found nothing.
+- **A server that got another address under its old name looks like a second one.** The commands say "if it still runs" of the one before, and `--gone` has this computer forget it. A name that somebody gave with `--address` stays with the word for ssh where both lead to the new number.
+- **An order goes by its name as long as it is open.** Who corrects where that leads goes on with the same order, and reads to which number it led before: a server can run there.
+
+Which relay a phone finds is another question. It looks the name up today, so there the commands do the same: at one port of one place there is one relay, whatever it is called.
+
+#### Where it stands
+
+`app.json` is strict: a monadd that does not know a field refuses the whole file, and then no phone gets in. So the old place is no field of it. It stands in `~/.monad/relay-before.json`, with the present one that it was written for, and counts only while `app.json` still names that. Two files cannot be written at once, so the file is a list: while `app.json` is being written it has one entry for the relay that stood there and one for the next, and a stop in between loses neither.
+Where nobody can read it, monadd says so once in its log, and the line that it has goes on. The next start calls the present one alone, because nobody can say which the other was. A monadd from before this leaves the file alone and calls the present relay,
+which is what it always did; the newer one calls both again. If somebody named another relay in between, the old file counts for nothing. That older monadd is recognised by the list of devices, which has no `relays` from it. The commands then refuse to change the server while a phone is paired, before anything is done there, because that monadd would drop the old line.
+
+#### Two addresses of one relay
+
+A relay keeps one line for a computer, the last that came. With two names of the same relay the two lines would push each other out for ever. So a line whose address leads to where the other one stands already counts as standing and waits until that one ends.
+
+#### A relay on this computer
+
+Where nobody is at the address, monadd looks for the relay at the same port of this computer, because a router may not lead back in. With two relays at one port that is a guess, and a wrong one is bad: the line to a server that does not answer yet would push out the one that stands here, pass for standing, and every phone would hear of the server alone.
+So a line takes the relay here only when it can be its own:
+
+- **The other line stands elsewhere:** monadd asks the relay here as a phone would. Only when that says that this computer is not there is it another relay than the other line's.
+- **The other line stands here:** it is that one's.
+- **Neither stands:** it belongs to the one that was found here last (`here` in `relay-before.json`), and otherwise to the present one. Both lines begin at once when monadd starts, so that a relay that answers at its address is known by then.
+
+**A line that found its relay here goes on trying the address,** at most a minute apart, and moves there when somebody answers. A server that was away for a moment is found again that way.
+
+Where the old one was found here before the new one was named at the same port, nobody can tell whose the relay here is. The old line keeps it, so no phone is lost, and the list says what to do in each case.
+
+### What gets worse
+
+- **The old relay goes on seeing** when phone and computer talk, and from which addresses, until the person ends it. It is said where he decides, before the yes and at the end.
+- **The old server stays open to everybody** for as long as its relay runs, and costs what it costs. The commands say how to take the relay off, or that the server is to be deleted at the provider.
+- **Two kept connections** instead of one, with a sign of life every 30 seconds on each.
+- **A person can forget it.** Each `monad device list` says it again, and nothing else does.
+- **Another port of the same server** still loses a phone that is out.
+- **Whoever answers at the old address can keep phones out of the new relay.** The computer signs the relay's number and not the relay's address, so he can hand a number of the new relay to the computer, take its line there with the answer, and do it again each time. He can read nothing and answer nothing: the TLS and the keys of the phone and the computer are not his.
+  As long as the old relay is the person's own, that is nobody. It becomes somebody when the server is given back and the line to it stays, so the commands and the README say to end it then. To bind the proof would change what computer and relay say to each other, each relay would have to know by which addresses it is called, and the relays that run already would let nobody in.
+- **A phone that does not get through the new one has given up the old one,** and finds it again only after the person went back and opened the app at home or with Tailscale on.
+- **A server that is gone before the next one is there** helps no phone that is out. It is said before the yes.
+
+### What the app should do later
+
+- Keep each relay that `ways` names, and try them in that order. Give one up only when an answer that came through another one does not name it any more. Then a try that fails costs nothing.
+- Ask for the computer's ways again while its settings are open, also when it knows a relay. Then nobody has to leave the app and open it again.
+
+Until then the computer's side says what to do, and nothing in `ways` has to change for it.
+
+### Considered
+
+- **End the old line by itself** after some days, or when every phone came through the new one: the one phone that it is for is the one that was away for that long, and the second never happens with Tailscale on.
+- **A field in `app.json`:** see "Where it stands".
+- **Any number of relays:** nobody asked for it, and the app has one place.
+- **The old one ends when every phone has heard:** heard is what monadd sent, and not that the phone gets there. The person tries it once, and then ends it.
+
+### Tests
+
+- `apps/daemon/test/app-relay-moves.test.ts`: two real relays on loopback and a made-up phone. Who hears what in which order, each row of the table, a phone that knew only the old one, a flood at one beside a phone at the other, a dead old relay, a removed phone on both, a start with both, an old file and one that nobody can read, two addresses of one relay, a relay on this computer at the port of both, and a request from before somebody else's change.
+- `apps/cli/test/relay-moves.test.ts`: every command against a real monadd, with made-up servers whose relays are real ones, and with relays that were put in by hand. What is said while one of the two does not answer, before the yes and behind it.
+- `apps/cli/test/relay-order-moves.test.ts`: the same with servers that were ordered, the new one, the old one and both. An order as the third, one whose old server was deleted, what somebody changes between the question and the relay's first answer, an order that is open beside two relays, and the end of each of them while the other one stays.
+- `apps/cli/test/relay-names.test.ts`: a name that leads to another server by now, from each kind of server to each other kind, with a note that says where it led and with one that does not, and each command that is printed for the old one. Both servers are on loopback, at another number each.
+- `apps/cli/test/relay-meanwhile.test.ts`: what another window noted or ended while a command asked, also with a monadd that can call one relay only and compares nothing. It is made up: no test runs an older monadd.
+- `packages/engine/test/relay-before.test.ts` and `devices.test.ts`: the file, with a stop between its writes, and what is kept of a phone. `apps/daemon/test/relay-line.test.ts`: two lines to one relay, and whose a relay on this computer is.
 
 ## Pairing at home
 
@@ -503,7 +664,9 @@ The one command above needs somebody who can sign in to a server. Who has never 
 - **The way into the form is the person's to choose,** because monad cannot know where the form is. Who sits at a phone with a terminal has another clipboard than the computer. There monad asks the terminal to take it (OSC 52, in tmux by tmux's own command). No terminal says whether it did, so monad says that it cannot know, and how the two ends of the script look. The last way is a file or the text itself.
 - **It waits for a relay that answers** at each port that the script could have taken, for ten minutes. When none does it says what to look at, the most likely first. A relay that does not know this computer is not taken for its own. Without a phone monadd calls nobody, so then the command itself proves at the relay who it is, once.
 - **The address is noted before the wait,** in `relay.json` beside the relay that monadd calls now. So a second order that fails does not lose the first relay, and the same command goes on after Ctrl-C.
-- **A server is known by where its name leads,** and not by how it is written. The end of an install advises a name of the person's own for a server that is a number so far. Who gives it one is not told that the same server was left behind and is to be deleted. What becomes of the relay from before is said, and asked, when the address is there: only then it is known whether that is another one. Who orders a new server reads it before the order, which costs something.
+- **One order is noted at a time, and none is forgotten without a word,** because that server costs something. Who says no to going on with it reads how it ends. Another order takes its place only behind a question that says so, also where the person said no to the first one already, and the way back to a server that is noted as a relay leaves it alone.
+- **A server is known by its numbers,** and not by how it is written ("Which server it is"). The end of an install advises a name of the person's own for a server that is a number so far. Who gives it one is not told that the same server was left behind and is to be deleted. What becomes of the relay from before is said, and asked, when the address is there: only then it is known whether that is another one. Who orders a new server reads it before the order, which costs something.
+- **The new server becomes the relay beside the one from before,** and not in its place, so a phone that is out is not lost ("When the relay moves"). Whether the running monadd can call two is found out before the order.
 - Without a terminal nothing is asked and nothing is changed: it says what to run.
 
 ### What gets worse

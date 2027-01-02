@@ -8,7 +8,8 @@ import { type DaemonInfo, relayName, type RelayStanding } from "@aaroncx/protoco
 import { bootDaemon, ownPort, type TestDaemon } from "../../daemon/test/helpers.ts";
 import { daemonPairingControl, type PairingControl } from "../src/app-control.ts";
 import { askRelay, isPublic, placeText } from "../src/relay-ask.ts";
-import { installRelay, parseRelayServerFlags, uninstallRelay } from "../src/relay-install.ts";
+import { parseRelayServerFlags } from "../src/relay-command.ts";
+import { installRelay, uninstallRelay } from "../src/relay-install.ts";
 import type { RelayDeps } from "../src/relay-reach.ts";
 import { createRelay } from "../src/relay.ts";
 import { serverScript } from "../src/relay-server.ts";
@@ -220,8 +221,9 @@ Nothing was changed.
 It leaves port ${old}. Each other computer that uses it has to be told: monad device expose --relay 127.0.0.1:8443
 `);
     expect(text).not.toContain("fetch Bun");
-    expect(text).toContain("It calls the relay at old.example.net:7334 now, and will not any more. A phone that is out at this moment does not find this computer until it is at home or in Tailscale once,");
-    expect(text).toContain("\nIf that one is on another server, it goes on running there until you stop it.\n");
+    // With a phone that could know that one it is another matter: relay-moves.test.ts.
+    expect(text).toContain("It calls the relay at old.example.net:7334 now, and will not any more. No phone is paired that could know that one.\n");
+    expect(text).toContain("\nIf the relay at old.example.net:7334 is on another server, it goes on running there until you stop it.\n");
   });
 });
 

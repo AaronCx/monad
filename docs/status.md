@@ -70,6 +70,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A relay of one's own | `feat/relay` | built on the computer's side, its own pull request: `monad relay`, and monadd's line to one: see below. The next row uses it |
 | A server by one command | `feat/relay-install` | its own pull request: `monad relay install me@server`, `status`, `allow` and `uninstall`: see below. Not tried on a rented server |
 | A server without ssh | `feat/relay-paste` | its own pull request, on top of that one: `monad relay install` leads through the order of a server, and `--paste` prints the start script for it: see below. Not tried at a provider |
+| A relay that moves | `feat/relay-moves` | built on the computer's side, its own pull request, on top of that one: monadd calls the old relay beside the new one until somebody ends that, so that no phone is lost: see below. Not tried on a rented server or with an iPhone |
 | The way through a relay, in the app | `feat/phone-relay` | its own pull request: see below. Tried in a simulator with monad's own relay and a real `monadd`, all on one Mac, not on an iPhone |
 | Text files in a message | `feat/files` | built on the computer's side (`files-v1`): see below. The app's side is the next row |
 | Text files in a message, in the app | `feat/phone-files` | its own pull request: text files and PDFs, chosen in the browser of iOS, read before they are sent, and made shorter where they are too long. See below. Not on an iPhone yet |
@@ -498,7 +499,7 @@ Built 2027-01-01 on `feat/relay-install`. `monad relay install me@server` makes 
 - `monad relay allow <name>` lets one more computer in, and `monad relay status` says each computer's name and how the relay stands. `monad relay uninstall --gone` has this computer forget a server that is there no more.
 - A step of CI makes GitHub's Ubuntu machine the server, with the real systemd, ufw and Bun, and takes it off again. What the service may not do is looked at there.
 
-Not tried: a rented server and its provider's firewall, sudo that asks for a password, the ssh of Windows, and a phone through such a relay. A relay that moves to another address is not found by a phone that is out until that was at home once more.
+Not tried: a rented server and its provider's firewall, sudo that asks for a password, the ssh of Windows, and a phone through such a relay. A relay that moves to another port of its server is not found by a phone that is out until that was at home once more.
 
 ## A server without ssh
 
@@ -507,10 +508,27 @@ Built 2027-01-01 on `feat/relay-paste`, on top of the one command. A provider's 
 - It is the script of before, `relay-server.sh`, with one more word, `start`: no second copy of any rule. Packed and without its comments it is about 14 KB, and a test holds it below the 16 KB that some providers take, with ten computers in it too.
 - A new server has no ssh to say what went wrong, so each step that needs the network or `apt` is tried up to 30 times, ten seconds apart, and the last line in `/var/log/cloud-init-output.log` says what to do. A run that fails leaves nothing, or the relay that was there before, and a second one changes nothing. A firewall of the server's that is not `ufw` stays as it is, and the log says so, with what to run.
 - The command waits up to ten minutes for a relay at 443 or 7334, and then does what it does after the ssh way. The address is noted first, so Ctrl-C loses nothing. A name of one's own for the same server is known to be that: nobody is told to delete the server that he goes on using.
+- With a relay there already, the new server becomes the relay beside that one, as with ssh ("A relay that moves", below). What becomes of the one from before is said before the order, and again when the address is there and it is something else by then.
 - `status`, `allow` and `uninstall` say what to do for a server that monad never signed in to. With ssh to it after all they work as before.
 
 Tried by hand in containers without a network, with Debian 12 and Ubuntu 24.04: the script as root, without an environment and with no input, where `apt` was at work and the name could not be looked up at first, and a second time. Ubuntu also with rules of iptables such as Oracle's, with a second run beside the first one, and ended in the middle. systemd, `apt-get`, `iptables` and `curl` were made up there. CI runs it on GitHub's Ubuntu with the real ones, but for `apt`, because curl is there.
 Not tried: a provider's form, a server that really starts for the first time, and whether the terminals of phones take the script into their clipboard.
+
+## A relay that moves
+
+Built 2027-01-01 on `feat/relay-moves`, on top of the two before. With another server, whether a person signs in there with ssh or ordered it, monadd calls the new relay and goes on calling the old one, until the person ends that. Decision record 0023, "When the relay moves", has the rules and why.
+
+- A phone that comes through either one hears of both, and today's app takes the first and gives up the other. That is the new one, and the old one for as long as only that one stands.
+- A relay on this computer at the port of both is not taken for the one that was named when it can be the other one's, and a line that found its relay only here goes on trying the address.
+- `monad device list`, `monad relay status` and the end of `monad relay install` say for each phone whether it has heard of the new relay, when it came through, and which command ends the old line, or why that should wait: the new one does not answer, or was found on this computer only. Before one of the two ends stands whether the other one answers.
+- `monad relay uninstall <server>` ends the one and leaves the other, whichever it is, also with `--gone`. `monad device unexpose --relay` ends both, and with an address only that one. A server that was ordered is deleted at the provider first, and then `--gone` ends the line to it.
+- At most two. A third server takes the place of the oldest after a yes, which names the phones that have heard of no later one. Where only the oldest still answers and a phone heard last of that one, the oldest stays and the present one goes.
+- Whoever changes the relays in one window while another one asks or waits loses nothing by that: monadd is told what it called at the question, and `relay.json` is read again before it is written. An older monadd cannot compare that, so the command looks again right before its request.
+- Two servers are not taken for one where a name was led from the first to the second: `relay.json` keeps the numbers to which it led when the relay was seen there, and the commands go by those. What they print for the old one has its number, and its name ends nothing of the new one. Where a note does not have the numbers, the text says what nobody can know.
+- The old place stands in a file of its own, `relay-before.json`, which an older monadd does not read, so going back to one is no worse than before. With an older monadd running the commands refuse to change the server while a phone is paired.
+
+Not tried: two rented servers, with ssh or without, and an iPhone that is out while they change. The app keeps one relay. When the line from the computer stands and the phone alone does not get to the new one, it has lost the old one, also at home, until the person makes the old one the present one again: the commands say how. What the app could do about it is in the record.
+Whoever runs the old relay, or has its address by then, can take the computer's line at the new one for a moment again and again. He reads nothing, but a phone finds nobody then. The record says why nothing is built against it.
 
 ## The way through a relay, in the app
 

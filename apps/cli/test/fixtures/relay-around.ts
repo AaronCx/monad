@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RelayStanding, WaysResponse } from "@aaroncx/protocol";
 import { removeDir } from "../../../../packages/backends/test/fixtures/remove-dir.ts";
-import type { Answer, PairingControl } from "../../src/app-control.ts";
+import type { Answer, Beside, PairingControl } from "../../src/app-control.ts";
 import type { RelayDeps } from "../../src/relay-reach.ts";
 import { Ssh } from "../../src/ssh.ts";
 import { FakeServer } from "./fake-server.ts";
@@ -81,4 +81,32 @@ export function scripted(relay?: RelayStanding, answers: { devices?: number; way
     devices: async () => Array.from({ length: answers.devices ?? 0 }, () => ({})),
   } as unknown as PairingControl;
   return { control, told };
+}
+
+/**
+ * One that calls two relays. As the real one it compares what it called when the person was asked, and keeps the present one beside a new one while a
+ * phone is paired. An older one can call only one, and takes no word about another.
+ */
+export function scriptedTwo(calls: string[] = [], { phones = 0, isOlder = false } = {}) {
+  const state = { calls, phones };
+  const told: Array<{ relay: string | null; beside?: Beside }> = [];
+  const standing = (address?: string): RelayStanding | undefined => (address === undefined ? undefined : { address, state: "connected" });
+  const ways = (): Answer<{ ways: WaysResponse }> => ({ ok: true, ways: { home: false, relay: standing(state.calls[0]), relayBefore: standing(state.calls[1]) } as unknown as WaysResponse });
+  const control = {
+    ways: async () => ways(),
+    setRelay: async (relay: string | null, beside?: Beside) => {
+      told.push({ relay, beside });
+      if (isOlder && beside) {
+        return { ok: false, status: 400, code: "invalid_request", error: "the body is another one" };
+      }
+      if (beside && beside.calls.join() !== state.calls.join()) {
+        return { ok: false, status: 409, code: "relay_changed", error: "the relays are others by now" };
+      }
+      const before = beside?.before === undefined && state.phones > 0 && !isOlder ? state.calls[0] : beside?.before;
+      state.calls = relay === null ? [] : [relay, ...(before && before !== relay ? [before] : [])];
+      return ways();
+    },
+    devices: async () => Array.from({ length: state.phones }, (_, at) => ({ id: String(at), name: "Pocket", ...(isOlder ? {} : { relays: state.calls.map((address) => ({ address, heard: true })) }) })),
+  } as unknown as PairingControl;
+  return { control, told, state };
 }

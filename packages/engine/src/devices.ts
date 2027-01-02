@@ -27,6 +27,8 @@ export interface DeviceRecord {
   login?: string;
   /** This computer's address as the code of its pairing had it: it stands in every text that the phone signs, for good. */
   address?: string;
+  /** The relay, "<host>:<port>", that the last answer to this phone had first. Absent when that one had none, or nobody has noted it yet. */
+  relay?: string;
   pairedAt: string;
   lastSeenAt?: string;
   revokedAt?: string;
@@ -73,6 +75,9 @@ export type AuditKind = (typeof AUDIT_KINDS)[number];
 /** Which phones may choose each word: a table for each, so that who has one does not have the other. */
 const MAY: Record<Unasked, string> = { auto: "app_may_auto", skip: "app_may_skip" };
 
+/** When a phone last came through each relay. It goes with the phone, like those. */
+const CAME = "app_came_through";
+
 /** What an audit row may say. Never a secret: no pairing secret, nonce or digits. */
 export type AuditDetail = Record<string, string | number | boolean>;
 
@@ -99,6 +104,7 @@ interface DeviceRow {
   machine_keys: string | null;
   pairing_id: string | null;
   address: string | null;
+  relay: string | null;
 }
 
 interface AuditRow {
@@ -125,6 +131,7 @@ function rowToDevice(row: DeviceRow): DeviceRecord {
     pairingId: row.pairing_id ?? undefined,
     login: row.login ?? undefined,
     address: row.address ?? undefined,
+    relay: row.relay ?? undefined,
     pairedAt: row.paired_at,
     lastSeenAt: row.last_seen_at ?? undefined,
     revokedAt: row.revoked_at ?? undefined,
@@ -134,7 +141,7 @@ function rowToDevice(row: DeviceRow): DeviceRecord {
 
 export class DeviceStore {
   private readonly db: Database;
-  /** When last_seen_at was last written per device, so a busy phone is not a write per request. */
+  /** When last_seen_at was last written per device, and for each relay that it came through, so a busy phone is not a write per request. */
   private readonly touched = new Map<string, number>();
 
   constructor(options: { dbPath: string }) {
@@ -162,7 +169,8 @@ export class DeviceStore {
         request_key TEXT,
         machine_keys TEXT,
         pairing_id TEXT,
-        address TEXT
+        address TEXT,
+        relay TEXT
       );
       CREATE TABLE IF NOT EXISTS app_audit (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,13 +189,19 @@ export class DeviceStore {
         public_key TEXT NOT NULL,
         allowed_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS ${CAME} (
+        device_id TEXT NOT NULL,
+        relay TEXT NOT NULL,
+        came_at TEXT NOT NULL,
+        PRIMARY KEY (device_id, relay)
+      );
       CREATE TABLE IF NOT EXISTS app_numbers (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         dropped INTEGER NOT NULL
       );
     `);
-    // A table from before the proof on both sides, or from before the address stood with the phone.
-    for (const column of ["request_key", "machine_keys", "pairing_id", "address"]) {
+    // A table from before the proof on both sides, or from before the address or the relay stood with the phone.
+    for (const column of ["request_key", "machine_keys", "pairing_id", "address", "relay"]) {
       addColumn(this.db, "app_devices", `${column} TEXT`);
     }
     this.revokeTokenDevices();
@@ -309,11 +323,11 @@ export class DeviceStore {
     return this.isActive(device.id);
   }
 
-  /** Revokes an active device, and takes with it what the computer allowed it. Undefined when it is unknown or revoked already. */
+  /** Revokes an active device, and takes with it what the computer allowed it and noted of its ways. Undefined when it is unknown or revoked already. */
   revoke(id: string, by: "computer" | "self", now = new Date()): DeviceRecord | undefined {
     const result = this.db
       .transaction(() => {
-        for (const table of Object.values(MAY)) {
+        for (const table of [...Object.values(MAY), CAME]) {
           this.db.query(`DELETE FROM ${table} WHERE device_id = $id`).run({ id });
         }
         return this.db
@@ -412,16 +426,48 @@ export class DeviceStore {
       .immediate();
   }
 
+  /** Whether what `key` stands for was noted a moment ago. If not, it is from now on. */
+  private isNoted(key: string, now: Date): boolean {
+    const last = this.touched.get(key);
+    if (last !== undefined && now.getTime() - last < TOUCH_EVERY_MS) {
+      return true;
+    }
+    this.touched.set(key, now.getTime());
+    return false;
+  }
+
   /** Notes that a device was seen; written at most once a minute per device. */
   touch(id: string, now = new Date()): void {
-    const last = this.touched.get(id);
-    if (last !== undefined && now.getTime() - last < TOUCH_EVERY_MS) {
+    if (this.isNoted(id, now)) {
       return;
     }
-    this.touched.set(id, now.getTime());
     this.db
       .query("UPDATE app_devices SET last_seen_at = $now WHERE id = $id AND revoked_at IS NULL")
       .run({ id, now: now.toISOString() });
+  }
+
+  /** Notes which relay an answer to this device had first. Written only when that is another one than in the answer before. */
+  heardOf(id: string, relay: string | undefined): void {
+    if (this.get(id)?.relay !== relay) {
+      this.db.query("UPDATE app_devices SET relay = $relay WHERE id = $id").run({ id, relay: relay ?? null });
+    }
+  }
+
+  /** Notes that a device came through this relay; written at most once a minute for each of the two. */
+  comesThrough(id: string, relay: string, now = new Date()): void {
+    if (!this.isNoted(`${id} ${relay}`, now)) {
+      this.db
+        .query(
+          `INSERT OR REPLACE INTO ${CAME} (device_id, relay, came_at)
+           SELECT id, $relay, $now FROM app_devices WHERE id = $id AND revoked_at IS NULL`,
+        )
+        .run({ id, relay, now: now.toISOString() });
+    }
+  }
+
+  /** When a device last came through this relay, or undefined. */
+  cameThrough(id: string, relay: string): string | undefined {
+    return this.db.query<{ came_at: string }, { id: string; relay: string }>(`SELECT came_at FROM ${CAME} WHERE device_id = $id AND relay = $relay`).get({ id, relay })?.came_at;
   }
 
   audit(kind: AuditKind, options: { deviceId?: string; detail?: AuditDetail } = {}, now = new Date()): void {

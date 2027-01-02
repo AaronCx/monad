@@ -172,6 +172,41 @@ describe("DeviceStore", () => {
     expect(store.get(id)?.lastSeenAt).toBe(later.toISOString());
   });
 
+  test("knows which relay a phone heard of last, and when it last came through each, and writes neither at each request", () => {
+    const dbPath = tempDbPath();
+    const store = openDevices(dbPath);
+    const { id } = pair(store);
+    const other = pair(store, "Other");
+    const [old, next] = ["203.0.113.5:443", "relay.example.net:443"];
+    const start = new Date("2026-12-16T10:00:00.000Z");
+    expect({ heard: store.get(id)?.relay, came: store.cameThrough(id, old) }).toEqual({ heard: undefined, came: undefined });
+    // SQLite's own count of what another handle on the file wrote.
+    const reader = new Database(dbPath, { readonly: true });
+    closers.push(() => reader.close());
+    const written = () => reader.query<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version;
+    const versions = new Set([written()]);
+    for (let second = 0; second < 60; second += 1) {
+      store.heardOf(id, old);
+      versions.add(written());
+      store.comesThrough(id, old, new Date(start.getTime() + second * 1_000));
+      versions.add(written());
+    }
+    expect(versions.size).toBe(3);
+    store.comesThrough(id, next, new Date(start.getTime() + 2_000));
+    store.comesThrough(id, old, new Date(start.getTime() + 61_000));
+    expect([store.cameThrough(id, old), store.cameThrough(id, next)]).toEqual(["2026-12-16T10:01:01.000Z", "2026-12-16T10:00:02.000Z"]);
+    store.heardOf(id, next);
+    expect(store.active().map(({ relay }) => relay)).toEqual([next, undefined]);
+    // An answer without a relay: the app has none any more.
+    store.heardOf(id, undefined);
+    expect(store.get(id)?.relay).toBeUndefined();
+    expect(store.cameThrough(other.id, old)).toBeUndefined();
+    store.revoke(id, "computer");
+    expect(store.cameThrough(id, old)).toBeUndefined();
+    store.comesThrough(id, old, new Date(start.getTime() + 600_000));
+    expect(store.cameThrough(id, old)).toBeUndefined();
+  });
+
   test("keeps an audit, oldest first, and still reads what a monadd with tokens wrote", () => {
     const store = openDevices();
     store.audit("pairing_opened", { detail: { pairing: "p1" } });

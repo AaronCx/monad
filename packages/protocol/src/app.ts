@@ -336,6 +336,8 @@ export type ChallengeResponse = z.infer<typeof ChallengeResponseSchema>;
  *
  * `home`: its door for the network that both are in, on `port` at each of `hosts`, which are IPv4 addresses, and a name in ".local"
  * as the last. `relay`: from anywhere, through the relay at `host` and `port`, which a phone asks with HTTP CONNECT for `name`.
+ * There can be two of the kind `relay` while it moves, and then a phone that keeps one takes the first: that is the present one, unless only the
+ * one from before stands.
  * `tailnet`: `https://<host>:<port>` in the person's Tailscale network, with an ordinary certificate. Only a phone hears of it that
  * signs another address: one that was paired before the computer had this one.
  */
@@ -418,6 +420,11 @@ export const DeviceSummarySchema = z.object({
   keyKind: KeyKindSchema,
   pairedAt: z.iso.datetime(),
   lastSeenAt: z.iso.datetime().optional(),
+  /**
+   * In the list of devices, while monadd calls a relay, and absent from a monadd that can call only one. `heard` is true for the one that the
+   * last answer to this phone had first: an app that keeps one relay keeps that. `cameAt` is when the phone last came through it.
+   */
+  relays: z.array(z.object({ address: RelayAddressSchema, heard: z.boolean(), cameAt: z.iso.datetime().optional() })).optional(),
 });
 export type DeviceSummary = z.infer<typeof DeviceSummarySchema>;
 
@@ -464,9 +471,16 @@ export type ForbidResponse = z.infer<typeof ForbidResponseSchema>;
 
 /**
  * Body of PUT /v1/app/ways, which switches one of monad's own ways (decision record 0023): whether the door for the home network may be
- * open, or where the relay is, with null for none.
+ * open, or where the relay is, with null for none. Another relay than before is called beside that one while a phone is paired. `before`
+ * says which one is called beside it instead, and null is none: to end one of two, or where the relay itself has moved. `calls` are those that monadd
+ * called when the person was asked, the present one first. It changes nothing where it calls others by now: what somebody ended meanwhile does not come back,
+ * and what somebody named meanwhile does not end.
  */
-export const SetWaysRequestSchema = z.union([z.strictObject({ home: z.boolean() }), z.strictObject({ relay: RelayAddressSchema.nullable() })]);
+export const SetWaysRequestSchema = z.union([
+  z.strictObject({ home: z.boolean() }),
+  z.strictObject({ relay: RelayAddressSchema.nullable(), calls: z.array(RelayAddressSchema).optional() }),
+  z.strictObject({ relay: RelayAddressSchema, before: RelayAddressSchema.nullable(), calls: z.array(RelayAddressSchema) }),
+]);
 export type SetWaysRequest = z.infer<typeof SetWaysRequestSchema>;
 
 /**
@@ -485,13 +499,14 @@ export type RelayStanding = z.infer<typeof RelayStandingSchema>;
 /**
  * Answer of GET and PUT /v1/app/ways: what the person switched on, and the ways that phones are told of now. `closed` says why the door
  * for the home network is not open although it may be: nobody is paired, or `cannot_open` with what is in its way, which is tried again.
- * `relay` is there while one is switched on.
+ * `relay` is there while one is switched on, and `relayBefore` while monadd calls the one from before too.
  */
 export const WaysResponseSchema = z.object({
   home: z.boolean(),
   ways: z.array(WaySchema),
   closed: z.object({ code: z.enum(["nobody_paired", "cannot_open"]), error: z.string() }).optional(),
   relay: RelayStandingSchema.optional(),
+  relayBefore: RelayStandingSchema.optional(),
 });
 export type WaysResponse = z.infer<typeof WaysResponseSchema>;
 

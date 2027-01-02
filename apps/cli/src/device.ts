@@ -1,11 +1,11 @@
-import { appConfigPath, ensureAppConfig, writeAppConfig } from "@aaroncx/engine";
+import { appConfigPath, ensureAppConfig, monadStateDir, writeAppConfig } from "@aaroncx/engine";
 import { type DeviceSummary, MachineNameSchema } from "@aaroncx/protocol";
 import { daemonPairingControl, type PairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { exposeDoor, parseExposeFlags, tailscaleForExpose, unexposeDoor } from "./expose.ts";
 import { exposeHome, homeLine, unexposeHome } from "./home-door.ts";
 import { pairDevice } from "./pair.ts";
-import { exposeRelay, relayLine, unexposeRelay } from "./relay-way.ts";
+import { exposeRelay, relayLines, unexposeRelay, whoHeard } from "./relay-way.ts";
 import { displayText, localTime, nameKey } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
 
@@ -32,7 +32,9 @@ export function deviceUsage(): string {
     "  expose --relay <host:port> [--yes]",
     "                              have monadd call a relay of yours (monad relay), through which",
     "                              paired phones come from anywhere, without Tailscale (asks first)",
-    "  unexpose [--home | --relay] undo one of them",
+    "  unexpose [--home | --relay [<host:port>]]",
+    "                              undo one of them. While the relay moves monadd calls two, and",
+    "                              with the address of one only that one ends",
   ].join("\n");
 }
 
@@ -54,12 +56,12 @@ export function aligned(rows: string[][]): string[] {
   );
 }
 
-export async function listDevices(control: PairingControl, terminal: Terminal): Promise<number> {
+export async function listDevices(control: PairingControl, terminal: Terminal, home = monadStateDir()): Promise<number> {
   const devices = await control.devices();
   terminal.write(devices.length === 0 ? "No phone is paired. monad device pair pairs one.\n" : `${deviceTable(devices).join("\n")}\n`);
   // An older monadd knows no ways, and says so.
   const now = await control.ways();
-  for (const line of now.ok ? [...homeLine(now.ways), ...relayLine(now.ways)] : []) {
+  for (const line of now.ok ? [...homeLine(now.ways), ...relayLines(now.ways), ...(await whoHeard(now.ways, devices, home))] : []) {
     terminal.write(`${line}\n`);
   }
   return 0;
@@ -198,11 +200,13 @@ export async function cmdDevice(argv: string[]): Promise<number> {
       if (rest.length === 1 && rest[0] === "--home") {
         return await unexposeHome({ control: daemonPairingControl(await ensureDaemon()), terminal });
       }
-      if (rest.length === 1 && rest[0] === "--relay") {
-        return await unexposeRelay({ control: daemonPairingControl(await ensureDaemon()), terminal });
+      if (rest[0] === "--relay" && (rest.length === 1 || (rest.length === 2 && rest[1] !== "--home"))) {
+        // Read as `expose` reads it, so that both take the same address for one relay.
+        const address = rest.length === 1 ? undefined : parseExposeFlags(rest).relay;
+        return await unexposeRelay({ control: daemonPairingControl(await ensureDaemon()), terminal, address });
       }
       if (rest.length > 0) {
-        throw new Error("monad device unexpose takes no arguments but --home or --relay, one at a time");
+        throw new Error("monad device unexpose takes no arguments but --home or --relay, one at a time, and behind --relay the address of one");
       }
       return await unexposeDoor({ ...tailscaleForExpose(), terminal });
     case undefined:

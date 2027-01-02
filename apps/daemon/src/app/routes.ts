@@ -86,8 +86,11 @@ export interface AppServices {
   version: string;
   mixedEnabled?: boolean;
   machineName(): string;
-  /** The ways to this computer that are open now, besides the address that this phone knows. */
-  ways(device: DeviceRecord): Way[];
+  /**
+   * The ways to this computer that are open now, besides the address that this phone knows, for the answer that `reply` takes: once that is
+   * out, the phone has heard of them.
+   */
+  waysFor(device: DeviceRecord, reply: Reply): Way[];
   devices: DeviceStore;
   pairings: PairingBook;
   nonces: NonceBook;
@@ -364,7 +367,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
         version: ctx.services.version,
         capabilities: [...APP_CAPABILITIES, ...(ctx.services.mixedEnabled ? [MIXED_APP_CAPABILITY] : [])],
         backends,
-        ways: ctx.services.ways(device(ctx)),
+        ways: ctx.services.waysFor(device(ctx), ctx.reply),
       };
       ctx.reply.json(200, body);
     },

@@ -488,6 +488,8 @@ A phone can pair there too, with a code that has the computer's home addresses i
 
 Where the person named a relay (`relay` in `app.json`, none by default), a phone gets to them from anywhere, without Tailscale either (record 0023, "The relay"). `relay-line.ts` keeps a line
 to it while a phone is paired, and joins each connection that a phone asks for there to one more TLS door with an app server of its own, on loopback only. The relay is `monad relay`, a program that anybody can run and that cannot read what passes.
+While the relay moves to another server there are two such lines with a door each, until the person ends the old one (record 0023, "When the relay moves"). The old place is in `relay-before.json` (`packages/engine/src/relay-before.ts`), and `DeviceStore` keeps which
+relay each phone was told first, and when it came through each.
 
 Phone and computer prove themselves to each other, and there is no token. A phone makes two P-256 keys for each pairing:
 a request key, which signs every request, and an approval key behind the fingerprint, which besides signs what changes
@@ -613,7 +615,7 @@ record 0014 has the rules, "Reading".
 The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE /v1/app/pairing/<id>`,
 `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`; when they fit, the answer has the four digits that the person
 types on the phone), `GET /v1/app/devices`, `DELETE /v1/app/devices/<id>`, `GET` and `PUT /v1/app/ways` (the door for the home network,
-`{"home":true}`, and the relay, `{"relay":"<host>:<port>"}`), and since milestone 3b `GET` and
+`{"home":true}`, and the relay, `{"relay":"<host>:<port>"}`, or `{"relay":null}`, with `"calls"` for those that were called when the person was asked, and for a relay with `"before"` too, the one that is called beside it), and since milestone 3b `GET` and
 `POST /v1/projects` and `DELETE /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), for the registered folders and
 the areas, which only the computer calls.
 The schemas of both are in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, the
@@ -660,7 +662,7 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   or a relay is on, `unexpose` keeps the address, because an older monadd checks every request with it.
 - `monad device expose --relay <host:port> [--yes]` and `unexpose --relay` (`relay-way.ts`) have monadd call a relay, or none, through the same
   route. The first says what that means, asks, and prints the `monad relay` line to run on the relay's machine, which has this computer's name in it,
-  unless the line stands already.
+  unless the line stands already. With another relay than before monadd calls both; `unexpose --relay <host:port>` ends one of them.
 - `monad device pair [--name <text>]` (`pair.ts`) needs a terminal on stdin and stdout. It opens a
   pairing, draws the link as a QR code (`qr.ts`, byte mode, level L or M; `qr-terminal.ts`, half blocks,
   black on white from the fixed part of the 256-colour palette, 69 columns and 35 lines for a typical link, a
@@ -679,12 +681,14 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   command") put the same relay on a server with Debian or Ubuntu, over the person's own ssh (`ssh.ts`, `MONAD_SSH_BIN` for tests). What is done
   there is one script for sh, `relay-server.sh`, and `install --show` prints it. `relay-text.ts` makes the relay one text while monad is built, from
   `relay.ts` itself, so it may import nothing that a server has not: `@aaroncx/protocol/keys`, `@aaroncx/protocol/relay` and
-  `@aaroncx/engine/sockets` are for that, and have no package behind them. `~/.monad/relay.json` has the server, the relay's address and
-  whether somebody named that with `--address`. It is of the relay that monadd calls, so an install on a second server that fails leaves it.
+  `@aaroncx/engine/sockets` are for that, and have no package behind them. `~/.monad/relay.json` has the server, the relay's address,
+  whether somebody named that with `--address`, and the numbers to which a name in it led, by which `isOnePlace` tells one server from another. It is of the relay that monadd calls, so an install on a second server that fails leaves it. Behind one that
+  works the server from before is in it under `before`, until `uninstall` (`relay-note.ts`).
 - `monad relay install` without a server (`relay-order.ts`, decision record 0023, "A server without ssh") leads through the order of one, and
   `--paste` prints the start script for it (`relay-paste.ts`): `relay-server.sh` again, packed, with its word `start`. What both ways have in
-  common is in `relay-reach.ts`, which has monadd call the relay and sees that it has its line. `relay.json` then has no server, and until the
-  relay answered the address that was ordered (`relay-note.ts`).
+  common is in `relay-reach.ts`: what becomes of the relays that monadd calls now, in words for before the yes, and then to have monadd call the
+  new one and see that it has its line. `relay.json` then has no server, and until the relay answered the address that was ordered, under `ordered`
+  and beside the relays that are there. Both entries for a relay, the present one and `before`, can be of either kind (`relay-note.ts`).
 - `monad project add <folder> [--name <text>] [--area]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
   folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
   their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.
