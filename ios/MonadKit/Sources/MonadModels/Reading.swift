@@ -48,7 +48,7 @@ public struct Reading: Equatable, Sendable {
         let (from, to) = (max(0, from), min(height, to))
         guard to > from else { return }
         var merged: [(from: Double, to: Double)] = []
-        for part in [(from, to)].sorted(by: { $0.from < $1.from }) {
+        for part in [(from: from, to: to)].sorted(by: { $0.from < $1.from }) {
             if let last = merged.last, part.from <= last.to + 0.5 { merged[merged.count - 1].to = max(last.to, part.to) } else { merged.append(part) }
         }
         seen = merged
