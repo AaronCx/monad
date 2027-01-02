@@ -58,7 +58,7 @@ import {
   whatChanges,
 } from "./relay-reach.ts";
 import { BUN_VERSION, type Look, parseLook, RELAY_SHA256, remoteCommand, type Rights, serverScript } from "./relay-server.ts";
-import { callsOf, isSilent, relayLines, whoHeard, whyNot } from "./relay-way.ts";
+import { callsOf, isSilent, relayLines, stands, whoHeard, whyNot } from "./relay-way.ts";
 import type { Ssh } from "./ssh.ts";
 
 /**
@@ -798,7 +798,9 @@ export async function relayStatus(deps: RelayDeps, flags: RelayFlags): Promise<n
   }
   const onMac = flags.server === undefined ? await statusHere(deps, now.ways, name) : undefined;
   onMac?.lines.forEach(say);
-  answers = isHere ? onMac?.answers === true : answers;
+  // With a server named, what runs here was not looked at, and monadd's line says how it stands.
+  const runsHere = flags.server === undefined ? onMac?.answers === true : stands(now.ways.relay);
+  answers = isHere ? runsHere : answers;
   if (flags.server === undefined) {
     // monadd can call the one from before in the first place, or one that nobody noted.
     const one = savedOnes(note).find((each) => each.address === address) ?? saved;

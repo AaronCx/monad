@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { ownPort } from "../../daemon/test/helpers.ts";
 import { installRelay, relayStatus, uninstallRelay } from "../src/relay-install.ts";
 import { writeNote } from "../src/relay-note.ts";
 import { ONE_ONLY } from "../src/relay-way.ts";
@@ -91,6 +92,20 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
     expect(text).not.toContain("is on another server");
     expect((await s.run(uninstallRelay, ["y"], { here: true })).code).toBe(0);
     expect({ calls: s.state.calls, told: s.told() }).toEqual({ calls: [s.byName], told: undefined });
+  });
+
+  test("is the present one too where somebody asks how a server stands", async () => {
+    const s = atHomeWithMac();
+    name.leadsTo = SERVER;
+    const server = s.serverAt();
+    server.server.set({ "as-typed": "" });
+    const target = `me@${NAME}`;
+    expect((await server.run(installRelay, ["y"], { server: target, port: ownPort() })).code).toBe(0);
+    expect((await s.here({ address: HOME })).code).toBe(0);
+    const { code, text } = await server.run(relayStatus, [], { server: target });
+    expect({ code, isSaid: text.includes(`At ${target} (`) }).toEqual({ code: 0, isSaid: true });
+    s.silent.is = (address) => address === byNumber(s);
+    expect((await server.run(relayStatus, [], { server: target })).code).toBe(1);
   });
 
   test("is no server that somebody ordered by the name of his home", async () => {
