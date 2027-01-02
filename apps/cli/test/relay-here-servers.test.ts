@@ -38,7 +38,7 @@ describe.skipIf(process.platform === "win32")("one address that is led from this
   test("is the server's then, for monadd and for every command, and what ends the relay here ends no line to that", async () => {
     const s = atHomeWithMac();
     expect((await s.here({ address: NAME })).code).toBe(0);
-    expect({ note: s.note(), relay: s.told().relay, calls: s.state.calls }).toEqual({ note: mac(s.byName), relay: s.byName, calls: [s.byName] });
+    expect({ note: s.note(), relay: s.told()?.relay, calls: s.state.calls }).toEqual({ note: mac(s.byName), relay: s.byName, calls: [s.byName] });
 
     name.leadsTo = SERVER;
     const server = s.serverAt();
@@ -86,7 +86,7 @@ describe.skipIf(process.platform === "win32")("one address that is led from this
     const server = s.serverAt();
     await server.starts();
     const { code, asked } = await server.order(["3", NAME, ""], { address: undefined });
-    expect({ code, asked: asked.at(-1), relay: s.told().relay, calls: s.state.calls }).toEqual({ code: 1, asked: "Go on? [y/N] ", relay: s.byName, calls: [s.byName] });
+    expect({ code, asked: asked.at(-1), relay: s.told()?.relay, calls: s.state.calls }).toEqual({ code: 1, asked: "Go on? [y/N] ", relay: s.byName, calls: [s.byName] });
   });
 
   test("stays this Mac's where monadd gets no line to the server", async () => {
@@ -96,7 +96,7 @@ describe.skipIf(process.platform === "win32")("one address that is led from this
     name.leadsTo = SERVER;
     const server = s.serverAt();
     await server.starts();
-    s.silent.is = () => s.told().relay === undefined;
+    s.silent.is = () => s.told()?.relay === undefined;
     const { code, text } = await server.order();
     expect({ code, told: s.told(), calls: s.state.calls, here: s.note().here }).toEqual({ code: 1, told, calls: [s.byName], here: true });
     inOrder(text, `monadd gets no line to the relay at ${s.byName}`, "monadd calls the relay on this Mac again, as before.\n", "To try again, run:");
@@ -177,7 +177,7 @@ describe.skipIf(process.platform === "win32")("one address that is led from a se
     const s = await onServer();
     const { code, text } = await s.here({ address: NAME });
     const server = { address: s.byName, named: true, at: [SERVER] };
-    expect({ code, note: s.note(), relay: s.told().relay, calls: s.state.calls }).toEqual({ code: 0, note: { here: true, address: s.byName, at: [HOME], before: server }, relay: s.byName, calls: [s.byName] });
+    expect({ code, note: s.note(), relay: s.told()?.relay, calls: s.state.calls }).toEqual({ code: 0, note: { here: true, address: s.byName, at: [HOME], before: server }, relay: s.byName, calls: [s.byName] });
     expect(text).toContain("The line to the relay on this Mac stands.");
     const status = (await s.run(relayStatus, [])).text;
     inOrder(status, "The line to the relay on this Mac stands.", `There is a note here of the relay from before too, on ${SERVER}, which had the same address.`, `monad relay uninstall ${SERVER} --gone`);
@@ -194,7 +194,7 @@ describe.skipIf(process.platform === "win32")("one address that is led from a se
     const ends = `me@${SERVER}`;
     expect((await server.run(relayStatus, [])).text).toContain(`: monad relay uninstall ${ends}\n`);
     const { code, text } = await server.run(uninstallRelay, ["y"], { server: ends });
-    expect({ code, here: s.note().here, before: s.note().before, calls: s.state.calls, relay: s.told().relay }).toEqual({ code: 0, here: true, before: undefined, calls: [s.byName], relay: s.byName });
+    expect({ code, here: s.note().here, before: s.note().before, calls: s.state.calls, relay: s.told()?.relay }).toEqual({ code: 0, here: true, before: undefined, calls: [s.byName], relay: s.byName });
     expect(text).not.toContain("monadd then calls");
   });
 
@@ -346,7 +346,7 @@ describe.skipIf(process.platform === "win32")("a name that is still to be led fr
     }
     const { s, server } = await notYet();
     const byName = await server.order();
-    expect({ code: byName.code, calls: s.state.calls, servers: s.told().servers }).toEqual({ code: 0, calls: [s.byName], servers: [{ address: s.byName, since: expect.any(String) }, { address: `[${SERVER}]:${s.port}` }] });
+    expect({ code: byName.code, calls: s.state.calls, servers: s.told()?.servers }).toEqual({ code: 0, calls: [s.byName], servers: [{ address: s.byName, since: expect.any(String) }, { address: `[${SERVER}]:${s.port}` }] });
   });
 });
 
@@ -367,7 +367,7 @@ describe.skipIf(process.platform === "win32")("the way back to this Mac", () => 
       const s = await ledAway(port);
       const before = s.state.calls[0] as string;
       const { code, text } = await s.here();
-      expect({ code, calls: s.state.calls, relay: s.told().relay, note: s.note().address }).toEqual({ code: 0, calls: [`${HOME}:${s.port}`, before], relay: `${HOME}:${s.port}`, note: `${HOME}:${s.port}` });
+      expect({ code, calls: s.state.calls, relay: s.told()?.relay, note: s.note().address }).toEqual({ code: 0, calls: [`${HOME}:${s.port}`, before], relay: `${HOME}:${s.port}`, note: `${HOME}:${s.port}` });
       expect(text).toContain(`The name ${NAME} is that of a server by now, so your phones are told the number of your home.`);
     }
   });
@@ -407,7 +407,7 @@ describe.skipIf(process.platform === "win32")("the way back to this Mac", () => 
     const s = await ledAway();
     name.leadsTo = HOME;
     const { code, text } = await s.here();
-    expect({ code, calls: s.state.calls, relay: s.told().relay }).toEqual({ code: 0, calls: [s.byName], relay: s.byName });
+    expect({ code, calls: s.state.calls, relay: s.told()?.relay }).toEqual({ code: 0, calls: [s.byName], relay: s.byName });
     expect(text).not.toContain("is that of a server");
   });
 });

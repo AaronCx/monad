@@ -38,6 +38,12 @@ export function relayHerePath(env: Record<string, string | undefined> = process.
   return join(monadStateDir(env), "relay-here.json");
 }
 
+/**
+ * What only this file says of itself. app.json has the address of a relay under `relay` too, and is the person's own: somebody who can write the folder
+ * could put that in this place, by its name or by a link, and monadd would call this computer instead of the server there.
+ */
+const ITS = { file: "relay-here" } as const;
+
 const addressIn = (word: unknown): string | undefined => RelayAddressSchema.safeParse(word).data;
 const timeIn = (word: unknown): string | undefined => z.iso.datetime().safeParse(word).data;
 
@@ -49,10 +55,13 @@ function serversIn(list: unknown): ServerBeside[] | undefined {
   return servers.length === 0 ? undefined : servers;
 }
 
-/** Empty where none is installed, where nobody can make anything of the file, or where another user can have written it: it says where monadd calls. */
+/** Empty where none is installed, where the file is no such one, or where another user can have written it: it says where monadd calls. */
 export function relayHereNote(path = relayHerePath()): RelayHere {
   try {
     const file = JSON.parse(readOwnFile(path, "monadd"));
+    if (file?.file !== ITS.file) {
+      return {};
+    }
     return {
       relay: addressIn(file?.relay),
       next: addressIn(file?.next),
@@ -74,6 +83,6 @@ export function saveRelayHere(note: RelayHere | undefined, path = relayHerePath(
   if (note === undefined) {
     rmSync(path, { force: true });
   } else {
-    replaceOwnFile(path, `${JSON.stringify(note)}\n`);
+    replaceOwnFile(path, `${JSON.stringify({ ...ITS, ...note })}\n`);
   }
 }

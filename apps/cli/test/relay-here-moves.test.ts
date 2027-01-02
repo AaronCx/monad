@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { relayHerePath } from "@aaroncx/engine";
+import { relayHerePath, saveRelayHere } from "@aaroncx/engine";
 import { ownPort, waitFor } from "../../daemon/test/helpers.ts";
 import { installRelay, relayStatus, uninstallRelay } from "../src/relay-install.ts";
 import { RELAY_JOB } from "../src/relay-mac.ts";
@@ -136,7 +136,7 @@ describe.skipIf(process.platform === "win32")("on a Mac, which can be the relay 
   test("knows that the present relay is this Mac, and takes its address for no server's", async () => {
     const all = atHome(scripted({ address: "127.0.0.1:7999", state: "here" }));
     writeFileSync(join(all.home, "relay.json"), JSON.stringify({ here: true, address: "127.0.0.1:7999" }));
-    writeFileSync(relayHerePath({ MONAD_HOME: all.home }), JSON.stringify({ relay: "127.0.0.1:7999" }));
+    saveRelayHere({ relay: "127.0.0.1:7999" }, relayHerePath({ MONAD_HOME: all.home }));
     expect((await onMac(all, ["4"])).text).toContain("They have one already, at 127.0.0.1:7999. How that stands: monad relay status. That is this Mac, and 4 renews it. With 1, 2 or 3 you can take a server in its place, and monad says first");
     const { code, text } = await onMac(all, [], { address: "127.0.0.1" });
     expect({ code, told: all.told, note: all.note() }).toEqual({ code: 1, told: [], note: { here: true, address: "127.0.0.1:7999" } });

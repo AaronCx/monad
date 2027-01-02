@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readRelayHere, relayHereNote, relayHerePath } from "@aaroncx/engine";
+import { readRelayHere, relayHereNote, relayHerePath, saveRelayHere } from "@aaroncx/engine";
 import { ownPort, waitFor } from "../../daemon/test/helpers.ts";
 import { pidAlive } from "../src/daemon.ts";
 import { parseRelayServerFlags } from "../src/relay-command.ts";
@@ -411,7 +411,7 @@ describe.if(isMac)("this Mac as the relay", () => {
     expect({ code, asked, names: mac.job()?.names.slice(1) }).toEqual({ code: 0, asked: [GO_ON], names: [name] });
     inOrder(text, `This lets the computer ${name} have a line at the relay on this Mac.`, `On that computer, run: monad device expose --relay ${address}`, "so that computer gets its line at home too");
     // Where the router leads nobody back in, a computer at home has none.
-    writeFileSync(relayHerePath({ MONAD_HOME: home }), JSON.stringify({ relay: `${NOT_BACK}:${port}` }));
+    saveRelayHere({ relay: `${NOT_BACK}:${port}` }, relayHerePath({ MONAD_HOME: home }));
     const again = await run(allowComputer, [], { name });
     expect(again.code).toBe(0);
     inOrder(again.text, "That computer may use the relay on this Mac already.", "Then that computer has no line here while at home");

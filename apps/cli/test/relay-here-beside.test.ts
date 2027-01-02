@@ -209,7 +209,7 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
   });
 
   test("is told from every server at its port, in whatever order they came and by whatever address they are called", async () => {
-    const isTold = (s: ReturnType<typeof atHomeWithMac>) => s.told().servers?.map(({ address }: { address: string }) => address);
+    const isTold = (s: ReturnType<typeof atHomeWithMac>) => s.told()?.servers?.map(({ address }: { address: string }) => address);
     // A server took its address, and was named by its number after that.
     const s = atHomeWithMac();
     await s.here({ address: NAME });
@@ -376,7 +376,7 @@ describe.skipIf(process.platform === "win32")("a monadd that can call one relay 
       expect({ code: (await server.order()).code, calls: s.state.calls, note: s.note().address }).toEqual({ code: 0, calls: [s.byName], note: s.byName });
       name.leadsTo = HOME;
       const back = await s.here({ address });
-      expect({ code: back.code, calls: s.state.calls, here: s.note().here, relay: s.told().relay }).toEqual({ code: 0, calls: [`${address}:${s.port}`], here: true, relay: `${address}:${s.port}` });
+      expect({ code: back.code, calls: s.state.calls, here: s.note().here, relay: s.told()?.relay }).toEqual({ code: 0, calls: [`${address}:${s.port}`], here: true, relay: `${address}:${s.port}` });
       expect((await s.run(uninstallRelay, ["y"], { here: true })).code).toBe(0);
       expect({ calls: s.state.calls, told: s.told(), note: existsSync(join(s.home, "relay.json")) && s.note().address }).toEqual({ calls: [], told: undefined, note: s.byName });
     }

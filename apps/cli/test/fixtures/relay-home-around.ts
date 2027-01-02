@@ -3,7 +3,7 @@ import type { LookupAllOptions } from "node:dns";
 import * as dns from "node:dns/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appKeysPath, ensureAppKeys, relayHerePath } from "@aaroncx/engine";
+import { appKeysPath, ensureAppKeys, relayHereNote, relayHerePath } from "@aaroncx/engine";
 import { relayName, type RelayStanding } from "@aaroncx/protocol";
 import { ownPort } from "../../../daemon/test/helpers.ts";
 import type { PairingControl } from "../../src/app-control.ts";
@@ -118,7 +118,10 @@ export function atHomeWithMac({ calls = [] as string[], phones = 1, isOlder = fa
   } as PairingControl;
   const read = (path: string) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined);
   /** What is noted of the relay on this Mac for monadd. */
-  const told = () => read(relayHerePath({ MONAD_HOME: home }));
+  const told = () => {
+    const path = relayHerePath({ MONAD_HOME: home });
+    return existsSync(path) ? relayHereNote(path) : undefined;
+  };
   const own = relayName(ensureAppKeys(appKeysPath({ MONAD_HOME: home })).signKey);
   const port = ownPort();
   const serverAt = () => {

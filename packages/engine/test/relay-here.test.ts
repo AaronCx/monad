@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { appConfigPath, writeAppConfig } from "../src/app-config.ts";
 import { readRelayHere, relayHereNote, relayHerePath, saveRelayHere } from "../src/relay-here.ts";
 
 const dirs: string[] = [];
@@ -48,10 +49,10 @@ describe("the relay on this computer", () => {
     expect(relayHereNote(path)).toEqual({ relay: "203.0.113.5:7334", openedAt, isTried: true });
     // One part that nobody can make anything of takes nothing from the other ones.
     for (const other of [{ next: 7334 }, { servers: "a server" }, { servers: [] }, { servers: [{ address: "a server" }, "203.0.113.9:7334", null] }, { openedAt: "yesterday" }, { openedAt: 1 }, { isTried: "yes" }]) {
-      writeFileSync(path, JSON.stringify({ relay: "203.0.113.5:7334", ...other }));
+      writeFileSync(path, JSON.stringify({ file: "relay-here", relay: "203.0.113.5:7334", ...other }));
       expect(relayHereNote(path)).toEqual({ relay: "203.0.113.5:7334" });
     }
-    writeFileSync(path, JSON.stringify({ servers: [{}, { address: "203.0.113.9:7334", since: "now" }] }));
+    writeFileSync(path, JSON.stringify({ file: "relay-here", servers: [{}, { address: "203.0.113.9:7334", since: "now" }] }));
     expect(relayHereNote(path)).toEqual({ servers: [{ address: "203.0.113.9:7334" }] });
   });
 
@@ -59,9 +60,24 @@ describe("the relay on this computer", () => {
     const dir = mkdtempSync(join(tmpdir(), "monad-relay-here-"));
     dirs.push(dir);
     const path = relayHerePath({ MONAD_HOME: dir });
-    for (const text of ["", "{", "null", "[]", '"203.0.113.5:7334"', '{"relay":7334}', '{"relay":"203.0.113.5"}', '{"relay":"203.0.113.5:99999"}']) {
+    for (const text of ["", "{", "null", "[]", '"203.0.113.5:7334"', '{"relay":"203.0.113.5:7334"}', ...["7334", '"203.0.113.5"', '"203.0.113.5:99999"'].map((relay) => `{"file":"relay-here","relay":${relay}}`)]) {
       writeFileSync(path, text);
       expect({ text, relay: readRelayHere(path) }).toEqual({ text, relay: undefined });
+    }
+  });
+
+  test("is none where another file of the person's stands in its place, which whoever can write the folder can bring about without writing one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "monad-relay-here-"));
+    dirs.push(dir);
+    const path = relayHerePath({ MONAD_HOME: dir });
+    const config = appConfigPath({ MONAD_HOME: dir });
+    // This one has the address of a relay too, and that is the server's.
+    const puts = [() => renameSync(config, path), () => linkSync(config, path), ...(process.platform === "win32" ? [] : [() => symlinkSync("app.json", path)])];
+    for (const [index, put] of puts.entries()) {
+      writeAppConfig({ machineId: crypto.randomUUID(), relay: "203.0.113.9:7334" }, config);
+      put();
+      expect({ index, text: readFileSync(path, "utf8").includes("203.0.113.9"), note: relayHereNote(path) }).toEqual({ index, text: true, note: {} });
+      rmSync(path);
     }
   });
 
