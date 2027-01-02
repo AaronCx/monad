@@ -425,6 +425,12 @@ private struct ScrollBox<Content: View>: View {
 
 /// As high as what is in it. Where that is more than `height` it scrolls, and begins at its end. It is the same view either way, so a field in it keeps the
 /// keyboard.
+@MainActor @Observable final class Numbers {
+    static let all = Numbers()
+    var of: [String: String] = [:]
+    func say(_ name: String, _ what: Any) { let new = "\(what)"; if of[name] != new { of[name] = new } }
+}
+
 struct EndInSight<Content: View>: View {
     var height: CGFloat
     @ViewBuilder var content: Content
@@ -438,7 +444,10 @@ struct EndInSight<Content: View>: View {
         .scrollPosition($position).defaultScrollAnchor(.bottom).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.never)
         // Once a finger has moved it, iOS keeps its beginning at a new size. A new position is one that no finger has moved.
         .onChange(of: [whole, height]) { position = ScrollPosition(edge: .bottom) }
+        .onScrollGeometryChange(for: String.self) { "off \(Int($0.contentOffset.y)) content \(Int($0.contentSize.height)) box \(Int($0.containerSize.height)) in \(Int($0.contentInsets.top))/\(Int($0.contentInsets.bottom))" } action: { Numbers.all.say("scroll", $1) }
         .frame(height: min(whole, height))
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Numbers.all.say("boxframe", $0.integral) }
+        .onChange(of: [whole, height], initial: true) { Numbers.all.say("whole,height", "\(whole),\(height)") }
     }
 }
 

@@ -156,8 +156,13 @@ struct ChatScreen: View {
             connection.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { highestNotice = max(highestNotice, $0) }
         }
         .overlay(alignment: .bottomTrailing) { down }
-        .bottomBar { foot }
-        .measuresVisibleArea(isCovered: hasSheet) { if abs(room - $0.height) >= 1 { room = $0.height } }
+        .bottomBar { foot.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Numbers.all.say("foot", $0.integral) } }
+        .overlay(alignment: .top) {
+            Text(verbatim: Numbers.all.of.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: " | ")
+                + " | room \(room) lines \(linesHeight) asking \(askingHeight) above \(aboveHeight) below \(belowHeight) words \(wordsHeight) photos \(photosHeight) text \(textHeight) buttons \(buttonsHeight) row \(row) sentence \(sentence) toWrite \(roomToWrite) sentences \(sentencesHeight) most \(most) rows \(rows ?? -1) whole \(scrollsWhole)")
+                .font(.system(size: 6)).accessibilityIdentifier("numbers").allowsHitTesting(false)
+        }
+        .measuresVisibleArea(isCovered: hasSheet) { Numbers.all.say("area", $0); if abs(room - $0.height) >= 1 { room = $0.height } }
         .showsPhotos(
             of: talk, picking: $picking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting, mayAsk: !isUnder && sheet == nil && noting == nil,
             isHeld: sheet == .model)
