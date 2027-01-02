@@ -498,6 +498,60 @@ describe("the line", () => {
     }
   });
 
+  /** The job, whose name leads to a server, and the line to that server by its number. `isKnown` where monad has noted that it is one. */
+  async function jobAndServer(isKnown: boolean) {
+    const job = await keepsOne();
+    const { key, port } = job;
+    const at = { job, server: await keepsOne({ key, at: port, hosts: ["::1"] }) };
+    const addressesOf = async (host: string): Promise<string[]> => (host === NOWHERE ? ["::1"] : [host]);
+    const made: Array<ReturnType<typeof open>> = [];
+    for (const [index, host] of [NOWHERE, "::1"].entries()) {
+      made.push(open({ host, port, other: () => made[1 - index]?.line, isHere: () => index === 0, isServers: () => isKnown && index === 1, addressesOf }, key));
+    }
+    const [mac, server] = made as [ReturnType<typeof open>, ReturnType<typeof open>];
+    const now = () => ({ states: [mac.line.state.state, server.line.state.state], lines: [at.job.lines(), at.server.lines()] });
+    const both: ReturnType<typeof now> = { states: ["here", "connected"], lines: [1, 1] };
+    await waitFor(() => JSON.stringify(now()) === JSON.stringify(both), "both lines");
+    const again = async (which: "job" | "server"): Promise<void> => {
+      at[which] = await keepsOne({ key, at: port, hosts: [which === "job" ? "127.0.0.1" : "::1"] });
+    };
+    return { at, mac, server, now, both, again };
+  }
+
+  test.skipIf(!twoAddresses)("one of the two that is away for a moment has its line again, also where nobody knows that there are two", async () => {
+    for (const isKnown of [true, false]) {
+      for (const which of ["job", "server"] as const) {
+        const s = await jobAndServer(isKnown);
+        s.at[which].relay.close();
+        // While nobody is there it cannot be told from the relay at which the other line stands.
+        await Bun.sleep(300);
+        await s.again(which);
+        await waitFor(() => JSON.stringify(s.now()) === JSON.stringify(s.both), `the line to the ${which}`, 5_000);
+        await Bun.sleep(300);
+        expect({ isKnown, which, now: s.now() }).toEqual({ isKnown, which, now: s.both });
+        for (const { line } of [s.mac, s.server]) {
+          line.close();
+        }
+        s.at.job.relay.close();
+        s.at.server.relay.close();
+      }
+    }
+  });
+
+  test.skipIf(!twoAddresses)("while one of them is away that is said, and the job takes no line from the server to which its name leads", async () => {
+    for (const [which, states] of [
+      ["job", ["unreachable", "connected"]],
+      ["server", ["here", "unreachable"]],
+    ] as const) {
+      const s = await jobAndServer(true);
+      const stays = which === "job" ? s.at.server : s.at.job;
+      const { length } = stays.came;
+      s.at[which].relay.close();
+      await Bun.sleep(500);
+      expect({ which, states: s.now().states, lines: stays.lines(), came: stays.came.length - length }).toEqual({ which, states: [...states], lines: 1, came: 0 });
+    }
+  });
+
   test.skipIf(!twoAddresses)("a line that was closed while its name was looked up asks nobody any more", async () => {
     const job = await keepsOne();
     const { key, port } = job;
