@@ -1,8 +1,8 @@
-import { readFileSync, rmSync } from "node:fs";
+import { closeSync, openSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { RelayAddressSchema } from "@aaroncx/protocol";
 import { z } from "zod";
-import { replaceOwnFile } from "./own-file.ts";
+import { checkOwnFile, replaceOwnFile } from "./own-file.ts";
 import { monadStateDir } from "./paths.ts";
 
 /**
@@ -27,15 +27,25 @@ export function relayHerePath(env: Record<string, string | undefined> = process.
 
 const addressIn = (word: unknown): string | undefined => RelayAddressSchema.safeParse(word).data;
 
-/** Empty where none is installed, or where nobody can make anything of the file. */
+/** Empty where none is installed, where nobody can make anything of the file, or where another user can have written it: it says where monadd calls. */
 export function relayHereNote(path = relayHerePath()): RelayHere {
   try {
-    const file = JSON.parse(readFileSync(path, "utf8"));
+    const file = JSON.parse(readOwn(path));
     const openedAt = z.iso.datetime().safeParse(file?.openedAt).data;
     return { relay: addressIn(file?.relay), next: addressIn(file?.next), openedAt, isTried: file?.isTried === true || undefined };
   } catch {
-    // Without it the relay is looked for as any other one, and the command that made it says what is wrong.
+    // Without it the relay is looked for as any other one, and the command that made it writes it anew.
     return {};
+  }
+}
+
+function readOwn(path: string): string {
+  const fd = openSync(path, "r");
+  try {
+    checkOwnFile(fd, path, "monadd");
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
   }
 }
 

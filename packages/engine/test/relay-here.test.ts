@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readRelayHere, relayHereNote, relayHerePath, saveRelayHere } from "../src/relay-here.ts";
@@ -56,6 +56,20 @@ describe("the relay on this computer", () => {
     for (const text of ["", "{", "null", "[]", '"203.0.113.5:7334"', '{"relay":7334}', '{"relay":"203.0.113.5"}', '{"relay":"203.0.113.5:99999"}']) {
       writeFileSync(path, text);
       expect({ text, relay: readRelayHere(path) }).toEqual({ text, relay: undefined });
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("is none where somebody else can have written the file: it says where monadd calls", () => {
+    const dir = mkdtempSync(join(tmpdir(), "monad-relay-here-"));
+    dirs.push(dir);
+    const path = relayHerePath({ MONAD_HOME: dir });
+    for (const mode of [0o666, 0o620]) {
+      saveRelayHere({ relay: "203.0.113.5:7334", next: "home.example.net:7334" }, path);
+      chmodSync(path, mode);
+      expect({ mode, note: relayHereNote(path) }).toEqual({ mode, note: {} });
+      // The command that makes the relay writes it anew, and then it counts again.
+      saveRelayHere({ relay: "203.0.113.5:7334" }, path);
+      expect(readRelayHere(path)).toBe("203.0.113.5:7334");
     }
   });
 });
