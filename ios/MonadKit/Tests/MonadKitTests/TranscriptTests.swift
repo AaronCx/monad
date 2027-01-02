@@ -502,22 +502,53 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(try self.row([["type": "audio", "uri": .string("monad-attachment:\(Self.hashes[0])")]]).pictures == nil)
     }
 
-    /// A later app can send more than photos. What is no photo is named, and is not looked for as one.
-    @Test func whatIsNoPhotoIsNamed() throws {
+    /// A later app can send more than photos and text files. What is neither is named, and is not looked for as one of them.
+    @Test func whatIsNeitherPhotoNorTextIsNamed() throws {
         let photo = link("monad-attachment:\(Self.hashes[0])")
-        for kind in ["text/plain", "image/heic", ""] {
-            let file: JSONValue = ["type": "resource_link", "uri": .string("monad-attachment:\(Self.hashes[1])"), "name": "build.log", "mimeType": .string(kind), "size": 12]
+        for kind in ["application/pdf", "image/heic", "text/html", ""] {
+            let file = file(Self.hashes[1], "report", 12, kind)
             let both = try row([photo, file, words("Look")])
-            #expect(both.content == .prompt(text: "[build.log]\nLook", id: "p") && both.pictures?.map(\.sha256) == [Self.hashes[0]], "\(kind)")
+            #expect(both.content == .prompt(text: "[report]\nLook", id: "p") && both.pictures?.map(\.sha256) == [Self.hashes[0]], "\(kind)")
             // Without the file it would be another message, so the row says that it had one.
             #expect(both.hasOtherFile == true, "\(kind)")
             let alone = try row([file])
-            #expect(alone.content == .prompt(text: "[build.log]", id: "p") && alone.pictures == nil && alone.hasOtherFile == true, "\(kind)")
+            #expect(alone.content == .prompt(text: "[report]", id: "p") && alone.pictures == nil && alone.hasOtherFile == true, "\(kind)")
         }
         // One that says nothing of its kind is of a computer that has only photos.
         let plain: JSONValue = ["type": "resource_link", "uri": .string("monad-attachment:\(Self.hashes[0])"), "name": "Photo 1.jpg"]
-        #expect(try row([plain]).pictures?.count == 1)
+        #expect(try row([plain]).pictures?.map(\.isFile) == [nil])
         for one in [try row([plain]), try row([photo, words("Look")]), try row([words("[build.log]\nLook")])] { #expect(one.hasOtherFile == nil) }
+    }
+
+    private func file(_ hash: String, _ name: String, _ size: JSONValue?, _ kind: String = "text/plain") -> JSONValue {
+        var link: [String: JSONValue] = ["type": "resource_link", "uri": .string("monad-attachment:\(hash)"), "name": .string(name), "mimeType": .string(kind)]
+        link["size"] = size
+        return .object(link)
+    }
+
+    /// Among the photos, in the order in which somebody sent them, because that is a part of what a message says. It is no line of the words.
+    @Test func aTextFileHasItsPlaceAmongThePhotos() throws {
+        let photos = [Self.hashes[0], Self.hashes[2]].map { link("monad-attachment:\($0)") }
+        let row = try row([photos[0], file(Self.hashes[1], "build.log", 79), photos[1], words("Look")])
+        #expect(row.content == .prompt(text: "Look", id: "p") && row.pictures?.map(\.sha256) == Self.hashes)
+        #expect(row.pictures?.map(\.isFile) == [nil, true, nil] && row.pictures?.map(\.file) == [nil, KnownFile(size: 79), nil])
+        #expect(row.prompt?.photos.map(\.name) == ["Photo 1.jpg", "build.log", "Photo 1.jpg"] && row.attachments == row.prompt?.photos)
+        // This app can send all of it once more.
+        #expect(row.hasOtherFile == nil)
+        let alone = try self.row([file(Self.hashes[1], "build.log", 79)])
+        #expect(alone.content == .prompt(text: "", id: "p") && alone.pictures?.count == 1 && alone.hasOtherFile == nil)
+    }
+
+    /// The sizes of what is in a message are put together, and a sum that is too large for a number ends the app. So what no text file can have is
+    /// not known.
+    @Test func aSizeThatCannotBeIsNone() throws {
+        let none: [JSONValue?] = [0, -1, 262_145, .integer(.max), .integer(.min), "79", .number(7.5), .null, nil]
+        for size in none {
+            let row = try row([file(Self.hashes[0], "build.log", size), file(Self.hashes[1], "notes.md", size)])
+            #expect(row.pictures?.map(\.file) == [KnownFile(size: nil), KnownFile(size: nil)], "\(String(describing: size))")
+            #expect(row.pictures?.compactMap(\.file?.size).reduce(0, +) == 0)
+        }
+        for size in [1, 262_144] { #expect(try row([file(Self.hashes[0], "build.log", .integer(Int64(size)))]).pictures?.first?.file?.size == size) }
     }
 
     /// The words of a person are no photo, whatever is in them. That is written down, because a copy of an older app has the photos so.

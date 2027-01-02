@@ -114,8 +114,8 @@ import Testing
         talk.draft = "look"
         #expect(talk.whyNotThese == nil && talk.photoNotice == Self.twice)
         try await change(to: "sonnet", in: stage)
-        // What keeps them from going comes before what became of one.
-        #expect(talk.photoNotice == "\(Self.blind), or take the photos out." && talk.tray.items.count == 1 && talk.hasSomething)
+        // What keeps them from going comes first, and what became of the other one behind it: whoever takes this one out would never read that.
+        #expect(talk.photoNotice == "\(Self.blind), or take the photos out. \(Self.twice)" && talk.tray.items.count == 1 && talk.hasSomething)
         await talk.send()
         #expect(talk.outbox.isEmpty && talk.draft == "look" && talk.tray.items.count == 1)
         #expect(await stage.requests().isEmpty)
@@ -150,7 +150,7 @@ import Testing
         let stage = try await open(nil, ["opus": true, "sonnet": false]), talk = stage.talk
         let stay = "5 photos are on Studio already and stay there until their room is needed.", full = "A message has at most 5 photos."
         // As when a message was taken back.
-        talk.tray.show((1...5).map { Attachment(sha256: Photo.tiny($0).sha256, name: "One.jpg") }, saying: stay)
+        talk.tray.show((1...5).map { Attachment(sha256: Photo.tiny($0).sha256, name: "One.jpg") }, stay: stay)
         #expect(talk.whyNoMore == full && talk.photoNotice == stay)
         talk.tray.asksWhy = true
         #expect(talk.photoNotice == "\(stay) \(full)")

@@ -35,9 +35,9 @@ struct ChatScreen: View {
     @State private var askingHeight: CGFloat = 0
     @State private var linesHeight: CGFloat = 0
     @State private var noting: QuestionItem?
-    /// The photos of the phone are open.
-    @State private var isPicking = false
-    /// The photo that is shown large.
+    /// The photos or the files of the phone are open.
+    @State private var picking: Picking?
+    /// The photo or the file that is shown large.
     @State private var large: ShownPhoto?
     /// Some that were chosen are not there yet, after a second.
     @State private var isLoadingLong = false
@@ -146,7 +146,9 @@ struct ChatScreen: View {
         .overlay(alignment: .bottomTrailing) { down }
         .bottomBar { foot }
         .measuresVisibleArea(isCovered: hasSheet) { if abs(room - $0.height) >= 1 { room = $0.height } }
-        .showsPhotos(of: talk, isPicking: $isPicking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting, isHeld: sheet == .model)
+        .showsPhotos(
+            of: talk, picking: $picking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting, mayAsk: !isUnder && sheet == nil && noting == nil,
+            isHeld: sheet == .model)
         .asksForNote($noting, goAlone: talk.wordsGoAlone) { item, note in Task { await talk.deny(item, sending: note) } }
         .navigationBarTitleDisplayMode(.inline)
         // What scrolls under the title does not show through it.
@@ -221,7 +223,8 @@ struct ChatScreen: View {
     }
 
     private var isCovered: Bool { isUnder || hasSheet }
-    private var hasSheet: Bool { sheet != nil || noting != nil || isPicking || large != nil }
+    /// What is asked about a file counts before it is there too: it comes as soon as it can.
+    private var hasSheet: Bool { sheet != nil || noting != nil || picking != nil || large != nil || talk.question != nil }
     /// On the sheet of the model: who gets the chat, or all models.
     private var hasPage: Bool { talk.agreement != nil || talk.showsAllModels }
     private var detents: Set<PresentationDetent> {
@@ -262,7 +265,7 @@ struct ChatScreen: View {
     /// Whoever writes at the end wants to see their message and the answer.
     private func followAgain() { if isNearEnd { boxBeingRead = nil } }
 
-    /// Nobody signs photos that were not to be seen. On a folded phone the keyboard leaves room for some of five.
+    /// Nobody signs photos or files that were not to be seen. On a folded phone the keyboard leaves room for some of five.
     private func makeRoom(for photos: Int) { if photos > 0, talk.isSigned { isWriting = false } }
 
     /// A new scroll view opens at the end. Scrolling the old one there counts the room that is taken below twice, and letting go of
@@ -388,7 +391,7 @@ struct ChatScreen: View {
 
     /// With very large letters, or on a phone that lies, the question needs the place. A no can have a note.
     private var hasRoom: Bool { talk.questions.isEmpty || !type.isAccessibilitySize && height != .compact }
-    private var hasComposer: Bool { !talk.showsComposer || isWriting || isPicking || hasRoom }
+    private var hasComposer: Bool { !talk.showsComposer || isWriting || picking != nil || talk.question != nil || hasRoom }
 
     private var isReadOnly: Bool { talk.summary?.writable == false }
 
@@ -474,13 +477,11 @@ struct ChatScreen: View {
                 .lineLimit(1...(!hasPhotos ? 6 : isLarge ? 2 : 3)).foregroundStyle(Look.ink).focused($isWriting)
             // Whoever reads that a photo could not be loaded still has to read what sending does. In one box: with very large letters two of them would
             // push what sends below the keyboard.
-            let said = [
-                talk.underTheField(isLoading: isLoadingLong),
-                talk.whyNotSend == nil ? talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) : nil,
-            ].compactMap(\.self)
+            let starts = talk.whyNotSend == nil ? talk.whatSendingStarts ?? (talk.isWorking ? "New messages join the queue" : nil) : nil
+            let said = [talk.underTheField(isLoading: isLoadingLong)].compactMap(\.self) + talk.fileLines + [starts].compactMap(\.self)
             if !said.isEmpty {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {
-                    ForEach(said, id: \.self) { Text(verbatim: $0).fixedSize(horizontal: false, vertical: true) }
+                    ForEach(Array(said.enumerated()), id: \.offset) { Text(verbatim: $0.element).fixedSize(horizontal: false, vertical: true) }
                 }
                 .font(.caption).foregroundStyle(Look.quiet).scrolls(above: max(60, room * 0.3), on: Look.raised)
             }
@@ -488,14 +489,14 @@ struct ChatScreen: View {
                 if hasPhotos, isLarge {
                     // The field would have no room beside a row of their own. What stops and sends stays in sight.
                     HStack(spacing: Look.Gap.small) {
-                        AddPhotosButton(photos: talk, isPicking: $isPicking)
+                        AddPhotosButton(photos: talk, picking: $picking)
                         ChosenPhotos(photos: talk)
                         commands
                         model
                     }
                     .scrollsSideways()
                 } else {
-                    AddPhotosButton(photos: talk, isPicking: $isPicking).padding(-6)
+                    AddPhotosButton(photos: talk, picking: $picking).padding(-6)
                     commands.padding(-6)
                     model
                     Spacer(minLength: 0)
@@ -564,9 +565,9 @@ struct ChatScreen: View {
     private func waiting(_ one: ConversationModel.Outgoing) -> some View {
         let isAsked = talk.withdrawing.contains(one.id)
         return VStack(alignment: .trailing, spacing: 4) {
-            // Nobody signs photos that are not to be seen, so where a finger is asked for there has to be room for them above "Again".
+            // Nobody signs photos or files that are not to be seen, so where a finger is asked for there has to be room for them above "Again".
             SaidWithPhotos(
-                text: one.prompt.text, hashes: one.prompt.photos.map(\.sha256), photos: talk, isCut: false, isPale: true,
+                text: one.prompt.text, attachments: one.prompt.photos, photos: talk, isCut: false, isPale: true,
                 highestWords: talk.isSigned ? max(60, min(120, room / 4)) : nil, sees: { talk.sees(one.id, $0, on: screen, by: $1) },
                 shows: { talk.shows($1, for: $0, of: one.id, on: screen) }
             )
@@ -592,7 +593,7 @@ struct ChatScreen: View {
                 case .failed(let why), .unsure(let why):
                     let whyNot = talk.whyNotAgain(one.prompt)
                     withWhyNot(whyNot) { Text(why).foregroundStyle(Look.failed) }
-                    if whyNot != nil { choosesForPhotos }
+                    if whyNot != nil { choosesForPhotos(of: one.prompt) }
                     small("Again") {
                         makeRoom(for: one.prompt.photos.count)
                         await talk.sendAgain(one.id)
@@ -612,28 +613,31 @@ struct ChatScreen: View {
             withWhyNot(whyNot) { Text(lost.words).foregroundStyle(Look.quiet).padding(.vertical, Look.Gap.hair).accessibilityHidden(hasWords) }
             switch lost {
             case .again:
-                if whyNot != nil { choosesForPhotos }
+                if whyNot != nil, let prompt { choosesForPhotos(of: prompt) }
                 small("Send again") {
                     makeRoom(for: prompt?.photos.count ?? 0)
                     await talk.sendAnew(row.id)
                 }
                 .opacity(talk.isSendingAnew ? 0 : 1).overlay { if talk.isSendingAnew { ProgressView().controlSize(.small) } }
                 .disabled(talk.isSendingAnew || whyNot != nil)
-            case .chooseFirst where talk.canChoose: small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts")
-            case .chooseFirst, .hasOtherFile, .none: EmptyView()
+            case .chooseFirst:
+                // This model would not take it a second time either. It can take a part of it.
+                small("Restore") { talk.writeAnew(row.id) }.disabled(!talk.isFieldEmpty)
+                if talk.canChoose { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
+            case .hasOtherFile, .none: EmptyView()
             }
         }
     }
 
-    /// Below that: why a message with photos cannot go out once more.
+    /// Below that: why a message with photos or files cannot go out once more.
     private func withWhyNot(_ whyNot: String?, @ViewBuilder _ words: () -> some View) -> some View {
         VStack(alignment: .trailing, spacing: Look.Gap.hair) {
             words()
             if let whyNot { Text(whyNot).foregroundStyle(Look.quiet) }
         }
     }
-    @ViewBuilder private var choosesForPhotos: some View {
-        if talk.wantsAnotherModel { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
+    @ViewBuilder private func choosesForPhotos(of prompt: NewPrompt) -> some View {
+        if talk.wantsAnotherModel(for: prompt) { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
     }
 
     /// What became of a message and what can be done about it, under its text.
@@ -644,7 +648,7 @@ struct ChatScreen: View {
 
     /// A word that can be tapped, with the room that a finger needs.
     private func small(_ words: LocalizedStringKey, _ act: @escaping () async -> Void) -> some View {
-        Button { Task { await act() } } label: { Text(words).frame(minHeight: 44).contentShape(.rect) }
+        Button { Task { await act() } } label: { Text(words).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
     }
 }
 

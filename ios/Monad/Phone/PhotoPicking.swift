@@ -30,9 +30,7 @@ nonisolated struct PickedPhoto: Transferable, Sendable {
 struct PicksPhotos: ViewModifier {
     @Binding var isPicking: Bool
     var photos: any TakesPhotos
-    var isWriting: FocusState<Bool>.Binding
     @State private var picked: [PhotosPickerItem] = []
-    @State private var wasWriting = false
     @Environment(\.hasLock) private var hasLock
 
     func body(content: Content) -> some View {
@@ -50,7 +48,5 @@ struct PicksPhotos: ViewModifier {
                 picked = []
                 photos.addPhotos(items.map { item in { try await PickedPhoto.load(item) } })
             }
-            // Whoever was writing writes on.
-            .onChange(of: isPicking) { if isPicking { wasWriting = isWriting.wrappedValue } else if wasWriting { isWriting.wrappedValue = true } }
     }
 }

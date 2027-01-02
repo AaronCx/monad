@@ -144,8 +144,8 @@ import Testing
     /// Neither the phone nor the computer has it any more. Chosen again it is the same one, and here again.
     @Test func whatWasNowhereIsHereAgain() async {
         let tray = PhotoTray(), one = Photo.tiny(1), two = Photo.tiny(2)
-        var kept: [Photo] = []
-        tray.made = { kept.append($0) }
+        var kept: [Photo?] = []
+        tray.made = { kept.append($0 as? Photo) }
         tray.show([Attachment(sha256: one.sha256, name: "a"), Attachment(sha256: two.sha256, name: "b")], saying: "Said")
         #expect(numbers(tray) == [1, 2] && tray.notice == "Said" && kept.isEmpty)
         tray.lost(two.sha256)
@@ -154,5 +154,19 @@ import Testing
         #expect(numbers(tray) == [1, 2] && tray.items.map(\.isGone) == [false, false] && kept == [two] && tray.notice == nil)
         tray.clear()
         #expect(tray.isEmpty)
+    }
+
+    /// Only that all of them are on the computer is not true any more then. What did not come back stands there on.
+    @Test func whatIsSaidOnceOneIsNowhere() {
+        let tray = PhotoTray(), all = [Attachment(sha256: "1", name: "a"), Attachment(sha256: "2", name: "b")]
+        tray.show(all, stay: "Both are there.")
+        #expect(tray.notice == "Both are there.")
+        tray.lost("3")
+        #expect(tray.notice == "Both are there.")
+        tray.lost("2")
+        #expect(tray.notice == nil)
+        tray.show(all, saying: "One did not come back.")
+        tray.lost("2")
+        #expect(tray.notice == "One did not come back.")
     }
 }

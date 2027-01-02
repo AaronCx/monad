@@ -548,18 +548,19 @@ public actor FakeMachine: Transport {
 
     /// A session with a past. Without `backend` it is on the first one that has the model, and without `effort` it has a high one where there is
     /// one. A model that is nil is the vendor's own. `pictures`: the photos of the first message, those of the second one and so on, as if a phone
-    /// had brought them.
+    /// had brought them. `files`: the same of its text files, which stand behind them. Only a computer that takes files can have some.
     @discardableResult
     public func tell(
         _ title: String?, project: String? = nil, backend: String? = nil, model: String? = "opus", effort: String? = nil, mode: SessionSummary.Mode = .interactive, context: Double? = nil,
-        pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = [], pictures: [[Photo]] = []
+        pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = [], pictures: [[Photo]] = [],
+        files: [[ReadFile]] = []
     ) async -> String {
         let backend = backend ?? harnesses.backend(with: model) ?? "claude-acp"
         let id = make(title: title, project: project, backend: backend, model: model, effort: effort ?? harnesses.usualEffort(of: model, on: backend), mode: mode)
         for (number, (text, steps)) in turns.enumerated() {
-            let own = number < pictures.count ? pictures[number] : []
-            for photo in own { _ = photos.take(photo.jpeg) }
-            let named = own.enumerated().map { Attachment(sha256: $1.sha256, name: "Photo \($0 + 1).jpg") }
+            let own = number < pictures.count ? pictures[number] : [], texts = number < files.count ? files[number] : []
+            for bytes in own.map(\.bytes) + texts.map(\.file.bytes) { _ = photos.take(bytes) }
+            let named = own.enumerated().map { Attachment(sha256: $1.sha256, name: "Photo \($0 + 1).jpg") } + texts.map { Attachment(sha256: $0.file.sha256, name: $0.name) }
             append(.prompt, ["prompt": photos.blocks(NewPrompt(text: text, attachments: named))], to: id)
             for step in steps { await play(step, in: id, isPast: true) }
             append(.turnEnded, ["stopReason": "end_turn"], to: id)
@@ -712,6 +713,13 @@ public actor FakeMachine: Transport {
 
     /// Until then it is a computer without photos-v1, which refuses a message that names some.
     public func set(takesPhotos: Bool) { photos.isOn = takesPhotos }
+
+    /// It takes text files too (files-v1), if it takes photos.
+    public func set(takesFiles: Bool) { photos.takesFiles = takesFiles }
+
+    /// From now on a loop of monad's own has room for so many bytes of words and text files in one message. It says so of a longer one with a file, and
+    /// its model never has it. A real one counts tokens.
+    public func set(room: Int?) { photos.roomInALoop = room }
 
     /// From now on no photo arrives before monadd stops waiting for it. Nobody signs what it says then: it has not read who is there.
     public func set(isSlow: Bool) { photos.isSlow = isSlow }
@@ -1169,7 +1177,7 @@ public actor FakeMachine: Transport {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
             let capabilities = ["sessions"] + usageCapabilities + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
-                + (folders == nil ? [] : ["folders-v1"]) + (limits == nil ? [] : ["limits-v1"]) + (homes == nil ? [] : ["ways-v1"]) + (photos.isOn ? ["photos-v1"] : [])
+                + (folders == nil ? [] : ["folders-v1"]) + (limits == nil ? [] : ["limits-v1"]) + (homes == nil ? [] : ["ways-v1"]) + photos.capabilities
             defer { harnesses.look() }
             var info: [String: JSONValue] = [
                 "id": .string(id), "name": .string(name), "platform": .string(platform), "version": "0.1.0", "capabilities": value(capabilities),
@@ -1231,7 +1239,7 @@ public actor FakeMachine: Transport {
                     if let refusal = start.refusal { return (refusal.status, refusal.body) }
                     // One that never went in goes in now.
                     if promptReceipts[start.session]?[prompt.id] == nil {
-                        if photos.lacks(prompt) { return FakePhotos.isMissing }
+                        if let refusal = photos.refusal(of: prompt) { return refusal }
                         self.start(prompt, in: start.session, isSigned: true, for: word, by: device)
                     }
                     return (200, summary(start.session))
@@ -1249,7 +1257,7 @@ public actor FakeMachine: Transport {
                 // Where a test named no folder at all, any is one.
                 if !isChat, project == nil, picked == nil, ref != nil || !projects.isEmpty { return Self.unseen }
                 // Before anything is made: what is refused later is refused for good.
-                if photos.lacks(prompt) { return FakePhotos.isMissing }
+                if let refusal = photos.refusal(of: prompt) { return refusal }
                 // What the person saw before the finger has to be so still. monadd registers no folder but a repository.
                 if let folder = shown?["folder"] {
                     let now = ["registered": picked == nil, "repository": picked?.isRepository != false]
@@ -1739,7 +1747,7 @@ public actor FakeMachine: Transport {
             }
             if let refusal = permissions.refusal(of: word, on: device) { return refusal }
         }
-        if photos.lacks(prompt) { return FakePhotos.isMissing }
+        if let refusal = photos.refusal(of: prompt) { return refusal }
         let mayGo = now == .ask || word == now
         if turns[session] != nil || queued[session]?.isEmpty == false || !mayGo {
             guard (queued[session]?.count ?? 0) < 20 else {
@@ -1835,6 +1843,7 @@ public actor FakeMachine: Transport {
                 if isRevoked(message.device) { return end(session, wasCancelled: false, isTakenBack: true) }
                 if let kept = keepsBack(message, in: session) { return keep(in: session, "\(kept.rawValue) \(whatSends(message, in: session))") }
             }
+            if !Task.isCancelled, runsOn?.backend.hasPrefix("native:") == true, let why = photos.hasNoRoom(for: prompt) { return end(session, .tooLong(why)) }
             if !Task.isCancelled {
                 unsent[session] = nil
                 if let runsOn { harnesses.give(session, to: runsOn.backend) }

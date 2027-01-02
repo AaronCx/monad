@@ -23,9 +23,9 @@ struct NewSessionScreen: View {
     /// On the first row of who says yes.
     @AccessibilityFocusState private var isAtWho: Bool
     @FocusState private var isWriting: Bool
-    /// The photos of the phone are open.
-    @State private var isPicking = false
-    /// The photo that is shown large.
+    /// The photos or the files of the phone are open.
+    @State private var picking: Picking?
+    /// The photo or the file that is shown large.
     @State private var large: ShownPhoto?
     /// Some that were chosen are not there yet, after a second.
     @State private var isLoadingLong = false
@@ -102,8 +102,10 @@ struct NewSessionScreen: View {
         .disabled(new.isBusy)
         .background { Look.page.ignoresSafeArea() }
         .bottomBar { foot }
-        .measuresVisibleArea(isCovered: isPicking || large != nil)
-        .showsPhotos(of: new, isPicking: $isPicking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting)
+        .measuresVisibleArea(isCovered: picking != nil || large != nil || new.question != nil)
+        .showsPhotos(
+            of: new, picking: $picking, large: $large, isSlow: $isLoadingLong, isWriting: $isWriting,
+            mayAsk: new.trail.isEmpty && new.page == nil && new.wordPage == nil)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onChange(of: new.placeNotice, initial: true) { announce(new.placeNotice) }
         // What is left of a refusal once another model is chosen was heard with it.
@@ -135,11 +137,11 @@ struct NewSessionScreen: View {
         let isLarge = type.isAccessibilitySize
         let layout = isLarge ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(alignment: .bottom, spacing: Look.Gap.small))
         return VStack(alignment: .leading, spacing: Look.Gap.medium) {
-            if !new.tray.isEmpty { ChosenPhotos(photos: new).scrollsSideways() }
+            if !new.tray.isEmpty { ChosenPhotos(photos: new, isInOneRow: false) }
             layout {
                 TextField("What should it do?", text: $new.text, prompt: Text("What should it do?").foregroundStyle(Look.quiet), axis: .vertical).lineLimit(3...8)
                     .foregroundStyle(Look.ink).focused($isWriting)
-                AddPhotosButton(photos: new, isPicking: $isPicking).padding(isLarge ? 0 : -6)
+                AddPhotosButton(photos: new, picking: $picking).padding(isLarge ? 0 : -6)
             }
         }
         .padding(Look.Gap.large).card()
@@ -340,9 +342,11 @@ struct NewSessionScreen: View {
     @ViewBuilder private var notices: some View {
         if let problem = new.problem { ProblemLine(text: problem) }
         if let words = new.keepOpen { QuietLine(text: words) }
+        // This box opens at its end, so why "Start" is off comes behind what became of the last choice.
+        if let notice = new.otherNotice { QuietLine(text: notice) }
         whyNot
-        if new.whyNotThese == nil, let notice = new.photoNotice { QuietLine(text: notice) }
-        if isLoadingLong { QuietLine(text: PhotoWords.loading) }
+        ForEach(Array(new.fileLines.enumerated()), id: \.offset) { QuietLine(text: $0.element) }
+        if isLoadingLong { QuietLine(text: PhotoWords.loading(new.tray.reading)) }
         if let notice = new.effortNotice { QuietLine(text: notice) }
         if let notice = new.fixNotice { QuietLine(text: notice) }
         if let notice = new.wordNotice { QuietLine(text: notice).accessibilityIdentifier("who.notice") }

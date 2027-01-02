@@ -13,17 +13,20 @@ import Testing
     @MainActor private struct Stage {
         let host = FakeMachine(name: "Studio"), hope = Hope()
         let line: Line
+        let client: MachineClient
         let shelf: PhotoShelf
         /// Four that the computer has, and that this phone has never seen.
         let photos: [Photo]
 
         init() async throws {
             await host.set(takesPhotos: true)
+            await host.set(takesFiles: true)
             line = Line(host)
             photos = try (1...4).map { try .square(20, grey: Double($0) / 5) }
             let key = SoftwareKey()
             let client = try #require(MachineClient(await host.device(named: "Duo", key: key), key: key, transport: line))
             for photo in photos { try await client.upload(photo) }
+            self.client = client
             shelf = PhotoShelf(client: { client }, isHopeful: { [hope] in hope.isThere })
         }
 
@@ -34,7 +37,10 @@ import Testing
                 } catch { return .failure(error) }
             }
         }
-        /// How often the phone read a photo there.
+        func text(_ sha256: String, isFirst: Bool = false) -> Task<Result<[String], PhotoMiss>, Never> {
+            Task { do throws(PhotoMiss) { return .success(try await shelf.text(sha256, isFirst: isFirst) { nil }.blocks) } catch { return .failure(error) } }
+        }
+        /// How often the phone read a photo or a file there.
         func reads() async -> Int { await host.requests.count { $0 == "POST /attachments/read" } }
         func uploads() async -> Int { await host.requests.count { $0 == "POST /attachments" } - photos.count }
         /// So many tiles have asked, and none has an answer.
@@ -104,6 +110,45 @@ import Testing
         await gates[2].open()
         for one in asked { await one.value }
         #expect(seen == [0, 2, 1])
+    }
+
+    /// The card of a file and its large view want the same text. Later it is there at once.
+    @Test func twoWhoWantOneTextAskOnce() async throws {
+        let stage = try await Stage(), gate = Gate(), file = try #require(TextFile(Data("one\ntwo".utf8)))
+        try await stage.client.upload(file)
+        #expect(stage.shelf.readyText(file.sha256) == nil)
+        await stage.line.before("POST read") { await gate.wait() }
+        let (one, two) = (stage.text(file.sha256), stage.text(file.sha256))
+        try await stage.waits(2)
+        await gate.open()
+        #expect(await one.value == .success(["one\ntwo"]))
+        #expect(await two.value == .success(["one\ntwo"]))
+        #expect(stage.shelf.readyText(file.sha256)?.lines == 2)
+        #expect(await stage.text(file.sha256).value == .success(["one\ntwo"]))
+        #expect(await stage.reads() == 1)
+        // What is no text by its bytes is not shown as one.
+        #expect(await stage.text(stage.photos[0].sha256).value == .failure(.unreadable))
+    }
+
+    /// Photos and texts wait in the same row.
+    @Test func aTappedTextGoesFirst() async throws {
+        let stage = try await Stage(), gates = [Gate(), Gate()], file = try #require(TextFile(Data("one".utf8)))
+        try await stage.client.upload(file)
+        for gate in gates { await stage.line.before("POST read") { await gate.wait() } }
+        let first = stage.tile(0)
+        try await eventually("the first one is read") { await gates[0].isWaitedFor }
+        let second = stage.tile(1)
+        try await stage.waits(2)
+        let text = stage.text(file.sha256, isFirst: true)
+        try await stage.waits(3)
+        await gates[0].open()
+        #expect(await first.value == .success(20))
+        try await eventually("the next one is read") { await gates[1].isWaitedFor }
+        #expect(stage.shelf.asked.map(\.sha256) == [file.sha256, stage.photos[1].sha256])
+        await gates[1].open()
+        #expect(await text.value == .success(["one"]))
+        #expect(await second.value == .success(20))
+        #expect(await stage.reads() == 3)
     }
 
     /// Whoever scrolls past does not want it any more. Another tile of the same photo still does.
@@ -213,9 +258,9 @@ import Testing
         try await stage.shelf.bring(photo)
         #expect(await stage.uploads() == 1)
         await stage.line.before("POST attachments", times: 2) { throw URLError(.networkConnectionLost) }
-        await #expect(throws: MachineFailure.lineBroke) { try await stage.shelf.bring(.tiny(2)) }
+        await #expect(throws: MachineFailure.lineBroke) { try await stage.shelf.bring(Photo.tiny(2)) }
         await stage.host.set(isSlow: true)
-        await #expect(throws: MachineFailure.notThrough) { try await stage.shelf.bring(.tiny(3)) }
+        await #expect(throws: MachineFailure.notThrough) { try await stage.shelf.bring(Photo.tiny(3)) }
         #expect(await stage.uploads() == 2)
         #expect(!stage.shelf.isThere(Photo.tiny(2).sha256) && !stage.shelf.isThere(Photo.tiny(3).sha256))
     }

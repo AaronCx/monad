@@ -79,14 +79,18 @@ import Testing
 
     /// This app cannot send it, and without the file it would be another message. Another model changes nothing of that.
     @Test func whatHasAFileOfAnotherKindIsNotSentAgain() throws {
-        let log = Self.file("build.log", "text/plain"), photo = Self.file("Photo 1.jpg", "image/jpeg")
-        for files in [[log], [photo, log]] {
+        let file = Self.file("report", "application/pdf"), photo = Self.file("Photo 1.jpg", "image/jpeg")
+        for files in [[file], [photo, file]] {
             let asks = Self.asks(2, with: files), tooLong = [asks, Self.ends(3, "max_tokens")]
             #expect(try Self.lost([asks, Self.ends(3, "cancelled")]) == .hasOtherFile)
             #expect(try Self.lost(tooLong) == .hasOtherFile && Self.lost(tooLong + [Self.chooses(4, "native:pc/b")]) == .hasOtherFile)
             #expect(try Self.lost([asks, Self.fails(3, [:])]) == .none && Self.lost([asks, Self.fails(3, [:])], hasLeft: true) == .hasOtherFile)
         }
-        #expect(try Self.lost([Self.asks(2, with: [photo]), Self.ends(3, "cancelled")]) == .again)
+        // A text file goes once more like a photo.
+        for files in [[photo], [Self.file("build.log", "text/plain")], [photo, Self.file("build.log", "text/plain")]] {
+            let asks = Self.asks(2, with: files)
+            #expect(try Self.lost([asks, Self.ends(3, "cancelled")]) == .again && Self.lost([asks, Self.ends(3, "max_tokens")]) == .chooseFirst)
+        }
         #expect(LostMessage.hasOtherFile.words == "The agent did not get this. The message has a file that this app cannot send.")
     }
 
@@ -132,7 +136,10 @@ import Testing
             talk.draft = text
             await talk.send()
         }
-        func isLive() async throws { try await eventually("live") { talk.link == .live && talk.canSend } }
+        /// And the computer has said what it takes. Until then nothing with photos or files can be sent again.
+        func isLive() async throws {
+            try await eventually("live") { talk.link == .live && talk.canSend && talk.options != nil && app.machines[0].info != nil }
+        }
         /// Goes away and comes back with all that happened meanwhile.
         func comeBack() async throws {
             await talk.close()
@@ -148,11 +155,12 @@ import Testing
         let read = Read(), finger = Finger()
 
         /// `kept`: where the phone has its files, for one that starts again.
-        init(mode: SessionSummary.Mode = .interactive, isOlder: Bool = false, kept: URL? = nil, takesPhotos: Bool = false) async throws {
+        init(mode: SessionSummary.Mode = .interactive, isOlder: Bool = false, kept: URL? = nil, takesPhotos: Bool = false, takesFiles: Bool = false, isLoop: Bool = false) async throws {
             host = FakeMachine(name: "Studio") { [.say("ok \($0)")] }
             if isOlder { await host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1"]) }
             await host.set(takesPhotos: takesPhotos)
-            session = await host.tell("a", mode: mode)
+            await host.set(takesFiles: takesFiles)
+            session = await isLoop ? host.tell("a", backend: "native:openai-compatible/qwen", model: "qwen", mode: mode) : host.tell("a", mode: mode)
             phone = try await Self.phone("Duo", host, session, read, finger, folder: kept)
         }
 
@@ -183,10 +191,10 @@ import Testing
         func count(_ request: String) async -> Int { await host.requests.count { $0 == request.replacing("SESSION", with: session) } }
         func ended() async throws { try await eventually("over") { [.turnEnded, .error].contains(await host.log(of: session).last?.kind) } }
 
-        /// Sends "go", which ends in this way before the agent has it.
-        func lose(_ how: FakeMachine.Unreached = .failed("The agent ended."), in phone: Phone? = nil) async throws {
+        /// Sends these words, which end in this way before the agent has them.
+        func lose(_ how: FakeMachine.Unreached = .failed("The agent ended."), _ words: String = "go", in phone: Phone? = nil) async throws {
             await host.endNext(how)
-            await (phone ?? self.phone).send("go")
+            await (phone ?? self.phone).send(words)
             try await ended()
         }
         func offersIt() async throws { try await eventually("it can be sent again") { phone.lost == .again } }
@@ -321,6 +329,112 @@ import Testing
         await stage.end()
     }
 
+    /// And so do its text files. Another phone knows by the log which they are.
+    @Test func itsFilesGoWithItOnceMore() async throws {
+        let stage = try await Stage(takesPhotos: true, takesFiles: true), talk = stage.phone.talk
+        await talk.tray.add(files: [.text("build.log", "error: it broke")])
+        await talk.tray.add([{ .tiny(1) }])
+        try await stage.lose()
+        try await stage.offersIt()
+        let row = stage.phone.last, photos = try #require(talk.items.last { $0.row.isPrompt }?.row.prompt).photos
+        #expect(photos.map(\.name) == ["build.log", "Photo 1.jpg"])
+        let air = try await Stage.phone("Air", stage.host, stage.session)
+        try await eventually("it can be sent again there") { air.talk.lost(row) == .again }
+        #expect(photos.map { air.talk.file($0.sha256) } == [KnownFile(size: 15), nil])
+        await air.talk.sendAnew(row)
+        try await stage.phone.isShown(["go"])
+        #expect(await stage.ids().last == "again-\(row)" && air.talk.problem == nil)
+        #expect(talk.items.last { $0.row.isPrompt }?.row.prompt?.photos == photos)
+        #expect(await stage.count("POST /attachments") == 2)
+        await air.app.end()
+        await stage.end()
+    }
+
+    /// The same model would not take it a second time. What is sent from the field is another message, and its photos and files are there already.
+    @Test func whatIsTooLongComesBackIntoTheField() async throws {
+        let stage = try await Stage(takesPhotos: true, takesFiles: true), talk = stage.phone.talk
+        await talk.tray.add(files: [.text("build.log", "error: it broke")])
+        await talk.tray.add([{ .tiny(1) }])
+        try await stage.lose(.tooLong("This chat is longer than its model takes."))
+        try await eventually("it is too long") { stage.phone.lost == .chooseFirst }
+        let row = stage.phone.last, photos = try #require(talk.items.last { $0.row.isPrompt }?.row.prompt).photos
+        // What is being written stays.
+        talk.draft = "x"
+        talk.writeAnew(row)
+        #expect(talk.draft == "x" && talk.tray.isEmpty)
+        talk.draft = ""
+        talk.writeAnew(row)
+        #expect(talk.draft == "go" && talk.tray.attachments == photos && photos.map(\.name) == ["build.log", "Photo 1.jpg"])
+        #expect(talk.tray.items.map { $0.file?.known } == [KnownFile(size: 15), nil] && stage.phone.shown == ["(go)"] && talk.outbox.isEmpty)
+        await talk.send()
+        try await stage.phone.isShown(["(go)", "go"])
+        let ids = await stage.ids()
+        #expect(ids.count == 2 && ids[0] != ids[1] && ids.allSatisfy { !LostMessage.isInsteadOfOne($0) })
+        #expect(talk.items.last { $0.row.isPrompt }?.row.prompt?.photos == photos && talk.problem == nil)
+        #expect(await stage.count("POST /attachments") == 2)
+        // It is an old one now.
+        talk.writeAnew(row)
+        #expect(talk.isFieldEmpty)
+        await stage.end()
+    }
+
+    /// Without words nothing else in the field changes by it, and iOS can end the app at any moment.
+    @Test(arguments: ["go", ""]) func whatComesBackIsKept(words: String) async throws {
+        let stage = try await Stage(takesPhotos: true, takesFiles: true), talk = stage.phone.talk, store = stage.phone.app.machines[0].store
+        func kept() async throws -> Set<String> { try await store.outbox(for: stage.session).flatMap(ConversationModel.photos(in:)) ?? [] }
+        await talk.tray.add(files: [.text("build.log", "error: it broke")])
+        let sha256 = try #require(talk.tray.items.first?.sha256)
+        try await eventually("it is kept while it is chosen") { try await kept() == [sha256] }
+        try await stage.lose(.tooLong("This chat is longer than its model takes."), words)
+        try await eventually("it is too long") { stage.phone.lost == .chooseFirst }
+        try await eventually("nothing of it is kept any more") { try await kept().isEmpty }
+        talk.writeAnew(stage.phone.last)
+        #expect(talk.draft == words && talk.tray.attachments.map(\.sha256) == [sha256])
+        try await eventually("it is kept again") { try await kept() == [sha256] }
+        await stage.end()
+    }
+
+    /// A lost one that the same model would take goes once more as it is.
+    @Test func whatHasRoomIsSentAgainAndNotWrittenAnew() async throws {
+        let stage = try await Stage(), talk = stage.phone.talk
+        try await stage.lose()
+        try await stage.offersIt()
+        let row = stage.phone.last
+        talk.writeAnew(row)
+        #expect(talk.isFieldEmpty)
+        await talk.sendAnew(row)
+        try await stage.phone.isShown(["go"])
+        #expect(await stage.ids().last == "again-\(row)")
+        await stage.end()
+    }
+
+    /// Only the part has to go there. On another phone the text comes from the computer first. `onAnother`: it is restored there.
+    @Test(arguments: [false, true]) func aPartOfItHasRoom(onAnother: Bool) async throws {
+        let stage = try await Stage(takesPhotos: true, takesFiles: true, isLoop: true), lines = (1000..<2000).map { "\($0)\n" }
+        await stage.host.set(room: 3000)
+        await stage.phone.talk.tray.add(files: [.text("build.log", lines.joined())])
+        await stage.phone.send("go")
+        try await eventually("it is too long") { stage.phone.lost == .chooseFirst }
+        let row = stage.phone.last, other = onAnother ? try await Stage.phone("Air", stage.host, stage.session) : stage.phone, talk = other.talk
+        try await eventually("it is so there too") { talk.lost(row) == .chooseFirst }
+        talk.writeAnew(row)
+        let item = try #require(talk.tray.items.first), sha256 = try #require(item.sha256)
+        // Another phone does not know where it is.
+        #expect(talk.tray.notice == (onAnother ? nil : "1 file is on Studio already and stays there until its room is needed."))
+        talk.keep(.last, of: item.id, try await talk.text(sha256, isFirst: true))
+        #expect(talk.tray.notice == nil)
+        #expect(talk.tray.attachments.map(\.name) == ["Last part of build.log"] && talk.tray.items.first?.file?.known?.size == 2045)
+        await talk.send()
+        try await other.isShown(["(go)", "go"])
+        try await eventually("it was answered") { await stage.host.log(of: stage.session).last?.payload["stopReason"] == "end_turn" }
+        let sent = try #require(talk.items.last { $0.row.isPrompt }?.row.prompt?.photos.first)
+        #expect(sent.name == "Last part of build.log" && sent.sha256 == TextFile(Data(lines.suffix(409).joined().utf8))?.sha256)
+        #expect(await stage.count("POST /attachments") == 2)
+        #expect(await stage.count("POST /attachments/read") == (onAnother ? 1 : 0))
+        if onAnother { await other.app.end() }
+        await stage.end()
+    }
+
     /// The same text to the byte, in a new message of which every phone knows the id, and what is being written stays.
     @Test func itGoesOutOnceMoreAsOneMessage() async throws {
         let stage = try await Stage()
@@ -390,17 +504,17 @@ import Testing
     }
 
     /// A later app on another phone sent it, and that one can send all of it again. This one would send its name as words, and would take that id for it.
-    @Test(arguments: [false, true]) func aFileOfAnotherKindDoesNotGoAsWords(hasPhoto: Bool) async throws {
+    @Test(arguments: [false, true]) func aFileThatThisAppDoesNotSendStaysThere(hasPhoto: Bool) async throws {
         let stage = try await Stage(takesPhotos: true), talk = stage.phone.talk
         func file(_ hash: String, _ name: String, _ kind: String) -> JSONValue {
             ["type": "resource_link", "uri": .string("monad-attachment:\(hash)"), "name": .string(name), "mimeType": .string(kind), "size": 6]
         }
         let photo = hasPhoto ? [file(Photo.tiny(1).sha256, "Photo 1.jpg", "image/jpeg")] : []
-        let blocks = photo + [file(Photo.tiny(2).sha256, "build.log", "text/plain"), ["type": "text", "text": "Look"]]
+        let blocks = photo + [file(Photo.tiny(2).sha256, "report", "application/pdf"), ["type": "text", "text": "Look"]]
         await stage.host.add(.prompt, ["prompt": .array(blocks), "_meta": ["monad.sh/promptId": "theirs"]], to: stage.session)
         let row = try #require(await stage.host.log(of: stage.session).last).seq
         await stage.host.add(.turnEnded, ["stopReason": "cancelled", "notSent": .integer(row), "becomes": "dropped"], to: stage.session)
-        try await stage.phone.isShown(["([build.log]\nLook)"])
+        try await stage.phone.isShown(["([report]\nLook)"])
         #expect(stage.phone.last == row && stage.phone.lost == .hasOtherFile)
         await talk.sendAnew(row)
         #expect(talk.outbox.isEmpty && talk.problem == nil)
