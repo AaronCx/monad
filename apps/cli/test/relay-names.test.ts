@@ -391,6 +391,23 @@ To end the other one: ${ENDS_OLD}
     expect(s.note()).toEqual({ server: "box", address: `[${NEW}]:${s.port}`, before: first });
   });
 
+  test("an order whose name was led to the right number since goes on by Enter, and the other number is said", async () => {
+    const s = person();
+    const one = s.server();
+    await one.starts();
+    leadsTo = NEW;
+    s.write({ ordered: { host: NAME, ports: [s.port], at: [GONE] } });
+    const terminal = new FakeTerminal({ answers: [""] });
+    const code = await orderRelay({ ...one.deps(terminal), isPublic: () => true }, { ports: [s.port], allow: [], yes: false }, async () => 7);
+    expect({ code, asked: terminal.questions, note: s.note() }).toEqual({
+      code: 0,
+      asked: [`You ordered a server, ${NAME}, whose relay monadd does not call yet. Go on with it? [Y/n] `],
+      note: { address: s.byName, named: true, at: [NEW] },
+    });
+    expect(terminal.output).toContain(`\n${NAME} led to ${GONE} when this was noted. If a server of yours runs there, it goes on, and costs what it costs, until you delete it at the provider.\n`);
+    expect(terminal.output).not.toContain("noted no more");
+  });
+
   test("and who wants an order no more is told a command that finds it, also where an old relay has the same name", async () => {
     const s = person();
     const one = s.server();

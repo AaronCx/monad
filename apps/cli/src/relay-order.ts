@@ -333,8 +333,10 @@ ${scriptFacts(script)}${
     const present = now.ways.relay?.address;
     const isPresent = present !== undefined && here.includes(present);
     const open = openOrder(note);
-    const replaces = saved || (open && there && isOnePlace(placeOf(open), there)) ? undefined : open;
-    const isLeft = moving.left.length > 0 || replaces !== undefined;
+    // Who goes on with an order by its name can have led that to the right number since. Then it is no other order (goTo says where it led).
+    const another = saved || (open && there && isOnePlace(placeOf(open), there)) ? undefined : open;
+    const replaces = another?.host === host ? undefined : another;
+    const isLeft = moving.left.length > 0 || another !== undefined;
     return {
       ...moving,
       saved,
@@ -405,7 +407,8 @@ ${scriptFacts(script)}${
     const ordered: Ordered = { host, ports: [...ports], ...seenAt(host, place.addresses) };
     const note = readNote(home);
     const open = openOrder(note);
-    const other = open && !isOnePlace(placeOf(open), placeOf(ordered)) ? open : undefined;
+    const isMoved = open !== undefined && !isOnePlace(placeOf(open), placeOf(ordered));
+    const other = isMoved && (saved !== undefined || open.host !== host) ? open : undefined;
     // A server that is in the note as a relay needs no place as an order, so that of another one stays.
     const isBesideOrder = saved !== undefined && other !== undefined;
     if (other && !isBesideOrder && !(replaces && isOnePlace(placeOf(other), placeOf(replaces)))) {
@@ -414,6 +417,9 @@ ${scriptFacts(script)}${
     }
     if (!isBesideOrder) {
       writeNote(home, { ...note, ordered });
+    }
+    if (isMoved && !other) {
+      this.say(`${host} led to ${open.at?.[0]} when this was noted. If a server of yours runs there, it goes on, and costs what it costs, until you delete it at the provider.`);
     }
 
     const { forMs, pauseMs, wordMs } = this.deps.order ?? ORDER_MS;
