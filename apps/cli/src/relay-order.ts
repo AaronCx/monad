@@ -1,6 +1,6 @@
 import { relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
-import { allIn, hostIn, hostOf, isOnePlace, isPlaced, nameOf, noteRelay, openOrder, type Ordered, perhapsMoved, placeOf, readNote, type Saved, savedOnes, seenAt, writeNote } from "./relay-note.ts";
+import { allIn, hostIn, hostOf, isOnePlace, nameOf, noteRelay, openOrder, type Ordered, perhapsMoved, placeOf, readNote, type Saved, savedOnes, savedThere, seenAt, writeNote } from "./relay-note.ts";
 import { FIRST_LINE, LAST_LINE, pastedScript, scriptFacts } from "./relay-paste.ts";
 import {
   agreed,
@@ -302,7 +302,7 @@ ${scriptFacts(script)}${
    * server that is still to be ordered, and always another one. Says by itself why it cannot be.
    */
   private async plan(host?: string): Promise<Plan | undefined> {
-    const { control, home } = this.deps;
+    const { control, home, isPublic } = this.deps;
     const now = await control.ways();
     if (!now.ok) {
       return this.say(whyNot(now));
@@ -311,7 +311,7 @@ ${scriptFacts(script)}${
     const there = host === undefined ? undefined : { host, at: await addressesOf(host) };
     const byHost = host === undefined ? [] : await areAt(calls, host);
     const note = readNote(home);
-    const saved = there && savedOnes(note).find((one) => isOnePlace(placeOf(one), there));
+    const { saved, isSure } = there ? savedThere(note, there, isPublic) : {};
     // Of a relay that install noted the note says which server has it, and its name can lead to this one only since a moment ago.
     const here = calls.filter((address) => {
       const one = savedOnes(note).find((each) => each.address === address);
@@ -350,8 +350,8 @@ ${scriptFacts(script)}${
           : [
               `The server that you ordered before, ${await nameOf(replaces, [...allIn(note), next])}, is noted no more then, because monad notes one order at a time. If a server runs there, it goes on, and costs what it costs, until you delete it at the provider.`,
             ]),
-        ...(saved ? perhapsMoved(saved) : []),
-        ...(isPresent && !isLeft && (saved === undefined || isPlaced(saved)) ? ["Nothing is left behind by this, so keep that server."] : []),
+        ...(saved && !isSure ? [perhapsMoved(saved)] : []),
+        ...(isPresent && !isLeft && (saved === undefined || isSure) ? ["Nothing is left behind by this, so keep that server."] : []),
       ],
     };
   }

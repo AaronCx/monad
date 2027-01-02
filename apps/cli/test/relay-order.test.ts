@@ -528,7 +528,7 @@ ${NEVER} So this is all that can be seen from here. If you can sign in there wit
 
   test("beside an order that is still open, uninstall says which server it is about, and --gone ends no relay that nobody named", async () => {
     const forgets = "monad relay uninstall 127.0.0.1 --gone";
-    for (const [saved, name] of [[{ address: "198.51.100.7:443", named: true }, "198.51.100.7"], [{ server: TARGET, address: "198.51.100.7:443" }, TARGET]] as const) {
+    for (const [saved, name] of [[{ address: "198.51.100.7:443", named: true }, "198.51.100.7"], [{ server: TARGET, address: "198.51.100.7:443", named: true }, TARGET]] as const) {
       const { order, say, home, told, note } = atHome(scripted({ address: "198.51.100.7:443", state: "connected" }));
       writeFileSync(join(home, "relay.json"), JSON.stringify(saved));
       await order(["3", "127.0.0.1", "y"]);

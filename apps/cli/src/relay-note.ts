@@ -144,8 +144,8 @@ export function placeOf(one: Saved | Ordered): Place {
 export const isPlaced = (one: Saved | Ordered): boolean => numbersOf(placeOf(one)) !== undefined;
 
 /** Where nobody can say whether a server in the note is still the one that its name leads to. */
-export const perhapsMoved = (one: Saved): string[] =>
-  isPlaced(one) ? [] : [`monad cannot tell whether ${hostOf(one)} led to another server until now. If it did, that one goes on, and costs what it costs, until you end it at its provider.`];
+export const perhapsMoved = (one: Saved): string =>
+  `monad cannot tell whether ${hostOf(one)} led to another server until now. If it did, that one goes on, and costs what it costs, until you end it at its provider.`;
 
 /**
  * The numbers at which a server was when its relay was seen there, for ssh too. Undefined where the note does not say it: a number that somebody named for
@@ -157,6 +157,18 @@ const wasAt = (one: Saved): readonly string[] | undefined => (one.at || one.serv
 async function hasMoved(one: Saved | Ordered): Promise<boolean> {
   const { at } = one;
   return at !== undefined && !(await addressesOf(hostOf(one))).some((each) => at.includes(each));
+}
+
+/**
+ * What the note has of the server at an address that somebody gave. ssh is not asked where it goes. Where the note has that very address and does not say
+ * where it led, this can be that server, and nobody is sure of it: ssh can go there another way than phones. Only where its word for ssh has a number
+ * that is one for everybody does that say that it is another server.
+ */
+export function savedThere(note: Note, there: Place, isPublic: (address: string) => boolean): { saved?: Saved; isSure?: boolean } {
+  const sure = savedOnes(note).find((one) => isOnePlace(placeOf(one), there));
+  const isOther = (host: string): boolean => isIP(host) !== 0 && isPublic(host);
+  const saved = sure ?? savedOnes(note).find((one) => !isSeen(one) && hostOf(one) === there.host && !isOther(hostIn(one.server ?? "")));
+  return { saved, isSure: sure !== undefined && isPlaced(sure) };
 }
 
 /** A server that was ordered and whose relay never answered. One of those that are in the note with a relay, by another name, is none. */
@@ -201,9 +213,24 @@ export async function savedOf(home: string, ssh: Ssh): Promise<Saved | undefined
   for (const one of relays) {
     const its = one.server === undefined ? undefined : await ssh.way(one.server);
     // What the note says counts first. Without it only the person's settings say where ssh goes for a name of theirs, and that as they are today.
-    const place = its === undefined || one.at || its.host === hostOf(one) ? toldPlace(one) : its.host === here.host ? now : { host: its.host, at: await addressesOf(its.host) };
+    const place = its === undefined || wasAt(one) || its.host === hostOf(one) ? toldPlace(one) : its.host === here.host ? now : { host: its.host, at: await addressesOf(its.host) };
     if ((its === undefined || its.over === here.over) && isOnePlace(place, now)) {
       return one;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The name that somebody gave to the server behind this word for ssh, where it leads to the same place as ssh now. A server that got another number counts
+ * for another one, and its phones still know it by that name.
+ */
+export async function namedFor(note: Note, { target }: Ssh, sshHost: string): Promise<string | undefined> {
+  const named = savedOnes(note).filter((one) => one.named && one.server === target);
+  const now = named.length === 0 ? [] : await addressesOf(sshHost);
+  for (const one of named) {
+    if ((await addressesOf(hostOf(one))).some((each) => now.includes(each))) {
+      return hostOf(one);
     }
   }
   return undefined;
