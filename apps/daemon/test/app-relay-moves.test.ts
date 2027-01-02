@@ -407,7 +407,8 @@ describe.skipIf(!hasIPv6)("one of them on this computer, and the other one at th
     const number = `203.0.113.5:${port}`;
     saveRelayHere({ relay: number }, join(dir, "relay-here.json"));
     await door.setRelay(number);
-    expect(states(door)).toEqual(["here", "unreachable"]);
+    // The relay lets go of the line from before only once the new one stands.
+    await waitFor(() => states(door).join() === "here,unreachable", "whose relay it is");
     await door.setRelay(named(port));
     await door.setRelay(named(port), null);
     expect({ places: places(door), states: states(door), phone: (await out.machine()).status }).toEqual({ places: [named(port), undefined], states: ["here", undefined], phone: 200 });
