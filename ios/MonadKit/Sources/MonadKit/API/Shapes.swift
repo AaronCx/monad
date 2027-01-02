@@ -67,9 +67,9 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var hint: String?
         /// Of the harness. Nil where the computer does not know which one it would start.
         public var version: String?
-        /// Nil where the computer does not know it: from an older one, while the entry is not ready, and for a moment after its last look at Claude Code
-        /// became too old. That answer begins a new look, so the next one has it. Of a model on monad's own loop and of a local one `provider` says
-        /// it, and with opencode the description of the chosen model.
+        /// Who gets a message. Nil where the computer does not know it: from an older one, while the entry is not ready, and for a moment after its last
+        /// look at Claude Code became too old. That answer begins a new look, so the next one has it. Of a model on a server it is there only where the
+        /// computer found that server by itself and knows what it is, else `provider` says it. With opencode the description of the chosen model does.
         public var receiver: Receiver?
         /// Nil where they are not known before it runs, and where none can run.
         public var models: [ModelChoice]?

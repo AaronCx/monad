@@ -585,7 +585,7 @@ private actor Known: Transport {
     // MARK: A model of the computer itself of which it says both
 
     private static let ollama = "Ollama on Studio gets this message and all that the session reads."
-    /// No computer sends both yet.
+    /// A computer says both of a server that it found by itself. Here the test puts the sentence in, so that the server can be anywhere.
     private static func both(isHere: Bool = true, _ sentence: String = ollama) -> JSONValue {
         .object((Provider("ollama", ["qwen"], address: "one", isHere: isHere).entry("qwen", on: "Studio").object ?? [:]).merging(["receiver": ["ask": .string(sentence)]]) { $1 })
     }

@@ -14,6 +14,8 @@ import Testing
     private static let inClaudeCode = "Runs in Claude Code, in the place of Claude."
     private static let asks = "A local model in Claude Code always asks."
     private static let notThere = "Claude Code cannot use this local model now. Its server may be off, or it holds less text than Claude Code needs."
+    /// Who gets a message to a server that the computer found by itself.
+    private static func gets(_ server: String) -> String { "\(server) on Studio gets this message and all that the session reads." }
     /// At its row where the computer does not list it.
     private static let notOffered = "Not offered here now. Its server may be off. For another model start a new session."
     private static let chooseAgain = "1 message waits here. Its model did not get it. Choose its model again, then it can go out."
@@ -75,17 +77,19 @@ import Testing
         return (stage, new)
     }
 
-    /// Its first model is marked, as with monad's own loop: all of them are on a server of the person. The sheet says who gets the chat, that no Claude
-    /// plan is used, and nothing of efforts or of a fix.
+    /// Its first model is marked, as with monad's own loop: all of them are on a server of the person. The sheet says who gets the message, under the model
+    /// what is known of its server and that no Claude plan is used, and nothing of efforts or of a fix.
     @Test(arguments: all) func theSheetOfANewSession(backend: String) async throws {
         let (stage, new) = try await sheet()
-        #expect(new.model?.backend == Self.big && !new.isModelMissing && new.whoLine?.hasPrefix("The server ollama, on Studio, gets this whole chat: ") == true)
+        #expect(new.model?.backend == Self.big && !new.isModelMissing && new.whoLine == Self.gets("Ollama"))
+        #expect(new.whoGetsIt?.hasPrefix("The server ollama, on Studio, gets this whole chat: ") == true)
         #expect(new.modelGroups.map(\.title) == ["ollama, on Studio", "lm-studio, on Studio"])
         new.model = new.modelGroups.flatMap(\.items).first { $0.backend == backend }
         #expect(new.markedModel == new.model?.id && new.modelGroups.flatMap(\.items).count { $0.id == new.markedModel } == 1)
         #expect(!new.showsEfforts && new.effortNote == nil && !new.offersFix && new.changeNotice == nil && new.modelNotice == nil)
         let ask = try #require(stage.machine.info?.backends?.first { $0.id == backend }?.provider?.ask)
-        #expect(!new.needsPage && new.whoLine == ask && new.whoGetsIt == nil && ask.hasSuffix("Claude Code does the work here, with this model in the place of Claude. Your Claude plan is not used."))
+        #expect(!new.needsPage && new.whoLine == Self.gets(backend == Self.slashed ? "LM Studio" : "Ollama") && new.whoGetsIt == ask)
+        #expect(ask.hasSuffix("Claude Code does the work here, with this model in the place of Claude. Your Claude plan is not used."))
         // What nobody decides by itself there needs no row, and the other one says why not.
         #expect(new.freeChoices.map { "\($0.id.rawValue): \($0.why ?? "free")" } == ["skip: \(Self.asks)"])
         #expect(new.canStart)
@@ -118,7 +122,8 @@ import Testing
         let found = try #require(new.groupsOnPage.first?.items.first)
         #expect(new.hitsNotice == "1 model" && found.backend == Self.slashed)
         new.take(found)
-        #expect(new.markedModel == found.id && new.whoLine?.hasPrefix("The server lm-studio, on Studio, gets this whole chat: ") == true && new.canStart)
+        #expect(new.markedModel == found.id && new.whoLine == Self.gets("LM Studio") && new.canStart)
+        #expect(new.whoGetsIt?.hasPrefix("The server lm-studio, on Studio, gets this whole chat: ") == true)
         await stage.app.end()
     }
 
