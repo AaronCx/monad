@@ -562,7 +562,7 @@ struct FakeChat {
         let (phone, session) = (chat.phone, chat.session)
         await chat.studio.set(harnessCapabilities: ["harness-v1", "options-v1"])
         let info = try await phone.machine()
-        #expect(!info.supportsProviders && info.backends?.count == 6 && info.backends?.allSatisfy { $0.provider == nil } == true)
+        #expect(!info.supportsProviders && info.backends?.count == 6 && info.backends?.allSatisfy { $0.provider == nil && $0.receiver == nil } == true)
         #expect(try await phone.options(of: session) == SessionOptions(models: ["unnamed", "qwen", "llama"].map { ModelChoice(id: $0, name: $0) }, model: "unnamed"))
         await #expect(throws: Self.invalid) { try await phone.choose(backend: Self.qwen, in: session) }
         await #expect(throws: MachineFailure.refused(status: 404, code: "not_found", message: "There is nothing here.")) {

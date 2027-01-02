@@ -59,6 +59,7 @@ import Testing
         let provider = try #require(entry.provider)
         #expect(provider.mark == loop.mark && loop.ask.hasPrefix("The server ollama, on Studio, gets this whole chat: "))
         #expect(provider.ask == "\(loop.ask) Claude Code does the work here, with this model in the place of Claude. Your Claude plan is not used.")
+        #expect(entry.receiver == .init(name: nil, ask: "Ollama on Studio gets this message and all that the session reads."))
         #expect(entry.permissions?.map(\.offered) == [true, false, false])
         #expect(entry.permissions?.map(\.message) == [nil, Self.asks, Self.asks] && entry.permissions?.dropFirst().allSatisfy { $0.reason == "harness_cannot" } == true)
     }

@@ -41,7 +41,7 @@ extension FakeMachine {
     }
 }
 
-/// In the words of monadd: `providerOf`, `localEntry`, `harnessList`, `standing`, `unsaid`, `withoutModel`, `leftOut` and `lookAt` in
+/// In the words of monadd: `providerOf`, `receiverOfFound`, `localEntry`, `harnessList`, `standing`, `unsaid`, `withoutModel`, `leftOut` and `lookAt` in
 /// apps/daemon/src/harnesses.ts, `nativeSetup` and `addressMark` in packages/backends/src/native/provider.ts.
 extension FakeMachine.Provider {
     private static let companies = ["anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter"]
@@ -53,6 +53,8 @@ extension FakeMachine.Provider {
         "ollama": "6f6c6c616d610000", "lm-studio": "6c6d73747564696f", "llama-cpp": "6c6c616d61637070", "llama-cpp-2": "6c6c616d63707032",
         "vllm": "766c6c6d00000000",
     ]
+    /// What those are called. Whether a vLLM passes on what it gets monadd does not know, so it has none here.
+    private static let programs = ["ollama": "Ollama", "lm-studio": "LM Studio", "llama-cpp": "llama.cpp", "llama-cpp-2": "llama.cpp"]
     /// Of the addresses that no settings name: a company's own, and those.
     static let fixedMarks = Set(found.values).union(["company"])
 
@@ -82,6 +84,12 @@ extension FakeMachine.Provider {
         ]
     }
 
+    /// Who gets a message to one of its models, where monadd found the server by itself and it answers.
+    private func receiver(on machine: String) -> JSONValue? {
+        guard address == nil, isRunning, let program = Self.programs[id] else { return nil }
+        return ["ask": .string("\(program) on \(machine) gets this message and all that the session reads.")]
+    }
+
     /// What is said of a server that is off.
     fileprivate var isOff: JSONValue {
         .string(isHere ? "The \(id == "openai-compatible" ? "model server" : "server \(id)") on the computer does not answer. Start it there." : "\(id) does not answer. It may be off or asleep.")
@@ -94,6 +102,7 @@ extension FakeMachine.Provider {
             "state": !isListed && isHere ? "unknown" : "ready",
         ]
         fields["provider"] = who(on: machine)
+        fields["receiver"] = isListed ? receiver(on: machine) : nil
         fields["modes"] = Self.modes(onlyTalks: onlyTalk.contains(model))
         fields["readsUnasked"] = .bool(!onlyTalk.contains(model))
         fields["seesPictures"] = sees[model].map(JSONValue.bool)
@@ -109,6 +118,7 @@ extension FakeMachine.Provider {
             "modes": ["interactive"], "readsUnasked": true, "state": "ready",
         ]
         fields["provider"] = who(on: machine, inClaudeCode: true)
+        fields["receiver"] = receiver(on: machine)
         fields["seesPictures"] = sees[model].map(JSONValue.bool)
         return .object(fields)
     }
