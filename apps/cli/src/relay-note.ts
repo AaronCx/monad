@@ -435,7 +435,8 @@ export const addressTaken = ({ servers = [] }: RelayHere): string | undefined =>
 /**
  * The servers that monadd is to know of beside the relay on this Mac, for relay-here.json. While one of them is silent nothing else tells it from the
  * relay here, which has the same port. So these are all that the note has and the one at `address`, which is to be called now. Of those from before only
- * such stay that monadd `calls`, or that have what was the address of this Mac. `jobPort` is that of its job, as far as that is known.
+ * such stay that monadd `calls`, or that have what was the address of this Mac, for as long as this has no other one. `jobPort` is that of its job, as
+ * far as that is known.
  */
 export function serversBeside(here: RelayHere, note: Note, { calls, jobPort, address }: { calls: readonly string[]; jobPort?: number; address?: string }): ServerBeside[] | undefined {
   const portOf = (at = ""): number | undefined => relayPlace(at)?.port;
@@ -445,7 +446,7 @@ export function serversBeside(here: RelayHere, note: Note, { calls, jobPort, add
   const called = (ordered?.ports ?? []).map((port) => placeText(ordered?.host ?? "", port)).filter((at) => calls.includes(at));
   const noted = [...(address === undefined ? [] : [address]), ...serversIn(note).map((one) => one.address), ...called];
   const before = here.servers ?? [];
-  const stay = before.filter((one) => one.since !== undefined || noted.includes(one.address) || calls.includes(one.address));
+  const stay = before.filter((one) => (one.since !== undefined && here.relay === undefined) || noted.includes(one.address) || calls.includes(one.address));
   const more = new Set(noted.filter((at) => ports.includes(portOf(at) as number) && !stay.some((one) => one.address === at)));
   const all = [...[...more].map((at) => ({ address: at })), ...stay].filter((one) => one.address !== here.relay);
   return all.length === 0 ? undefined : all;

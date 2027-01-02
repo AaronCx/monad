@@ -386,6 +386,10 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
     expect(code).toBe(0);
     inOrder(text, "monadd calls no relay.", "On this Mac the relay runs as the job", "monadd does not call it");
     expect(text).not.toContain("From this computer");
+    // With the number of the home it is the relay again, and the name is no server's any more: led home it is one way more to this Mac.
+    expect(s.told()?.servers).toEqual([{ address: s.byName, since: expect.any(String) }]);
+    expect((await s.here({ address: HOME })).code).toBe(0);
+    expect({ relay: s.told()?.relay, servers: s.told()?.servers }).toEqual({ relay: byNumber(s), servers: undefined });
   });
 });
 
