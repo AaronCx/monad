@@ -336,23 +336,20 @@ private struct HeadReader {
         return .each(list)
     }
 
-    /// The engine keeps these numbers in 32 bits without a sign, whatever the file writes them in.
+    /// The engine does not load a file that has the right number in another kind than it asks for (`get_key` and `get_key_or_arr` in
+    /// src/llama-model-loader.cpp): 32 bits without a sign for one number, and a yes or a no for `attention.causal`. A list for the
+    /// layers may have signs too, or be made of yes and no.
     private func number(of key: HeadKey, _ place: Place, _ index: Int) throws(Stop) -> UInt64 {
         let start = place.start + index * Int(place.kind.width ?? 0)
-        let number: UInt32? =
+        let number: UInt64? =
             switch place.kind {
-            case .u8, .flag: UInt32(value(UInt8.self, at: start))
-            case .i8: UInt32(exactly: value(Int8.self, at: start))
-            case .u16: UInt32(value(UInt16.self, at: start))
-            case .i16: UInt32(exactly: value(Int16.self, at: start))
-            case .u32: value(UInt32.self, at: start)
-            case .i32: UInt32(exactly: value(Int32.self, at: start))
-            case .u64: UInt32(exactly: value(UInt64.self, at: start))
-            case .i64: UInt32(exactly: value(Int64.self, at: start))
-            case .f32, .f64, .text, .list: nil
+            case .u32 where key != .causal: UInt64(value(UInt32.self, at: start))
+            case .i32 where place.isList: UInt64(exactly: value(Int32.self, at: start))
+            case .flag where place.isList || key == .causal: value(UInt8.self, at: start) == 0 ? 0 : 1
+            default: nil
             }
         guard let number else { throw .refused(.value(key)) }
-        return UInt64(number)
+        return number
     }
 
     // The engine asserts some things about every model in `load_hparams` of src/llama-model.cpp and in the load of its words in
@@ -399,10 +396,12 @@ private struct HeadReader {
         guard let words = places["tokenizer.ggml.tokens"] else { return }
         guard words.isList else { throw .refused(.words) }
         try checkThatNoWordIsTwice(words)
-        // The engine takes one number of each of these lists for every word.
-        for name in ["tokenizer.ggml.scores", "tokenizer.ggml.token_type"] {
+        // The engine takes one number of each of these lists for every word, and only in these kinds.
+        for (name, kinds) in [("tokenizer.ggml.scores", [Kind.f32, .i32]), ("tokenizer.ggml.token_type", [.i32])] {
             guard let list = places[name] else { continue }
-            guard list.isList, (words.count...HeadLimit.words).contains(list.count) else { throw .refused(.words) }
+            guard list.isList, kinds.contains(list.kind), (words.count...HeadLimit.words).contains(list.count) else {
+                throw .refused(.words)
+            }
         }
     }
 

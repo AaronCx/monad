@@ -163,20 +163,40 @@ import Testing
     func aListWithAValueForEachLayerHasOneForEachLayer(key: HeadKey) {
         let name = "llama.\(key.rawValue)"
         #expect(small.with(name, .i32s([1, 2])).head?.numbers[key] == .each([1, 2]))
+        #expect(small.with(name, .u32s([1, 2])).head?.numbers[key] == .each([1, 2]))
         #expect(small.with(name, .flags([true, false])).head?.numbers[key] == .each([1, 0]))
+        // Whatever stands in a yes is a yes.
+        #expect(small.with(name, .raw(9, bytes(UInt32(7)) + bytes(UInt64(2)) + [7, 0])).head?.numbers[key] == .each([1, 0]))
         for list: [Int32] in [[], [1], [1, 2, 3], Array(repeating: 1, count: 1_000)] {
             #expect(small.with(name, .i32s(list)).fault == .list(key))
         }
-        #expect(small.with(name, .words(["a", "b"])).fault == .value(key))
+        for list: HeadWriter.Value in [.words(["a", "b"]), .f32s([1, 2]), .i32s([1, -1])] {
+            #expect(small.with(name, list).fault == .value(key))
+        }
+        // The right numbers in the wrong kind: u8, i8, u16, i16, u64 and i64.
+        for (kind, width) in [(0, 1), (1, 1), (2, 2), (3, 2), (10, 8), (11, 8)] {
+            let one = [1] + [UInt8](repeating: 0, count: width - 1)
+            #expect(small.with(name, .raw(9, bytes(UInt32(kind)) + bytes(UInt64(2)) + one + one)).fault == .value(key), "kind \(kind)")
+        }
     }
 
-    @Test func aNumberIsANumber() {
+    // The engine does not load a file with the right number in another kind, and somebody would have fetched it for nothing.
+    @Test func aNumberComesInTheOneKindThatTheEngineTakes() {
         let context = "llama.context_length"
-        #expect(small.with(context, .u64(4_096)).head?.numbers[.context] == .one(4_096))
-        #expect(small.with(context, .i32(4_096)).head?.numbers[.context] == .one(4_096))
-        for value: HeadWriter.Value in [.i32(-1), .f32(4_096), .text("4096"), .u64(1 << 32), .u32s([4_096, 4_096])] {
+        #expect(small.with(context, .u32(4_096)).head?.numbers[.context] == .one(4_096))
+        for value: HeadWriter.Value in [
+            .u8(64), .raw(1, [64]), .u16(4_096), .raw(3, [0, 16]), .i32(4_096), .u64(4_096), .raw(11, bytes(Int64(4_096))), .flag(true),
+            .f32(4_096), .text("4096"), .u32s([4_096, 4_096]),
+        ] {
             #expect(small.with(context, value).fault == .value(.context))
         }
+        // One number for all layers is a number like any other.
+        #expect(small.with("llama.attention.head_count_kv", .u32(2)).head?.numbers[.memoryHeads] == .one(2))
+        for value: HeadWriter.Value in [.i32(2), .u64(2), .flag(true)] {
+            #expect(small.with("llama.attention.head_count_kv", value).fault == .value(.memoryHeads))
+        }
+        #expect(small.with("llama.attention.causal", .flag(false)).head?.numbers[.causal] == .one(0))
+        #expect(small.with("llama.attention.causal", .u32(0)).fault == .value(.causal))
         #expect(small.with("general.architecture", .u32(1)).fault == .valueKind)
         #expect(small.with("general.type", .u32(1)).fault == .valueKind)
     }
@@ -190,6 +210,14 @@ import Testing
         #expect(small.with("tokenizer.ggml.scores", .f32s([0])).fault == .words)
         #expect(small.with("tokenizer.ggml.token_type", .i32s([1])).fault == .words)
         #expect(small.with("tokenizer.ggml.token_type", .i32s([1, 1])).head != nil)
+        // And it takes them in these kinds alone.
+        #expect(small.with("tokenizer.ggml.scores", .i32s([0, 0])).head != nil)
+        for scores: HeadWriter.Value in [.u32s([0, 0]), .flags([true, true]), .f32(0), .words(["0", "0"])] {
+            #expect(small.with("tokenizer.ggml.scores", scores).fault == .words)
+        }
+        for types: HeadWriter.Value in [.u32s([1, 1]), .f32s([1, 1]), .i32(1)] {
+            #expect(small.with("tokenizer.ggml.token_type", types).fault == .words)
+        }
     }
 
     // The size of a part is not that of the model, and the engine would look for the other parts next to it. The later ones have no
