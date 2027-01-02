@@ -388,7 +388,7 @@ request of its own, and the app shows it above **Start**. [The iPhone guide](../
 
 | Command | Result |
 |---|---|
-| `make test` | 2,767 pass, 0 fail: 1,124 of the engine (`MonadKit`), 1,643 of what the screens show (`MonadModels`) |
+| `make test` | 2,771 pass, 0 fail: 1,125 of the engine (`MonadKit`), 1,646 of what the screens show (`MonadModels`) |
 | `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok, and nothing of the stand-in and the made-up texts is in the release |
 | the screen tests, and the pictures 183 to 188 | only compiled: this was built where no simulator of an iPhone Duo is. Each picture of a new session with Claude Code or Codex is another one now, so all of those have to be looked at once |
 | `make realtest`, an iPhone | not tried |
