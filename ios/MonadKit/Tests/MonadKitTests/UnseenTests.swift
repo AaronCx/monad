@@ -35,7 +35,7 @@ import Testing
         // Mongolian: a shape of a letter, and what stands before the last vowel of many words.
         "\u{1832}\u{1820}\u{1832}\u{1824}\u{1829}\u{182D}\u{180E}\u{1820}", "\u{182D}\u{180B}\u{1820}\u{202F}\u{1836}\u{1822}\u{1828}",
         // Every blank and every end of a line, also in a row and at the end. Signs of Braille with an empty one. What this iOS has no picture for is a box.
-        "a\r\nb\u{2028}c\u{2029}d\te", "12\u{A0}km \u{3000}\u{2009}\u{202F}  ", "\u{2813}\u{2811}\u{2800}\u{2807}", "\u{F8FF} \u{378}", "",
+        "a\r\nb\u{2028}c\u{2029}d\te", "12\u{A0}km \u{3000}\u{2009}\u{202F}  ", "\u{2813}\u{2811}\u{2800}\u{2807}", "\u{F8FF} \u{378} \u{F84F}\u{F851}\u{F85E}\u{F86C}\u{F86F}\u{F880}", "",
         // A Mac stores an accent apart from its letter.
         "/Users/anna/Entwu\u{308}rfe/Cafe\u{301}.md",
     ]
@@ -90,6 +90,9 @@ import Testing
         Hidden("\u{6F22}\u{200B}\u{5B57}", "\u{6F22}\\u{200B}\u{5B57}", "\u{6F22}\u{5B57}", "\u{200B}"),
         // Nothing stands there but the place for it.
         Hidden("a\u{FFFC}\u{FFF9}b\u{FFFB}\u{1D159}\u{16FE4}", #"a\u{FFFC}\u{FFF9}b\u{FFFB}\u{1D159}\u{16FE4}"#, "ab", "\u{FFFC}\u{FFF9}\u{FFFB}\u{1D159}\u{16FE4}"),
+        // Of private use, and there is no picture of these, not even a box. Sixteen of them can spell any text. The last one is of no use yet: an empty place.
+        Hidden("pay\u{F850}\u{F85F}\u{F86B}\u{F870}\u{F87F}pal", #"pay\u{F850}\u{F85F}\u{F86B}\u{F870}\u{F87F}pal"#, "paypal", "\u{F850}\u{F85F}\u{F86B}\u{F870}\u{F87F}"),
+        Hidden("a\u{E00}b", #"a\u{E00}b"#, "a b", "\u{E00}"),
         // Somebody typed the first of these with their own hands. It can be seen, and it stays.
         Hidden("\\u{200B}\u{200B}", #"\u{200B}\u{200B}"#, #"\u{200B}"#, "\u{200B}"),
     ]

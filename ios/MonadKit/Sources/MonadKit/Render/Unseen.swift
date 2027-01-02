@@ -41,6 +41,10 @@ public struct Unseen: Equatable, Sendable {
         case 0xA0...0xAC, 0x3040...0x30FF, 0x4E00...0x9FFF, 0xAC00...0xD7A3: false
         // An empty pattern of Braille, a place for an object, signs around small letters above a word, a note without a head, a filler.
         case 0x2800, 0xFFF9...0xFFFC, 0x1D159, 0x16FE4: true
+        // Most of private use is drawn as a box at least. Of these the fonts of Apple have an empty picture: a mark beside other letters, which takes no room.
+        case 0xF850, 0xF85F...0xF86B, 0xF870...0xF87F: true
+        // No letter of Thai yet, and an empty place in its font.
+        case 0xE00: true
         default: letter.properties.isDefaultIgnorableCodePoint
         }
     }
@@ -49,7 +53,7 @@ public struct Unseen: Equatable, Sendable {
     private static func instead(of letter: Unicode.Scalar) -> Unicode.Scalar? {
         switch letter.value {
         case 0x0B, 0x0C, 0x85: "\n"
-        case 0x2800, 0x3164, 0xFFA0: " "
+        case 0xE00, 0x2800, 0x3164, 0xFFA0: " "
         default: nil
         }
     }
