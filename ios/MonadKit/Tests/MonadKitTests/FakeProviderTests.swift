@@ -95,7 +95,7 @@ struct FakeChat {
                 Provider("studio", ["llama"], address: "here", isHere: true, isRunning: false), Provider("opanai", ["gpt-x"]),
             ]
         ),
-        ("models of an Ollama that the file gives no address", [Provider("ollama", ["qwen3:8b", "llama3.2:3b"])]),
+        ("models of an Ollama that the file gives no address", [Provider("ollama", ["qwen3:8b", "llama3.2:3b"], isNamed: true)]),
         (
             "models that Ollama on the computer and on another one have",
             [

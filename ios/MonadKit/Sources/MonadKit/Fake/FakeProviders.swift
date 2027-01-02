@@ -28,14 +28,17 @@ extension FakeMachine {
         public var forClaude: Set<String>
         /// Whether its models see photos, for those of which the server or the settings say it.
         public var sees: [String: Bool]
+        /// Whether the settings name its models. monadd does not ask such a server which it has, so it does not know who answers there.
+        public var isNamed: Bool
 
         public init(
             _ id: String, _ models: [String], address: String? = nil, isHere: Bool = false, hasKey: Bool = false, isRunning: Bool = true, unsaid: Int = 0,
-            isLoading: Bool = false, leavesOut: String? = nil, onlyTalk: Set<String> = [], forClaude: Set<String> = [], sees: [String: Bool] = [:]
+            isLoading: Bool = false, leavesOut: String? = nil, onlyTalk: Set<String> = [], forClaude: Set<String> = [], sees: [String: Bool] = [:],
+            isNamed: Bool = false
         ) {
             (self.id, self.models, self.address, self.isHere) = (id, models, address, isHere)
             (self.hasKey, self.isRunning, self.unsaid, self.isLoading, self.leavesOut) = (hasKey, isRunning, unsaid, isLoading, leavesOut)
-            (self.onlyTalk, self.forClaude, self.sees) = (onlyTalk, forClaude, sees)
+            (self.onlyTalk, self.forClaude, self.sees, self.isNamed) = (onlyTalk, forClaude, sees, isNamed)
             if isFound { self.isHere = true }
         }
     }
@@ -84,9 +87,9 @@ extension FakeMachine.Provider {
         ]
     }
 
-    /// Who gets a message to one of its models, where monadd found the server by itself and it answers.
+    /// Who gets a message to one of its models, where monadd found the server by itself and that said what it is.
     private func receiver(on machine: String) -> JSONValue? {
-        guard address == nil, isRunning, let program = Self.programs[id] else { return nil }
+        guard address == nil, !isNamed, isRunning, let program = Self.programs[id] else { return nil }
         return ["ask": .string("\(program) on \(machine) gets this message and all that the session reads.")]
     }
 
