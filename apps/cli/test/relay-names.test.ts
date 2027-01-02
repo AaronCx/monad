@@ -27,6 +27,8 @@ afterAll(cleanUp);
 
 const NAME = "relay.moves.example";
 const [OLD, NEW] = ["127.0.0.1", "::1"];
+/** Where nobody is, for an old server that no command here gets to. */
+const GONE = "198.51.100.5";
 let leadsTo = OLD;
 /** Every other name is looked up as ever, so this can stay for other files. */
 const { lookup } = dns;
@@ -150,7 +152,7 @@ For the one from before, with the relay at ${s.byName}: ${ends}
     const none = await two.run(uninstallRelay, by, []);
     expect({ code: none.code, text: none.text.split("\n").slice(-3), note: s.note() }).toEqual({
       code: 0,
-      text: [`There is no relay at ${by}.`, `This computer's note is of another server by that name, which was at ${OLD}, and it stays. To end that one: monad relay uninstall root@${OLD}`, ""],
+      text: [`There is no relay at ${by}.`, `This computer has a note of another server by that name, which was at ${OLD}, and it stays. To end that one: monad relay uninstall root@${OLD}`, ""],
       note: first,
     });
     const moved = await two.install(by);
@@ -243,6 +245,125 @@ For the one from before, with the relay at ${s.byName}: ${ends}
   });
 });
 
+describe.skipIf(process.platform === "win32")("a name that leads to another server now, and the command that is printed for the old one", () => {
+  const BY_NAME = `root@${NAME}`;
+  const ENDS_OLD = `monad relay uninstall root@${OLD}`;
+  const LATER = "unless the new relay is on it, because it only got another address, or another computer of yours uses it";
+
+  test("has the number for ssh too, and by the name nothing of the new one ends", async () => {
+    const s = person();
+    const [one, two] = [s.server(), s.server()];
+    expect((await one.install(BY_NAME)).code).toBe(0);
+    const first = { server: BY_NAME, address: s.byName, at: [OLD] };
+    await one.server.remove();
+    expect((await two.install(`root@${NEW}`)).code).toBe(0);
+    leadsTo = NEW;
+    // As the end of that install advises it.
+    const { code, text } = await two.install(`root@${NEW}`, { address: NAME });
+    const second = { server: `root@${NEW}`, address: s.byName, named: true as const, at: [NEW] };
+    expect({ code, note: s.note() }).toEqual({ code: 0, note: { ...second, before: first } });
+    expect(plan(text)).toContain(`\nWhat monad put on root@${OLD} is not taken off by that: `);
+    expect(text.split("Go on? [y/N] ")[1]).toContain(`Take it off: ${ENDS_OLD}\n`);
+
+    const byNumber = { server: `root@${NEW}`, address: `[${NEW}]:${s.port}` };
+    const ordered = { address: byNumber.address, named: true as const };
+    const files = two.server.files();
+    const states: Array<{ note: Note & Partial<Note["saved"]>; calls: string[]; phones: number; ends: string }> = [
+      { note: { ...second, before: first }, calls: [s.byName], phones: 0, ends: `monad relay uninstall root@${NEW}` },
+      // The name was led there first, and then the new one came by its number.
+      { note: { ...byNumber, before: first }, calls: [byNumber.address], phones: 0, ends: `monad relay uninstall root@${NEW}` },
+      // monadd calls both, and the name moves.
+      { note: { ...byNumber, before: first }, calls: [byNumber.address, s.byName], phones: 1, ends: `monad relay uninstall root@${NEW}` },
+      { note: { ...ordered, before: first }, calls: [ordered.address], phones: 0, ends: `delete its server at the provider, unless another computer of yours uses it, and then run: monad relay uninstall ${NEW} --gone` },
+    ];
+    for (const { note, calls, phones, ends } of states) {
+      s.write(note);
+      Object.assign(s.state, { calls, phones });
+      const status = await two.run(relayStatus, undefined);
+      expect(status.text).toContain(`: ${ENDS_OLD}\n`);
+      const which = await two.run(uninstallRelay, undefined, []);
+      expect(which.text).toContain(`\nTo end the old one, at ${s.byName}: ${ENDS_OLD}\nTo end the present one, at ${calls[0]}: ${ends}\n`);
+      expect(`${status.text}${which.text}`).not.toContain(`uninstall ${BY_NAME}`);
+
+      const named = await two.run(uninstallRelay, BY_NAME, [], { yes: true });
+      expect({ ...named, note: s.note(), calls: s.state.calls, files: two.server.files() }).toEqual({
+        code: 1,
+        text: `${BY_NAME} leads to the server of the relay at ${calls[0]} now, and this computer's note has that as the name of another one. Nothing was changed.
+To end the one there: ${ends}
+To end the other one: ${ENDS_OLD}
+`,
+        note: JSON.parse(JSON.stringify(note)),
+        calls,
+        files,
+      });
+    }
+  });
+
+  test("so the way back to it has the number, and that leads there", async () => {
+    const s = person([], 1);
+    const [one, two] = [s.server(), s.server()];
+    expect((await one.install(BY_NAME)).code).toBe(0);
+    const port = ownPort();
+    const now = `[${NEW}]:${port}`;
+    leadsTo = NEW;
+    const { text } = await two.install(`root@${NEW}`, { port });
+    expect(s.state.calls).toEqual([now, s.byName]);
+    expect(text).toContain(`To go back, run monad relay install root@${OLD} --address ${OLD}. `);
+    expect((await one.install(`root@${OLD}`, { address: OLD })).code).toBe(0);
+    expect({ calls: s.state.calls, note: s.note() }).toEqual({
+      calls: [`${OLD}:${s.port}`, now],
+      note: { server: `root@${OLD}`, address: `${OLD}:${s.port}`, named: true, before: { server: `root@${NEW}`, address: now } },
+    });
+    // The same without ssh. The name in its word for ssh is no good any more from then on, so the note has the number there too.
+    const first = { server: BY_NAME, address: s.byName, at: [OLD] };
+    s.write({ server: `root@${NEW}`, address: now, before: first });
+    s.state.calls = [now, s.byName];
+    expect((await one.order(OLD)).code).toBe(0);
+    expect(s.note()).toEqual({ server: `root@${OLD}`, address: `${OLD}:${s.port}`, named: true, before: { server: `root@${NEW}`, address: now } });
+  });
+
+  test("and who is to delete a server at its provider reads the number of the old one", async () => {
+    const s = person([], 1);
+    const one = s.server();
+    await one.starts();
+    leadsTo = NEW;
+    const first = { address: s.byName, named: true as const, at: [GONE] };
+    s.write(first);
+    s.state.calls = [s.byName];
+    const ends = `monad relay uninstall ${GONE} --gone`;
+    const alone = await one.run(relayStatus, undefined);
+    expect(alone.text).toContain(`monad never signed in to your server at ${GONE}, `);
+
+    const { code, text } = await one.order(NEW);
+    const second = { address: `[${NEW}]:${s.port}`, named: true };
+    expect({ code, note: s.note() }).toEqual({ code: 0, note: { ...second, before: first } });
+    expect(plan(text)).toContain(`If your server at ${GONE} still runs, it costs what it costs. This computer calls its relay no more then, so delete it at the provider, ${LATER}. Then this computer forgets it with: ${ends}\n`);
+    expect(text).not.toContain(`server at ${NAME}`);
+    expect((await one.run(relayStatus, undefined)).text).toContain(
+      `\nThere is a note here of the relay from before too, at ${s.byName} when that led to ${GONE}, and monadd does not call that one. If the server still runs, delete it at the provider, ${LATER}. Then this computer forgets it with: ${ends}\n`,
+    );
+    expect((await one.run(uninstallRelay, undefined, [])).text).toContain(`\nTo end the old one, at ${s.byName}: delete its server, ${GONE}, at the provider, ${LATER}, and then run: ${ends}\n`);
+
+    // While monadd calls it too, the line by that name can be one to the new one.
+    s.state.calls = [second.address, s.byName];
+    expect((await one.run(relayStatus, undefined)).text).toContain(`\nEvery phone has heard of the new one, so delete the server of the old one, ${GONE}, at the provider, ${LATER}, and then this ends the line to it: ${ends}\n`);
+  });
+
+  test("and who wants an order no more is told a command that finds it, also where an old relay has the same name", async () => {
+    const s = person();
+    const one = s.server();
+    leadsTo = NEW;
+    const saved = { server: `root@${GONE}`, address: s.byName, named: true as const, at: [GONE] };
+    s.write({ ...saved, ordered: { host: NAME, ports: [s.port], at: [NEW] } });
+    const terminal = new FakeTerminal({ answers: ["n", undefined] });
+    expect(await orderRelay({ ...one.deps(terminal), isPublic: () => true }, { ports: [s.port], allow: [], yes: false }, async () => 7)).toBe(130);
+    const target = /and then run: monad relay uninstall (\S+) --gone\n/.exec(terminal.output)?.[1];
+    expect(target).toBe(NEW);
+    expect((await one.run(uninstallRelay, target, ["y"], { gone: true })).code).toBe(0);
+    expect(s.note()).toEqual(saved);
+  });
+});
+
 describe.skipIf(process.platform === "win32")("a note that does not say where a name led", () => {
   test("is read as before, and where nobody can know it, that is said and nothing is forgotten", async () => {
     const s = person();
@@ -280,6 +401,29 @@ describe.skipIf(process.platform === "win32")("a note that does not say where a 
     expect(plan(text)).toContain(`${ORDERED_BEFORE(NAME)}. This computer calls its relay no more then, so delete it at the provider, unless the new relay is on it, because it only got another address, or another computer of yours uses it. Then this computer forgets it with: monad relay uninstall ${NAME} --gone\n`);
     expect((await three.run(uninstallRelay, NAME, ["y"], { gone: true })).code).toBe(0);
     expect({ note: s.note(), calls: s.state.calls }).toEqual({ note: { server: `root@${NAME}`, address: s.byName, named: true, at: [NEW] }, calls: [s.byName] });
+  });
+
+  test("with a word for ssh that leads to the present server now: nothing ends by it, and the old one can be forgotten", async () => {
+    const s = person();
+    const one = s.server();
+    await one.starts();
+    leadsTo = NEW;
+    const [by, now] = [`root@${NAME}`, { server: `root@${NEW}`, address: `[${NEW}]:${s.port}` }];
+    s.write({ ...now, before: { server: by, address: s.byName } });
+    s.state.calls = [now.address];
+    const files = one.server.files();
+    expect((await one.run(relayStatus, undefined)).text).toEndWith(`This takes it off its server, unless the new one is on that server too: monad relay uninstall ${by}\n`);
+    expect({ ...(await one.run(uninstallRelay, by, [], { yes: true })), calls: s.state.calls, files: one.server.files() }).toEqual({
+      code: 1,
+      text: `${by} leads to the server of the relay at ${now.address} now, and this computer's note has that as the name of another one. Nothing was changed.
+To end the one there: monad relay uninstall root@${NEW}
+Where the other one is monad does not know, and it can be the same server. To have this computer forget it: monad relay uninstall ${by} --gone
+`,
+      calls: [now.address],
+      files,
+    });
+    expect((await one.run(uninstallRelay, by, ["y"], { gone: true })).code).toBe(0);
+    expect({ note: s.note(), calls: s.state.calls }).toEqual({ note: now, calls: [now.address] });
   });
 
   test("keeps an order of the same name when the server is forgotten, and says so", async () => {

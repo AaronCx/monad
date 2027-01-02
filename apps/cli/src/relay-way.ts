@@ -2,7 +2,7 @@ import { monadStateDir } from "@aaroncx/engine";
 import { type DeviceSummary, RELAY_PORT, type RelayPlace, type RelayStanding, relayPlace, type WaysResponse } from "@aaroncx/protocol";
 import type { Beside, PairingControl, Refusal } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
-import { endsOldLine, goesBackTo, stillToEnd } from "./relay-note.ts";
+import { endsOldLine, goesBackTo, type OldRelay, oldRelay, stillToEnd } from "./relay-note.ts";
 import { displayText, localTime } from "./render.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
@@ -90,11 +90,11 @@ export function whatStays({ relay, relayBefore }: WaysResponse, stays: string): 
 }
 
 /** What a person does when a phone does not get through the new one. At home it would only hear of that first once more. */
-const givenUp = (home: string, old: string): string =>
-  `the app keeps one relay only, and has given up the old one by then. To go back, run ${goesBackTo(home, old)}. Then open monad on the phone once at home, or with Tailscale on, so that it hears of that.`;
+const givenUp = (old: OldRelay): string =>
+  `the app keeps one relay only, and has given up the old one by then. To go back, run ${goesBackTo(old)}. Then open monad on the phone once at home, or with Tailscale on, so that it hears of that.`;
 
 /** Which phones have heard of the present relay, and when and how the line to the old one ends. Nothing while monadd calls only one. */
-export function whoHeard({ relay, relayBefore }: WaysResponse, devices: readonly DeviceSummary[], home: string): string[] {
+export async function whoHeard({ relay, relayBefore }: WaysResponse, devices: readonly DeviceSummary[], home: string): Promise<string[]> {
   if (!relay || !relayBefore) {
     return [];
   }
@@ -106,15 +106,16 @@ export function whoHeard({ relay, relayBefore }: WaysResponse, devices: readonly
       ? `${name} has heard of the new relay${came === undefined ? "" : `, and last came through it on ${localTime(came)}`}.`
       : `${name} has not heard of the new relay yet${unnoted([device]).length > 0 ? ", as far as monadd knows" : ""}${cameBefore === undefined ? "" : `. It last came through the old one, on ${localTime(cameBefore)}`}.`;
   });
-  return [...lines, ...howItEnds({ relay, relayBefore }, devices, home, devices.some((device) => through(device, relay.address) !== undefined))];
+  const old = await oldRelay(home, relayBefore.address);
+  return [...lines, ...howItEnds({ relay, relayBefore }, devices, old, devices.some((device) => through(device, relay.address) !== undefined))];
 }
 
 /** `isTried`: a phone came through the new one. */
-function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: RelayStanding }, devices: readonly DeviceSummary[], home: string, isTried: boolean): string[] {
+function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: RelayStanding }, devices: readonly DeviceSummary[], old: OldRelay, isTried: boolean): string[] {
   const isLate = unaware(devices, relay.address).length > 0;
-  const ends = endsOldLine(home, relayBefore.address, stands(relayBefore) ? "answers" : "silent");
-  const endsGone = `If the old one is gone for good, ${endsOldLine(home, relayBefore.address, "gone")}`;
-  const still = stands(relayBefore) ? [] : stillToEnd(home, relayBefore.address, isLate);
+  const ends = endsOldLine(old, stands(relayBefore) ? "answers" : "silent");
+  const endsGone = `If the old one is gone for good, ${endsOldLine(old, "gone")}`;
+  const still = stands(relayBefore) ? [] : stillToEnd(old, isLate);
   if (devices.length === 0) {
     return [`No phone is paired that could need the old one, so ${ends}`, ...still];
   }
@@ -143,7 +144,7 @@ function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: 
       : isProven
         ? `Every phone has heard of the new one, so ${ends}`
         : `Every phone has heard of the new one. Whether they get to it monadd cannot see from here, so try that first, ${tries}. Once one came through it, ${ends}`,
-    ...(isProven || isSilent(relayBefore) ? [] : [`If one does not get through: ${givenUp(home, relayBefore.address)}`]),
+    ...(isProven || isSilent(relayBefore) ? [] : [`If one does not get through: ${givenUp(old)}`]),
     ...still,
   ];
 }
@@ -153,7 +154,7 @@ function howItEnds({ relay, relayBefore }: { relay: RelayStanding; relayBefore: 
  * calls the old relay too, the phone's own words would be the same for both, so then this computer says which one it was. An app that is open and
  * connected asks for the relay only when it is opened again, so that is a step there.
  */
-export function phoneSteps({ relayBefore }: WaysResponse, devices: readonly DeviceSummary[], home: string): string[] {
+export async function phoneSteps({ relayBefore }: WaysResponse, devices: readonly DeviceSummary[], home: string): Promise<string[]> {
   const again = "If it was open there already, leave it and open it again";
   const [near, unknown] = ["at home or with Tailscale on", unnoted(devices)];
   const where = isSilent(relayBefore) || (unknown.length > 0 && unknown.length === devices.length) ? near : `wherever it is${unknown.length === 0 ? "" : `, and on ${names(unknown)} ${near}`}`;
@@ -167,7 +168,7 @@ export function phoneSteps({ relayBefore }: WaysResponse, devices: readonly Devi
       ? "  3. Open monad again. monad device list now says that it came through the new one."
       : "  3. Open monad again. In Settings the line under this computer now says that it comes through the relay.",
     "If it does, it works over mobile data. A hotel or an office can still have a network that lets nothing of this through.",
-    ...(relayBefore && !isSilent(relayBefore) ? [`If it does not: ${givenUp(home, relayBefore.address)}`] : []),
+    ...(relayBefore && !isSilent(relayBefore) ? [`If it does not: ${givenUp(await oldRelay(home, relayBefore.address))}`] : []),
   ];
 }
 
@@ -316,8 +317,8 @@ export async function exposeRelay(
   );
   if (named.ways.relayBefore) {
     const paired = await control.devices();
-    const steps = stands(relay) ? ["", ...phoneSteps(named.ways, paired, home), ""] : [];
-    [...steps, ...whoHeard(named.ways, paired, home)].forEach(say);
+    const steps = stands(relay) ? ["", ...(await phoneSteps(named.ways, paired, home)), ""] : [];
+    [...steps, ...(await whoHeard(named.ways, paired, home))].forEach(say);
   }
   say(`monad device unexpose --relay ${named.ways.relayBefore ? "ends both lines" : "switches it off"}.`);
   return 0;

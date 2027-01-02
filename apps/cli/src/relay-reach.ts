@@ -3,7 +3,7 @@ import { type AppKeys, appKeysPath, ensureAppKeys, readAppKeys } from "@aaroncx/
 import { type DeviceSummary, relayName, relayPlace, type RelayStanding, type WaysResponse } from "@aaroncx/protocol";
 import type { PairingControl } from "./app-control.ts";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
-import { isSeen, nameOf, othersThan, readNote, type Saved, savedOnes, UNLESS_SAME, UNLESS_USED, uninstalls, withFirst } from "./relay-note.ts";
+import { type Called, called, isSeen, othersThan, readNote, type Saved, savedOnes, UNLESS_SAME, UNLESS_USED, withFirst } from "./relay-note.ts";
 import { callsOf, isSilent, moveText, ONE_ONLY, phoneSteps, type RelayMove, relayLines, relayMove, setRelay, stands, whoHeard, whyNot } from "./relay-way.ts";
 import type { Ssh } from "./ssh.ts";
 import { isYes, type Terminal } from "./terminal.ts";
@@ -110,12 +110,10 @@ export interface Moving {
   left: Left[];
 }
 
-interface Left {
+/** With the words that are true of it once this relay is noted. */
+interface Left extends Called {
   address: string;
   server?: string;
-  /** What a command takes for it once this relay is noted, and the command that ends it. */
-  name: string;
-  ends: string;
   /** monadd has its line to it, so it runs. One whose address leads to another server by now is not known to. */
   runs: boolean;
   /** Its address leads to this relay, and the note does not say whether it did so before. So the two can be one server. */
@@ -157,14 +155,18 @@ export async function movingTo(
     move,
     isRenamed: isRenamed || byName.includes(ways.relay?.address ?? ""),
     byHand: calls.filter((each) => !isIt(each) && !savedOnes(note).some((one) => one.address === each)),
-    left: left.map((one, index) => ({
-      address: one.address,
-      server: one.server,
-      name: nameOf(one, then),
-      ends: uninstalls(one, then),
-      runs: standsAt(one.address) && !isIt(one.address) && !left.slice(0, index).some((newer) => newer.address === one.address),
-      isPerhapsIt: isIt(one.address) && !isSeen(one),
-    })),
+    left: await Promise.all(
+      left.map(async (one, index) => {
+        const words = await called(one, then);
+        return {
+          ...words,
+          address: one.address,
+          server: one.server,
+          runs: standsAt(one.address) && words.was === undefined && !isIt(one.address) && !left.slice(0, index).some((newer) => newer.address === one.address),
+          isPerhapsIt: isIt(one.address) && !isSeen(one),
+        };
+      }),
+    ),
   };
 }
 
@@ -208,7 +210,9 @@ export function whatChanges(moving: Moving, address?: string): string[] {
  * whose relay answers now it is known that it runs. Those for after are for one that monadd calls no more: of the other whoHeard says when it can end.
  */
 function endings({ move, left }: Moving, next?: string): { address: string; now: string; after: string }[] {
-  return left.map(({ address, server, name, ends, runs, isPerhapsIt }, index) => {
+  return left.map((one, index) => {
+    const { address, server, name, runs, isPerhapsIt } = one;
+    const ends = one.ends();
     const too = index === 0 ? "" : " too";
     // The note has one place for a relay from before, so a phone can need only the first, and that only where monadd goes on calling it.
     const isNeeded = index === 0 && address === move.keeps;
@@ -351,13 +355,13 @@ export async function haveItCalled(deps: RelayDeps, relay: Answering): Promise<n
   }
   const { relayBefore } = told.ways;
   const paired = relayBefore ? await control.devices() : [];
-  say(phoneSteps(told.ways, paired, home).join("\n"));
+  say((await phoneSteps(told.ways, paired, home)).join("\n"));
   say("");
   if (relayBefore) {
     say(
       `Until you end that, monadd calls the old relay at ${relayBefore.address} too${isSilent(relayBefore) ? ", in case it comes back. Whoever answers there then sees" : ", and whoever runs that one goes on seeing"} when a phone and this computer talk, and both network addresses.`,
     );
-    whoHeard(told.ways, paired, home).forEach(say);
+    (await whoHeard(told.ways, paired, home)).forEach(say);
   }
   // How the one that monadd goes on calling is ended, and when, was just said. Another one in the note can have the same address.
   const left = endings(relay.moving, address);

@@ -61,7 +61,7 @@ export async function listDevices(control: PairingControl, terminal: Terminal, h
   terminal.write(devices.length === 0 ? "No phone is paired. monad device pair pairs one.\n" : `${deviceTable(devices).join("\n")}\n`);
   // An older monadd knows no ways, and says so.
   const now = await control.ways();
-  for (const line of now.ok ? [...homeLine(now.ways), ...relayLines(now.ways), ...whoHeard(now.ways, devices, home)] : []) {
+  for (const line of now.ok ? [...homeLine(now.ways), ...relayLines(now.ways), ...(await whoHeard(now.ways, devices, home))] : []) {
     terminal.write(`${line}\n`);
   }
   return 0;

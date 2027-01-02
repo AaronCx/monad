@@ -188,9 +188,8 @@ class Order {
       if (isToGoOn) {
         return await this.goTo(ordered.host, plan.changes);
       }
-      this.say(
-        `It stays noted, and a server that runs there costs what it costs. If you want it no more, delete it at the provider, unless another computer of yours uses it, and then run: monad relay uninstall ${ordered.host} --gone\n`,
-      );
+      const name = await nameOf(ordered, allIn(readNote(this.deps.home)));
+      this.say(`It stays noted, and a server that runs there costs what it costs. If you want it no more, delete it at the provider, unless another computer of yours uses it, and then run: monad relay uninstall ${name} --gone\n`);
     }
     this.say("So that your phones reach this computer from anywhere, the two need a place to meet: a small server in the internet, which monad makes a relay.");
     const [present, old] = callsOf(this.atFirst);
@@ -326,7 +325,7 @@ ${scriptFacts(script)}${
       const before = relayPlace(saved?.address ?? here[0] ?? "")?.port;
       ports = before === undefined ? ports : [...new Set([before, ...ports])];
     }
-    const next = there && this.noted(there.host, ports[0] as number, there.at, saved);
+    const next = there && (await this.noted(there.host, ports[0] as number, there.at, saved));
     const moving = await movingTo(this.deps, now.ways, next, { isSame: (other) => here.includes(other), saved });
     if (isTooOld(this.deps, moving)) {
       return undefined;
@@ -349,7 +348,7 @@ ${scriptFacts(script)}${
         ...(replaces === undefined
           ? []
           : [
-              `The server that you ordered before, ${nameOf(replaces, [...allIn(note), next])}, is noted no more then, because monad notes one order at a time. If a server runs there, it goes on, and costs what it costs, until you delete it at the provider.`,
+              `The server that you ordered before, ${await nameOf(replaces, [...allIn(note), next])}, is noted no more then, because monad notes one order at a time. If a server runs there, it goes on, and costs what it costs, until you delete it at the provider.`,
             ]),
         ...(saved ? perhapsMoved(saved) : []),
         ...(isPresent && !isLeft && (saved === undefined || isPlaced(saved)) ? ["Nothing is left behind by this, so keep that server."] : []),
@@ -359,10 +358,10 @@ ${scriptFacts(script)}${
 
   /**
    * What is to be noted of a relay at this place. ssh is not asked here where it goes, so for a server of ssh the numbers are kept only where the note
-   * has them already or they are in its name.
+   * has them already or they are in its name. That name is its number where it was led to another server.
    */
-  private noted(host: string, port: number, at: readonly string[], saved: Saved | undefined): Saved {
-    const server = saved?.server;
+  private async noted(host: string, port: number, at: readonly string[], saved: Saved | undefined): Promise<Saved> {
+    const server = saved?.server && (await nameOf(saved, [saved]));
     const isThere = server === undefined || saved?.at !== undefined || at.includes(hostIn(server));
     return { ...(server === undefined ? {} : { server }), address: placeText(host, port), named: true, ...(isThere ? seenAt(host, at) : {}) };
   }
@@ -410,7 +409,7 @@ ${scriptFacts(script)}${
     // A server that is in the note as a relay needs no place as an order, so that of another one stays.
     const isBesideOrder = saved !== undefined && other !== undefined;
     if (other && !isBesideOrder && !(replaces && isOnePlace(placeOf(other), placeOf(replaces)))) {
-      this.say(`Since this command began another server was ordered, ${nameOf(other, [...allIn(note), ordered])}, and monad notes one order at a time. So nothing was changed. Run the same again.`);
+      this.say(`Since this command began another server was ordered, ${await nameOf(other, [...allIn(note), ordered])}, and monad notes one order at a time. So nothing was changed. Run the same again.`);
       return 1;
     }
     if (!isBesideOrder) {
@@ -440,7 +439,7 @@ ${scriptFacts(script)}${
 
   private async call(host: string, { port, answers }: { port: number; answers: Asked[] }, plan: Plan, name: string): Promise<number> {
     const { saved } = plan;
-    const relay = this.noted(host, port, answers.map((each) => each.address), saved);
+    const relay = await this.noted(host, port, answers.map((each) => each.address), saved);
     const { address, server } = relay;
     const again = this.byAddress(host, [port]);
     this.say(`A relay answers at port ${port}. Now monadd calls it.`);
