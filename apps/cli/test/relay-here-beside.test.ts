@@ -216,6 +216,34 @@ describe.skipIf(process.platform === "win32")("this Mac and two servers", () => 
     expect({ code: gone.code, note: s.note(), calls: s.state.calls }).toEqual({ code: 0, note: { here: true, address: s.byName, at: [HOME] }, calls: [s.byName] });
   });
 
+  test("is on no server, so no word about an old one leaves that open", async () => {
+    // By the name of the home, and the note does not say where that led. By ssh, as an order, and an order that is silent at an address of its own.
+    for (const old of ["ssh", "order", "silent"]) {
+      name.leadsTo = HOME;
+      const s = atHomeWithMac();
+      const before = old === "silent" ? A : { ...(old === "ssh" && { server: `me@${NAME}` }), address: s.byName, named: true as const };
+      s.silent.is = (address) => address === A.address;
+      writeNote(s.home, { saved: before });
+      s.state.calls = [before.address];
+      const server = s.serverAt();
+      server.server.set({ "as-typed": "", host: SERVER });
+      const { code, text } = await s.here({ address: NAME });
+      expect({ old, code, note: s.note() }).toEqual({ old, code: 0, note: { here: true, address: s.byName, at: [HOME], before } });
+      const status = (await s.run(relayStatus, [])).text;
+      const which = (await s.run(uninstallRelay, [])).text;
+      for (const said of [text, status, which]) {
+        expect(said).toContain(old === "ssh" ? `monad relay uninstall me@${NAME}` : "at the provider, unless another computer of yours uses it");
+        expect(said).not.toMatch(/the new relay is on it|the new one is on that server/);
+      }
+      if (old === "ssh") {
+        name.leadsTo = SERVER;
+        const off = (await server.run(uninstallRelay, ["n"], { server: `me@${NAME}` })).text;
+        expect(off).toContain(`There is no relay at me@${NAME}.`);
+        expect(off).not.toContain("monad cannot tell whether that is the relay at");
+      }
+    }
+  });
+
   test("is said to run here once the server that took its address is gone", async () => {
     const s = atHomeWithMac();
     await s.here({ address: NAME });

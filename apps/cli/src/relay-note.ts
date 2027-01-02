@@ -271,6 +271,10 @@ export interface Called {
   name: string;
   /** The number at which it was, where its address leads to another server by now, or to none. */
   was?: string;
+  /** What a word to delete it leaves open where nobody answers there. */
+  unless: string;
+  /** The present relay can be on that very server, where the note does not say where this one was. This Mac is on none. */
+  isPerhapsPresent: boolean;
   /** The command that ends its relay. Where nobody can sign in, because the server is gone or came without ssh, it only has this computer forget it. */
   ends(isGone?: boolean): string;
 }
@@ -278,9 +282,13 @@ export interface Called {
 /** The same for one out of `all` in the note. */
 export async function called(one: Saved, all: ReturnType<typeof allIn>): Promise<Called> {
   const name = await nameOf(one, all);
+  const present = isEntry(all[0], one) ? all[1] : all[0];
+  const isBesideMac = present !== undefined && isHere(present);
   return {
     name,
     was: (await hasMoved(one)) ? one.at?.[0] : undefined,
+    unless: isBesideMac ? UNLESS_USED : UNLESS_SAME,
+    isPerhapsPresent: !isBesideMac && !isSeen(one),
     ends: (isGone = false) => (isHere(one) ? "monad relay uninstall --here" : `monad relay uninstall ${name}${isGone || one.server === undefined ? " --gone" : ""}`),
   };
 }
@@ -318,15 +326,18 @@ export async function namesake(note: Note, target: string, saved: Saved | undefi
 /** Behind every word to delete a server, because one that is deleted does not come back: the start script can have let in another computer too. */
 export const UNLESS_USED = "unless another computer of yours uses it";
 /** And where nobody answers at its address, which nobody can tell from a server that has another address by now. */
-export const UNLESS_SAME = "unless the new relay is on it, because it only got another address, or another computer of yours uses it";
+const UNLESS_SAME = "unless the new relay is on it, because it only got another address, or another computer of yours uses it";
 
-/** Where somebody is to delete a server. By its name he would find the one to which that leads now, so then the number is there too. */
-export const atProvider = ({ was }: Called, unless: string): string => `${was === undefined ? "" : `, ${was},`} at the provider, ${was === undefined ? unless : UNLESS_SAME}`;
+/**
+ * Where somebody is to delete a server. By its name he would find the one to which that leads now, so then the number is there too. `runs` where its
+ * relay answers, so that it is no other one.
+ */
+export const atProvider = ({ was, unless }: Called, runs: boolean): string => `${was === undefined ? "" : `, ${was},`} at the provider, ${runs && was === undefined ? UNLESS_USED : unless}`;
 
 /** How a relay in the note is ended, behind a colon. */
-export async function howToEnd(note: Note, one: Saved, unless: string): Promise<string> {
+export async function howToEnd(note: Note, one: Saved, runs: boolean): Promise<string> {
   const words = await called(one, allIn(note));
-  return `${one.server === undefined && !isHere(one) ? `delete its server${atProvider(words, unless)}, and then run: ` : ""}${words.ends()}`;
+  return `${one.server === undefined && !isHere(one) ? `delete its server${atProvider(words, runs)}, and then run: ` : ""}${words.ends()}`;
 }
 
 /**
@@ -340,7 +351,7 @@ export async function whichOfTwo(home: string, target: string, there: Saved | un
   }
   const other = await namesake(note, target, there);
   return `${target} leads to the server of the relay at ${there.address} now, and this computer's note has that as the name of another one. Nothing was changed.
-To end the one there: ${await howToEnd(note, there, UNLESS_USED)}
+To end the one there: ${await howToEnd(note, there, true)}
 ${
   other === undefined
     ? `Where the other one is monad does not know, and it can be the same server. To have this computer forget it: monad relay uninstall ${target} --gone`
@@ -378,7 +389,7 @@ export function endsOldLine({ address, server }: OldRelay, old: "answers" | "sil
     return `this ends the relay on this Mac and the line to it: ${server.ends()}`;
   }
   return server && server.one.server === undefined && old === "answers"
-    ? `delete the server of the old one${atProvider(server, UNLESS_USED)}, and then this ends the line to it: ${server.ends()}`
+    ? `delete the server of the old one${atProvider(server, true)}, and then this ends the line to it: ${server.ends()}`
     : `this ends the line to the old one: ${server?.ends(old === "gone") ?? `monad device unexpose --relay ${address}`}`;
 }
 
@@ -392,7 +403,7 @@ export function stillToEnd({ server }: OldRelay, isNeeded: boolean): string[] {
   }
   return server.one.server !== undefined
     ? [`${ifItRuns} what monad put there is open to everybody. ${once} this takes it off and ends the line: ${server.ends()}`]
-    : [`${ifItRuns} it costs what it costs. ${isNeeded ? `${once} delete` : "Delete"} it${atProvider(server, UNLESS_SAME)}.${isNeeded ? ` Then run: ${server.ends()}` : ""}`];
+    : [`${ifItRuns} it costs what it costs. ${isNeeded ? `${once} delete` : "Delete"} it${atProvider(server, false)}.${isNeeded ? ` Then run: ${server.ends()}` : ""}`];
 }
 
 /** The command that makes the old relay the present one again. An address that leads to another server by now would have phones told of that one. */

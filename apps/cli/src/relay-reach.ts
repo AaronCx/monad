@@ -5,7 +5,7 @@ import type { PairingControl } from "./app-control.ts";
 import { noWayLeft } from "./expose.ts";
 import { addressesOf, type Asked, askRelay, isSameHost, NOT_LET_IN, placeText } from "./relay-ask.ts";
 import type { ThisMac } from "./relay-mac.ts";
-import { type Called, called, hereIn, hostOf, isLedAway, isOnePlace, isOnThisMac, isSeen, othersThan, placeOf, readNote, type Saved, savedOnes, serversIn, UNLESS_SAME, UNLESS_USED, withFirst } from "./relay-note.ts";
+import { type Called, called, hereIn, hostOf, isLedAway, isOnePlace, isOnThisMac, othersThan, placeOf, readNote, type Saved, savedOnes, serversIn, UNLESS_USED, withFirst } from "./relay-note.ts";
 import { callOnly, callsOf, isSilent, moveText, ONE_ONLY, phoneSteps, type RelayMove, relayLines, relayMove, setRelay, stands, whatStays, whoHeard, whoLoses, whyNot } from "./relay-way.ts";
 import { type Outer, ROUTER_MS } from "./router.ts";
 import type { Ssh } from "./ssh.ts";
@@ -260,7 +260,7 @@ export async function movingTo(
           server: one.server,
           here: one.here,
           runs: standsAt(one.address) && words.was === undefined && !isIt(one.address) && !left.slice(0, index).some((newer) => newer.address === one.address),
-          isPerhapsIt: isIt(one.address) && !isSeen(one),
+          isPerhapsIt: words.isPerhapsPresent && isIt(one.address),
         };
       }),
     ),
@@ -308,7 +308,7 @@ export function whatChanges(moving: Moving, address?: string): string[] {
  */
 function endings({ ways, move, left }: Moving, next?: string): { address: string; now: string; after: string }[] {
   return left.map((one, index) => {
-    const { address, server, here, name, runs, isPerhapsIt } = one;
+    const { address, server, here, name, runs } = one;
     const ends = one.ends();
     const too = index === 0 ? "" : " too";
     // The note has one place for a relay from before, so a phone can need only the first, and that only where monadd goes on calling it.
@@ -324,14 +324,14 @@ function endings({ ways, move, left }: Moving, next?: string): { address: string
       };
     }
     if (server !== undefined) {
-      const takes = `${isPerhapsIt ? ", unless the new one is on that server too" : ""}: ${ends}`;
+      const takes = `${one.isPerhapsIt ? ", unless the new one is on that server too" : ""}: ${ends}`;
       return {
         address,
         now: `What monad put on ${name} is not taken off by that: ${runs ? "a relay there goes on running and stays" : "if that server still runs, a relay there stays"} open to everybody, also when nobody uses it. ${isNeeded ? `Once your phones know the new one: ${ends}` : `${isSame ? "Your phones find the new one at the same address" : "Nothing calls it any more then"}, so take it off${takes}`}`,
         after: `What monad put on ${name} is still there${too}${runs ? "" : ", if that server is"}, and ${isSame ? "your phones find the new one at the same address" : "nothing calls it any more"}. Take it off${takes}`,
       };
     }
-    const unless = `at the provider, ${runs ? UNLESS_USED : UNLESS_SAME}.${index === 0 ? ` Then this computer forgets it with: ${ends}` : ""}`;
+    const unless = `at the provider, ${runs ? UNLESS_USED : one.unless}.${index === 0 ? ` Then this computer forgets it with: ${ends}` : ""}`;
     const maybe = `If your server at ${name} still runs, it costs what it costs`;
     return {
       address,
