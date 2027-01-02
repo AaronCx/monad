@@ -500,23 +500,68 @@ export function monadsFolder(own: OwnFolder): RefusingRules {
   return { deny: [rule], ask: [rule, ...SEARCHES] };
 }
 
-/** What the disk of a Mac takes for an ASCII letter besides its two cases: an old s, and the sign of Kelvin. */
-const ALSO: Record<string, string> = { s: "\u017f", k: "\u212a" };
+/** A text as a disk compares it that minds no case: "\u00df" is "SS", and an accent is a sign of its own. */
+const folded = (text: string) => text.toLowerCase().toUpperCase().normalize("NFD");
+
+/** Every sign that is folded to another one or to several, by those. Filled for the first session, in some 30 ms. */
+const folds = new Map<string, string[]>();
 
 /**
- * A path as a pattern of `claudeMdExcludes`, for every way to write it that a disk takes for the same: in each case of a letter, and
- * with an accent as one sign or as two. "?" is any sign, and stands for each that means something in a pattern.
+ * A path as a pattern of `claudeMdExcludes`, for every way to write it that a disk takes for the same. Measured on a Mac: that is each
+ * case of a letter, an accent as one sign or as two, an old s, the sign of Kelvin, and one sign for "ss" or "ffi". Where one sign can be
+ * several, those after the first can be missing. "?" is any sign, and stands for each that means something in a pattern.
  */
 function anyCase(path: string): string {
-  const signs = Array.from(path.replaceAll(sep, "/").normalize("NFC"), (sign) => {
-    const small = sign.toLowerCase();
-    const forms = [...new Set([small, sign.toUpperCase(), ALSO[small] ?? small].flatMap((form) => [form, form.normalize("NFD")]))];
-    if (forms.length > 1) {
-      return forms.every((form) => form.length === 1) ? `[${forms.join("")}]` : `{${forms.join(",")}}`;
+  if (folds.size === 0) {
+    for (let code = 0; code < 0x30000; code++) {
+      const sign = String.fromCodePoint(code);
+      const to = folded(sign);
+      if (to !== sign) {
+        folds.set(to, [...(folds.get(to) ?? []), sign]);
+      }
     }
-    return /[!-~]/.test(sign) && !/[\w/.:-]/.test(sign) ? "?" : sign;
+  }
+  const signs = Array.from(folded(path.replaceAll(sep, "/")));
+  let covered = 0;
+  const patterns = signs.map((sign, at) => {
+    const forms = new Set([sign, sign.toLowerCase(), ...(at < covered ? [""] : [])]);
+    for (const end of [at + 1, at + 2, at + 3, at + 4]) {
+      for (const form of folds.get(signs.slice(at, end).join("")) ?? []) {
+        forms.add(form);
+        covered = Math.max(covered, end);
+      }
+    }
+    if (/[!-~]/.test(sign) && !/[\w/.:-]/.test(sign)) {
+      return "?";
+    }
+    return forms.size > 1 ? `{${[...forms].join(",")}}` : sign;
   });
-  return signs.join("");
+  return patterns.join("");
+}
+
+/**
+ * The same for a name on a Windows disk, which has two more ways to write it: the short one (MONAD~1, or MO4F2A~1 where there are more of
+ * them), and with what such a disk drops at the end (".monad.", ".monad::$INDEX_ALLOCATION"). From what Microsoft says of them: nothing
+ * was measured there.
+ */
+function anyWindowsName(name: string): string {
+  return `{${anyCase(name)}{,+([. ]),:*},${anyCase(name.replace(/^[. ]+/, "").slice(0, 2))}*~[0-9]*}`;
+}
+
+/**
+ * The end of a path by which it leads into monad's `folder`. What can stand before that end no list has whole: "/System/Volumes/Data"
+ * and "/Volumes/Macintosh HD" on a Mac, "/proc/self/root" on Linux, any link to a folder around it. For `.monad` the name is enough. Of
+ * every other folder it is the last two names, since many a project has a "data" of its own, and directly below the root the whole path.
+ * It is longer where one of `places`, in which the person and the project say what counts, is or lies in another folder with the same end.
+ */
+function endOf(folder: string, places: string[], own: OwnFolder): string {
+  const names = folder.split("/");
+  const ends = names.map((_, at) => names.slice(at).join("/")).filter((end) => end === ".monad" || end.includes("/"));
+  const isAnothers = (end: string, place: string) => {
+    const at = `${place}/`.toLowerCase().lastIndexOf(`/${end}/`.toLowerCase());
+    return at !== -1 && !isMonadsOwn(place.slice(0, at + 1 + end.length), own);
+  };
+  return ends.findLast((end) => !places.some((place) => isAnothers(end, place))) ?? folder;
 }
 
 /**
@@ -527,20 +572,31 @@ function anyCase(path: string): string {
  * that may write such a file without a question, as in fix mode, had monad's keys without one.
  *
  * Measured on 2.1.355: the vendor compares a path as the text has it, with "~", "." and ".." resolved and no link, and minds the case of a
- * letter, which the disk of a Mac does not. Hence anyCase, both names of a folder that is a link, and the other name that a Mac has for its
- * disk. Of an instruction file that is a link itself it knows the file's own name alone, so one that leads to monad's folder is left out by
- * that. The session's own part stays (ownCopyOf). Not closed: an import through a link of some other name, which nobody can make without a
- * command.
+ * letter, which the disk of a Mac does not. Hence anyCase, the end of the path and not its beginning (endOf), and both names of a folder
+ * that is a link. Below /proc Linux has a name for each folder that a program is in. Of an instruction file that is a link itself the
+ * vendor knows the file's own name alone, so one that leads to monad's folder is left out by that. The session's own part stays
+ * (ownCopyOf).
+ *
+ * Not closed: an import through a link whose own path ends in another way. An AI needs a command to make one. A repository can bring one,
+ * and that counts where the person let this very folder import from outside.
  */
-export function notInstructions(own: OwnFolder, home: string): string[] {
-  const named = (...paths: string[]) => paths.flatMap((path) => [path, resolvePhysicalPath(path) ?? path]);
-  const way = (ownCopyOf(own) ?? []).map(anyCase);
-  // All of it, or at each step of the way to the session's own part all that is beside that.
-  const parts = way.length === 0 ? ["**"] : [anyCase("worktrees"), ...way].map((name, step, steps) => [...steps.slice(0, step), `!(${name})`, "**"].join("/"));
-  const disk = process.platform === "darwin" ? "{,/System/Volumes/Data}" : "";
-  const files = named(own.cwd, home).flatMap((folder) => [join(folder, "CLAUDE.md"), join(folder, ".claude", "CLAUDE.md")]);
+export function notInstructions(own: OwnFolder, home: string, platform: NodeJS.Platform = process.platform): string[] {
+  const slashed = (path: string) => path.replaceAll(sep, "/");
+  const named = (...paths: string[]) => paths.flatMap((path) => [path, resolvePhysicalPath(path) ?? path]).map(slashed);
+  const places = named(own.cwd, home);
+  // A project can have a folder .monad of its own, and what is in there counts.
+  const ofProject = join(own.cwd, ".monad");
+  const around = existsSync(ofProject) ? [...places, ...named(ofProject)] : places;
+  const ends = named(own.stateDir).map((folder) => endOf(folder, around, own));
+  const copy = ownCopyOf(own);
+  const rest = copy === undefined ? "**" : `!(${anyCase(["worktrees", ...copy].join("/"))}/**)`;
+  const inMonads = ends.map((end) => {
+    const pattern = platform === "win32" ? end.split("/").map(anyWindowsName).join("/") : anyCase(end);
+    return `${end.startsWith("/") ? "" : "**/"}${pattern}/${rest}`;
+  });
+  const files = places.flatMap((folder) => [join(folder, "CLAUDE.md"), join(folder, ".claude", "CLAUDE.md")]);
   const ledThere = files.filter((file) => isMonadsOwn(file, own)).map(anyCase);
-  return [...new Set([...named(own.stateDir).flatMap((folder) => parts.map((part) => `${disk}${anyCase(folder)}/${part}`)), ...ledThere])];
+  return [...new Set(["/proc/**", ...inMonads, ...ledThere])];
 }
 
 /**

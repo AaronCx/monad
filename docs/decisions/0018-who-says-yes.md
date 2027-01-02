@@ -255,8 +255,17 @@ How it is held:
    the keys after its next start, with the question about the file answered with no. Where it decides by itself only its judge saw the line.
 
    The setting compares names and not places. MEASURED: it resolves `~`, `.` and `..`, follows no link, and minds the case of a letter, which the disk of a
-   Mac does not. So monad names its folder in every case, with the two signs that a Mac takes for an s and a k, as it is written and as it is on the disk,
-   and below `/System/Volumes/Data`. A `CLAUDE.md` of the person's or the project's that is a link there itself is left out by its own name, also one
+   Mac does not. And each Mac has more names for its own disk than one: `/System/Volumes/Data`, `/Volumes/Macintosh HD`, `/var` for `/private/var`. A
+   draft with a list of them missed some, and every list would. So monad goes by the end of the path (`endOf`), whatever stands before it, as the folder is
+   written and as it is on the disk. It takes every case, and every sign that a disk takes for another one or for several, such as one for "ss":
+   MEASURED on a Mac with every sign up to U+2FFFF, none is missing. The end is
+
+   - `.monad` alone for a folder of that name, and `<name>/.monad` where the project has a `.monad` of its own, in which its instructions count;
+   - the last two names of any other `MONAD_HOME`. One would be too wide, since many a project has a `data`. Where the session's folder or the home folder is in
+     another folder with the same end, it is more names. The price: a folder in the project with the same two names, `srv/data` say, loses its instructions;
+   - the whole path of one directly below the root. By another name for the disk of a Mac such a folder is not left out. On Linux all below `/proc` is.
+
+   A `CLAUDE.md` of the person's or the project's that is a link there itself is left out by its own name, also one
    that takes the place of a file between two messages. The person's own list in that setting goes on counting. Its memory, its skills, its
    commands and its output styles bring in no such file (MEASURED).
 
@@ -286,15 +295,16 @@ What else is left:
   where Claude decided: one rule for each letter of the names of the session's own folder asks about those as well. That would be some fifty rules in each such
   session, for folders with projects of the person's and nothing of monad's own, so they are not there.
 - **An import through a link of some other name** that leads to monad's folder, such as `@~/x/token` where `~/x` is a link there. MEASURED: it is loaded, and
-  so is its memory's `MEMORY.md` where that file is such a link. No tool for files makes a link, only a command, and what one can is above. One that a repository brings counts like
-  an import from outside.
+  so is its memory's `MEMORY.md` where that file is such a link. No tool for files makes a link, only a command, and what one can is above. A repository can bring one too, and
+  MEASURED: `@./file.md` loads the token through it where the person let that very folder import from outside, and not otherwise. A yes for a project is none for its copies.
 - A database that `monadd --db` has in another place, a folder that `MONAD_HOME` named once, a hard link and a copy are files like any other.
 - **Writing there.** In a session that asks, each change of a file is a question. In fix mode in the home folder monad's policy said yes to one in `~/.monad` (MEASURED: it wrote new files there with
   no question), and since 2027-01-02 that is a question too. Where Claude decides, the session's folder never holds monad's, since no such folder can be registered
   (`placeRefusal`). A new file in `~/.monad` is then its judge's, like each outside the session's folder. MEASURED: with one that agrees it was written with no question, with one that objects it was not.
 - **Fix mode in the home folder** still changes everything else below it with no question, also what programs of the person's run or read by themselves. MEASURED with `.zshrc` and
   Claude Code's own `settings.json`. What a line there starts later can read monad's folder, and nobody is asked.
-- On Windows none of it was measured with Claude Code.
+- On Windows none of it was measured with Claude Code. For imports monad's folder has two more names there, from what Microsoft says of its disks: the short one
+  (`MONAD~1`), and the one with what such a disk drops at the end (`.monad.`).
 
 ## Which sessions
 

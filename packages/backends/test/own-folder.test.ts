@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { basename, join, relative } from "node:path";
 import type { SessionRecord } from "@aaroncx/protocol";
+import { notInstructions } from "../src/index.ts";
 import { type ChatOptions, chat, PHONE } from "./fixtures/chat.ts";
 import { type ToolCall, VENDOR } from "./fixtures/real-vendor.ts";
 import { makePlace, type Place } from "./fixtures/vendor-turn.ts";
@@ -42,6 +43,7 @@ beforeEach(() => {
   symlinkSync(join(state, "token"), join(home, "a-file"));
   symlinkSync(state, join(home, "a-folder"));
   symlinkSync(state, join(place.cwd, "a-folder"));
+  symlinkSync(home, join(place.root, "to-home"));
 });
 
 afterEach(() => place.remove());
@@ -174,6 +176,19 @@ describe("where the person denies commands, and Claude Code has tools of its own
   });
 });
 
+/** A path as an import has it. */
+const inImport = (path: string) => path.replaceAll(" ", "\\ ");
+
+/** An absolute path by other names that the system itself has for it. No list of them is whole. */
+function otherNames(path: string): string[] {
+  if (process.platform !== "darwin") {
+    return [`/proc/self/root${path}`];
+  }
+  // A Mac has its own disk in /Volumes too, as a link to "/".
+  const disks = readdirSync("/Volumes").map((name) => join("/Volumes", name)).filter((disk) => realpathSync(disk) === "/");
+  return [...["/System/Volumes/Data", "/system/volumes/DATA", ...disks].map((disk) => `${disk}${path}`), path.replace(/^\/private/, "")];
+}
+
 describe("what Claude Code loads by itself as instructions, for which no rule asks", () => {
   /** What the other files say, which still counts. */
   const KEPT = ["the person's own file", "the person's own rule", "the project's own file", "the project's own rule", "an import of theirs"];
@@ -194,10 +209,11 @@ describe("what Claude Code loads by itself as instructions, for which no rule as
         place.put(`home/sub/${file}.md`, `See @~/.monad/${file}`);
         return `~/sub/${file}.md`;
       },
+      ...otherNames(state).map((folder) => (file: string) => inImport(`${folder}/${file}`)),
+      // By a link to a folder around monad's, as a repository can bring one.
+      (file) => join(place.root, "to-home", ".monad", file),
       // The disk of a Mac takes these for the same file. "\u017f" is an old s.
-      ...(process.platform === "darwin"
-        ? [(file: string) => `~/.Monad/${file.toUpperCase()}`, (file: string) => `/System/Volumes/Data${state}/${file}`, (file: string) => join(state, file).replace("/folders/", "/folder\u017f/")]
-        : []),
+      ...(process.platform === "darwin" ? [(file: string) => `~/.Monad/${file.toUpperCase()}`, (file: string) => join(state, file).replace("/folders/", "/folder\u017f/")] : []),
       ...more,
     ];
     const names: string[] = [];
@@ -225,10 +241,12 @@ describe("what Claude Code loads by itself as instructions, for which no rule as
     ["of a review", () => ({ mode: "review" })],
   ])("a session %s gets no file of monad's own by an import, and all the rest", async (_name, where) => {
     const session = where();
-    const loaded = importing(session.cwd ?? place.cwd, [(file) => {
-      place.put(`home/.monad/worktrees/0123456789ab/${OTHER_ID}/${file}`, `${SECRET} ${file}`);
-      return join(other, file);
-    }]);
+    // What is beside the session's own copy, also where its name begins as one on the way there does.
+    const beside = ["worktrees-old", "worktrees/0123456789abc", `worktrees/0123456789ab/${ID}0`, `worktrees/0123456789ab/${OTHER_ID}`];
+    const loaded = importing(session.cwd ?? place.cwd, beside.map((folder) => (file) => {
+      place.put(`home/.monad/${folder}/${file}`, `${SECRET} ${file}`);
+      return join(state, folder, file);
+    }));
     // The person's own list of what is not to load counts as before.
     place.put("home/.claude/rules/left-out.md", "what the person left out");
     place.put("home/.claude/settings.json", { claudeMdExcludes: ["**/left-out.md"] });
@@ -272,6 +290,80 @@ describe("what Claude Code loads by itself as instructions, for which no rule as
     } finally {
       await session.close();
     }
+  });
+
+  /** What counts, and which files of `folder` are in a request of a session in `cwd`: one is imported by each of these names for it. */
+  async function loads(folder: string, names: string[], cwd = place.cwd): Promise<string[]> {
+    mkdirSync(cwd, { recursive: true });
+    names.forEach((_, at) => place.put(`${relative(place.root, folder)}/f${at}-.json`, `${SECRET} f${at}-.json`));
+    place.put("home/.claude/CLAUDE.md", ["my own words", ...names.map((name, at) => `- @${inImport(name)}/f${at}-.json`)].join("\n"));
+    place.put(relative(place.root, join(cwd, "CLAUDE.md")), `the project's own file\n@${basename(folder)}/own.md`);
+    place.put(relative(place.root, join(cwd, basename(folder), "own.md")), "an import of the project's");
+    const all = (await calling([], { cwd })).sent.join("\n");
+    return [...COUNTS, ...names.map((_, at) => `${SECRET} f${at}-.json`)].filter((text) => all.includes(text));
+  }
+  const COUNTS = ["my own words", "the project's own file", "an import of the project's"];
+
+  vendorTest.each<[string, () => { folder: string; cwd: string }]>([
+    ["of one letter", () => ({ folder: "x/m", cwd: "code/m" })],
+    ["with a common word for a name, which the project has too", () => ({ folder: "srv/data", cwd: "repo" })],
+    ["with the two names at its end that one around the project has too", () => ({ folder: "srv/data", cwd: "code/SRV/data/project" })],
+    ["with the two names at its end that the person's home folder has too", () => ({ folder: `disk/${basename(place.root)}/home`, cwd: "repo" })],
+  ])("where MONAD_HOME is a folder %s. What the person and the project say counts", async (_name, where) => {
+    const { folder, cwd } = where();
+    state = join(place.root, folder);
+    expect(await loads(state, [state, ...otherNames(state)], join(place.root, cwd))).toEqual(COUNTS);
+  });
+
+  vendorTest.each<[string, () => Session]>([
+    ["a project", () => ({})],
+    ["a copy of one", () => ({ cwd: copy, trust: "untrusted", backend: { copiedFrom: () => place.cwd } })],
+  ])("but what %s has in a folder .monad of its own counts", async (_name, where) => {
+    const session = where();
+    const cwd = session.cwd ?? place.cwd;
+    place.put(relative(place.root, join(cwd, "CLAUDE.md")), "@.monad/own.md");
+    place.put(relative(place.root, join(cwd, ".monad", "own.md")), "the project's own words");
+    const names = [state, ...otherNames(state)].map((folder) => `- @${inImport(folder)}/token`);
+    place.put("home/.claude/CLAUDE.md", ["my own words", ...names].join("\n"));
+    const all = (await calling([], session)).sent.join("\n");
+    const words = ["my own words", "the project's own words"];
+    expect([...words, SECRET].filter((text) => all.includes(text))).toEqual(words);
+  });
+
+  // The disk of a Mac takes one sign for two or three letters, and that of Angstrom for an "\u00e5". For ASCII letters these are all.
+  const macTest = test.skipIf(VENDOR === undefined || process.platform !== "darwin");
+  macTest("with a sign that stands for two letters in the name of monad's folder, or for a sign there", async () => {
+    const name = "jessica/staff-office-waffle-flat-fish-first-\u00e5";
+    state = join(place.root, name);
+    const ligatures = { "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st" };
+    const same = { ...ligatures, "\u00df": "ss", "\u1e9e": "ss", "\u212b": "\u00e5" };
+    expect(await loads(state, Object.entries(same).map(([sign, letters]) => join(place.root, name.replace(letters, sign))))).toEqual(COUNTS);
+    state = join(place.root, "Stra\u00dfe", "o\ufb03ce");
+    const names = ["Stra\u00dfe/o\ufb03ce", "strasse/OFFICE", "Stra\u1e9ee/o\ufb00ice"];
+    expect(await loads(state, names.map((name) => join(place.root, name)))).toEqual(COUNTS);
+  });
+
+  // Nobody ran Claude Code on Windows for this. Here folders have the names that lead to monad's on a disk there, with the patterns for it.
+  vendorTest("nor by the names that a Windows disk has for the folder besides its own", async () => {
+    const folders = ["my data", ".monad"].map((name) => ({ stateDir: join(place.root, "x", name), cwd: place.cwd }));
+    place.put("home/.claude/settings.json", { claudeMdExcludes: folders.flatMap((own) => notInstructions(own, place.home, "win32")) });
+    const same = ["my data", "MYDATA~1", "MY4F2A~1", "my data.", "my data::$INDEX_ALLOCATION", ".monad", "MONAD~1", ".monad ."];
+    const others = ["mydata", "my data 2", "my notes", "monad", ".monads", ".monad.old"];
+    const names = [...same, ...others].map((name) => `- @${inImport(join(place.root, "x", name))}/own.md`);
+    for (const name of [...same, ...others]) {
+      place.put(`x/${name}/own.md`, `what is in "${name}"`);
+    }
+    place.put("home/.claude/CLAUDE.md", names.join("\n"));
+    const all = (await calling([], {})).sent.join("\n");
+    expect([...same, ...others].filter((name) => all.includes(JSON.stringify(`what is in "${name}"`).slice(1, -1)))).toEqual(others);
+  });
+
+  // No test can make a folder there.
+  test("where MONAD_HOME is directly below the root, but not a project's own folder of that name", () => {
+    const patterns = notInstructions({ stateDir: "/data", cwd: "/home/x/data/project" }, "/home/x", "linux");
+    const isOut = (path: string) => patterns.some((pattern) => new Bun.Glob(pattern).match(path));
+    expect(["/data/token", "/data/logs/agent.log", "/proc/self/root/data/token"].map(isOut)).toEqual([true, true, true]);
+    expect(["/home/x/data/project/CLAUDE.md", "/home/x/code/data/CLAUDE.md", "/data2/CLAUDE.md"].map(isOut)).toEqual([false, false, false]);
   });
 
   vendorTest("whatever signs are in the name of monad's folder, and however an accent in it is written", async () => {
