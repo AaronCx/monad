@@ -265,7 +265,8 @@ How it is held:
    and for a name with letters outside of ASCII its short one may be another than monad expects. The end is
 
    - `.monad` alone for a folder of that name, and `<name>/.monad` where the project has a `.monad` of its own, in which its instructions count. The
-     price: where it has one only further down, `packages/a/.monad` say, what is in there is not loaded, in the project and in its copy;
+     price: where it has one only further down, `packages/a/.monad` say, what is in there is not loaded, in the project and in its copy. Nor is that of a
+     `.monad` at the top of the project in a session that was started below it, or that of another project, which the person's own instructions name;
    - the last two names of any other `MONAD_HOME`. One would be too wide, since many a project has a `data`. Where the session's folder or the home folder is in
      another folder with the same end, it is more names. The price: a folder in the project with the same two names, `srv/data` say, loses its instructions;
    - the whole path of one directly below the root. By another name for the disk of a Mac such a folder is not left out. On Linux all below `/proc` is.
