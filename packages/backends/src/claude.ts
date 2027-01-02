@@ -503,49 +503,72 @@ export function monadsFolder(own: OwnFolder): RefusingRules {
 /** A text as a disk compares it that minds no case: "\u00df" is "SS", and an accent is a sign of its own. */
 const folded = (text: string) => text.toLowerCase().toUpperCase().normalize("NFD");
 
-/** Every sign that is folded to another one or to several, by those. Filled for the first session, in some 30 ms. */
+/**
+ * The signs that a disk overlooks in a name. On HFS+, the format of Macs before APFS and of many an outside drive, those are 16 that nobody
+ * sees, and on exFAT the last two here, at the end of a name. Measured on a Mac, sign by sign.
+ */
+const OVERLOOKED = "\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff\uf000\uf02a";
+const overlooked = new RegExp(`[${OVERLOOKED}]`);
+
+const isMark = (sign: string) => /\p{M}/u.test(sign);
+
+/** The letters of a text without their accents, as such a disk compares them. */
+const letters = (text: string) => Array.from(folded(text)).filter((sign) => !isMark(sign) && !overlooked.test(sign));
+
+/** Every sign that is folded to another one or to several, by the letters of those. Filled for the first session, in some 40 ms. */
 const folds = new Map<string, string[]>();
 
 /**
- * A path as a pattern of `claudeMdExcludes`, for every way to write it that a disk takes for the same. Measured on a Mac: that is each
- * case of a letter, an accent as one sign or as two, an old s, the sign of Kelvin, and one sign for "ss" or "ffi". Where one sign can be
- * several, those after the first can be missing. "?" is any sign, and stands for each that means something in a pattern.
+ * A name or a path as a pattern of `claudeMdExcludes`, for every way to write it that a disk takes for the same: each case of a letter, an old
+ * s, one sign for "ss" or "ffi". The vendor joins a letter with its accents (NFC) before it compares, also past an accent that stays alone. So
+ * each accent of the path can be at each letter here, in one sign with it or behind it. Where one sign can be several letters, those after
+ * the first can be missing. Both take in a name that is another one only by where its accents are, or by such a letter. "[^/]" is any
+ * sign, and stands for each that means something in a pattern. A "?" would do something else behind a bracket.
  */
 function anyCase(path: string): string {
   if (folds.size === 0) {
     for (let code = 0; code < 0x30000; code++) {
       const sign = String.fromCodePoint(code);
-      const to = folded(sign);
-      if (to !== sign) {
+      if (folded(sign) !== sign) {
+        const to = letters(sign).join("");
         folds.set(to, [...(folds.get(to) ?? []), sign]);
       }
     }
+    // By these a Mac knows a dot and a blank on exFAT.
+    folds.set(".", ["\uf029"]).set(" ", ["\uf028"]);
   }
-  const signs = Array.from(folded(path.replaceAll(sep, "/")));
+  const marks = new Set(Array.from(folded(path)).filter(isMark));
+  /** The signs for these letters that have no accent but those of the path. */
+  const signsFor = (some: string[]) =>
+    (folds.get(some.join("")) ?? []).filter((sign) => Array.from(folded(sign)).every((part) => !isMark(part) || marks.has(part)));
+  const between = `*([${[...marks, ...signsFor([])].join("")}${OVERLOOKED}])`;
+  const signs = letters(path);
   let covered = 0;
   const patterns = signs.map((sign, at) => {
-    const forms = new Set([sign, sign.toLowerCase(), ...(at < covered ? [""] : [])]);
-    for (const end of [at + 1, at + 2, at + 3, at + 4]) {
-      for (const form of folds.get(signs.slice(at, end).join("")) ?? []) {
+    const isOptional = at < covered;
+    const forms = new Set([sign, sign.toLowerCase()]);
+    for (const end of [at + 1, at + 2, at + 3]) {
+      for (const form of signsFor(signs.slice(at, end))) {
         forms.add(form);
         covered = Math.max(covered, end);
       }
     }
-    if (/[!-~]/.test(sign) && !/[\w/.:-]/.test(sign)) {
-      return "?";
-    }
-    return forms.size > 1 ? `{${[...forms].join(",")}}` : sign;
+    const meansMore = /[!-~]/.test(sign) && !/[\w/.-]/.test(sign);
+    const one = meansMore ? "[^/]" : forms.size > 1 ? `{${[...forms].join(",")}}` : sign;
+    return isOptional ? `{${one}${between},}` : `${one}${between}`;
   });
-  return patterns.join("");
+  return between + patterns.join("");
 }
 
 /**
- * The same for a name on a Windows disk, which has two more ways to write it: the short one (MONAD~1, or MO4F2A~1 where there are more of
- * them), and with what such a disk drops at the end (".monad.", ".monad::$INDEX_ALLOCATION"). From what Microsoft says of them: nothing
- * was measured there.
+ * The same for the name of a folder, with the two more ways to write it that a Windows disk has, also where another system opens it over the
+ * network: the short one (MONAD~1, or MO4F2A~1 where there are more of them), and with what Windows drops at the end (".monad.",
+ * ".monad::$INDEX_ALLOCATION"). From what Microsoft says of them: nothing was measured there.
  */
-function anyWindowsName(name: string): string {
-  return `{${anyCase(name)}{,+([. ]),:*},${anyCase(name.replace(/^[. ]+/, "").slice(0, 2))}*~[0-9]*}`;
+function anyName(name: string): string {
+  const short = name.replace(/^[. ]+/, "").replace(/\.[^.]*$/, "").replace(/[. ]/g, "");
+  const sum = "[0-9A-Fa-f]".repeat(4);
+  return `{${anyCase(name)}{,+([. ]),:*},{${anyCase(short.slice(0, 6))},${anyCase(short.slice(0, 2))}${sum}}~[0-9]*}`;
 }
 
 /**
@@ -558,8 +581,9 @@ function endOf(folder: string, places: string[], own: OwnFolder): string {
   const names = folder.split("/");
   const ends = names.map((_, at) => names.slice(at).join("/")).filter((end) => end === ".monad" || end.includes("/"));
   const isAnothers = (end: string, place: string) => {
-    const at = `${place}/`.toLowerCase().lastIndexOf(`/${end}/`.toLowerCase());
-    return at !== -1 && !isMonadsOwn(place.slice(0, at + 1 + end.length), own);
+    const [around, length] = [place.split("/"), end.split("/").length];
+    const hasEnd = (at: number) => letters(around.slice(at, at + length).join("/")).join("") === letters(end).join("");
+    return around.some((_, at) => hasEnd(at) && !isMonadsOwn(around.slice(0, at + length).join("/"), own));
   };
   return ends.findLast((end) => !places.some((place) => isAnothers(end, place))) ?? folder;
 }
@@ -580,7 +604,7 @@ function endOf(folder: string, places: string[], own: OwnFolder): string {
  * Not closed: an import through a link whose own path ends in another way. An AI needs a command to make one. A repository can bring one,
  * and that counts where the person let this very folder import from outside.
  */
-export function notInstructions(own: OwnFolder, home: string, platform: NodeJS.Platform = process.platform): string[] {
+export function notInstructions(own: OwnFolder, home: string): string[] {
   const slashed = (path: string) => path.replaceAll(sep, "/");
   const named = (...paths: string[]) => paths.flatMap((path) => [path, resolvePhysicalPath(path) ?? path]).map(slashed);
   const places = named(own.cwd, home);
@@ -591,11 +615,11 @@ export function notInstructions(own: OwnFolder, home: string, platform: NodeJS.P
   const copy = ownCopyOf(own);
   const rest = copy === undefined ? "**" : `!(${anyCase(["worktrees", ...copy].join("/"))}/**)`;
   const inMonads = ends.map((end) => {
-    const pattern = platform === "win32" ? end.split("/").map(anyWindowsName).join("/") : anyCase(end);
-    return `${end.startsWith("/") ? "" : "**/"}${pattern}/${rest}`;
+    const names = end.split("/").map((name) => (name === "" ? "" : anyName(name)));
+    return `${end.startsWith("/") ? "" : "**/"}${names.join("/")}/${rest}`;
   });
   const files = places.flatMap((folder) => [join(folder, "CLAUDE.md"), join(folder, ".claude", "CLAUDE.md")]);
-  const ledThere = files.filter((file) => isMonadsOwn(file, own)).map(anyCase);
+  const ledThere = files.filter((file) => isMonadsOwn(file, own)).map((file) => anyCase(slashed(file)));
   return [...new Set(["/proc/**", ...inMonads, ...ledThere])];
 }
 

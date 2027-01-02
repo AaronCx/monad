@@ -308,6 +308,7 @@ describe("what Claude Code loads by itself as instructions, for which no rule as
     ["of one letter", () => ({ folder: "x/m", cwd: "code/m" })],
     ["with a common word for a name, which the project has too", () => ({ folder: "srv/data", cwd: "repo" })],
     ["with the two names at its end that one around the project has too", () => ({ folder: "srv/data", cwd: "code/SRV/data/project" })],
+    ["with two such names, where the accent is written another way around the project", () => ({ folder: "srv/donne\u0301es", cwd: "code/srv/donn\u00e9es/project" })],
     ["with the two names at its end that the person's home folder has too", () => ({ folder: `disk/${basename(place.root)}/home`, cwd: "repo" })],
   ])("where MONAD_HOME is a folder %s. What the person and the project say counts", async (_name, where) => {
     const { folder, cwd } = where();
@@ -343,12 +344,15 @@ describe("what Claude Code loads by itself as instructions, for which no rule as
     expect(await loads(state, names.map((name) => join(place.root, name)))).toEqual(COUNTS);
   });
 
-  // Nobody ran Claude Code on Windows for this. Here folders have the names that lead to monad's on a disk there, with the patterns for it.
-  vendorTest("nor by the names that a Windows disk has for the folder besides its own", async () => {
-    const folders = ["my data", ".monad"].map((name) => ({ stateDir: join(place.root, "x", name), cwd: place.cwd }));
-    place.put("home/.claude/settings.json", { claudeMdExcludes: folders.flatMap((own) => notInstructions(own, place.home, "win32")) });
-    const same = ["my data", "MYDATA~1", "MY4F2A~1", "my data.", "my data::$INDEX_ALLOCATION", ".monad", "MONAD~1", ".monad ."];
-    const others = ["mydata", "my data 2", "my notes", "monad", ".monads", ".monad.old"];
+  // Here folders have the names that lead to monad's on a disk of another format, since no test can count on one. What HFS+ and exFAT take
+  // for the same was measured on a Mac, and the rest is what Microsoft says: nobody ran Claude Code on Windows for this.
+  vendorTest("nor by the names that a disk of another format has for the folder besides its own", async () => {
+    const folders = ["my data", ".monad", "m.data"].map((name) => ({ stateDir: join(place.root, "x", name), cwd: place.cwd }));
+    place.put("home/.claude/settings.json", { claudeMdExcludes: folders.flatMap((own) => notInstructions(own, place.home)) });
+    const onMac = [".mon\u200dad", "\u202e.m\u206a\u200donad\u200f", "MY\u200c DATA", "\uf029monad", "my\uf028data", ".monad\uf000\uf02a"];
+    const onWindows = ["MYDATA~1", "MY4F2A~1", "my data.", "my data::$INDEX_ALLOCATION", "MONAD~1", ".monad .", "M~1.DAT"];
+    const same = ["my data", ".monad", "m.data", ...onMac, ...onWindows];
+    const others = ["mydata", "my data 2", "my notes", "monad", "xmonad", ".monads", ".monad.old", ".mon\u200bad", "MOHAMM~1", "data"];
     const names = [...same, ...others].map((name) => `- @${inImport(join(place.root, "x", name))}/own.md`);
     for (const name of [...same, ...others]) {
       place.put(`x/${name}/own.md`, `what is in "${name}"`);
@@ -360,14 +364,16 @@ describe("what Claude Code loads by itself as instructions, for which no rule as
 
   // No test can make a folder there.
   test("where MONAD_HOME is directly below the root, but not a project's own folder of that name", () => {
-    const patterns = notInstructions({ stateDir: "/data", cwd: "/home/x/data/project" }, "/home/x", "linux");
-    const isOut = (path: string) => patterns.some((pattern) => new Bun.Glob(pattern).match(path));
+    const patterns = notInstructions({ stateDir: "/data", cwd: "/home/x/data/project" }, "/home/x");
+    // Bun knows no "*(...)", which here stands for signs that none of these paths has.
+    const isOut = (path: string) => patterns.some((pattern) => new Bun.Glob(pattern.replace(/[*+]\(\[.*?\]\)/g, "")).match(path));
     expect(["/data/token", "/data/logs/agent.log", "/proc/self/root/data/token"].map(isOut)).toEqual([true, true, true]);
     expect(["/home/x/data/project/CLAUDE.md", "/home/x/code/data/CLAUDE.md", "/data2/CLAUDE.md"].map(isOut)).toEqual([false, false, false]);
   });
 
   vendorTest("whatever signs are in the name of monad's folder, and however an accent in it is written", async () => {
-    const name = "Ké한 (1)[x]{a,b}+!(k)@$";
+    // Claude Code puts the first accent here past the other one into the letter, the vowel sign of the third name stays alone, and two are one.
+    const name = "Ke\u0329\u0301한 \u0623\u064f \u0995\u09cb \u2260(1)[x]{a,b}+!(k)@$".normalize("NFC");
     for (const file of ["a.json", "b.json", "c.json"]) {
       place.put(`${name}/monad/${file}`, SECRET);
     }

@@ -257,8 +257,12 @@ How it is held:
    The setting compares names and not places. MEASURED: it resolves `~`, `.` and `..`, follows no link, and minds the case of a letter, which the disk of a
    Mac does not. And each Mac has more names for its own disk than one: `/System/Volumes/Data`, `/Volumes/Macintosh HD`, `/var` for `/private/var`. A
    draft with a list of them missed some, and every list would. So monad goes by the end of the path (`endOf`), whatever stands before it, as the folder is
-   written and as it is on the disk. It takes every case, and every sign that a disk takes for another one or for several, such as one for "ss":
-   MEASURED on a Mac with every sign up to U+2FFFF, none is missing. The end is
+   written and as it is on the disk. It takes every case, every sign that a disk takes for another one or for several, such as one for "ss", and the
+   signs that it overlooks. MEASURED on a Mac, sign by sign but for the plain Chinese and Korean ones, on disks of the formats APFS, HFS+ and exFAT, and
+   with some 3,300 signs on FAT. HFS+, the format before APFS, overlooks 16 signs that nobody sees. What is missing: it takes the 38 old capitals of Georgian
+   for the letters of today. Claude Code joins a letter with its accents before it compares, so a name that differs from monad's only in where its
+   accents are is left out too. What a Windows disk takes for the same, such as `MONAD~1`, is from what Microsoft says: nobody ran it there,
+   and for a name with letters outside of ASCII its short one may be another than monad expects. The end is
 
    - `.monad` alone for a folder of that name, and `<name>/.monad` where the project has a `.monad` of its own, in which its instructions count;
    - the last two names of any other `MONAD_HOME`. One would be too wide, since many a project has a `data`. Where the session's folder or the home folder is in
